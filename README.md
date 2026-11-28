@@ -930,7 +930,8 @@ The station API (`/api/v2`, operator role to act): `GET /ale` and the
 `ale.state` topic, `GET /ale/events` and the `ale.events` stream, and
 `POST /ale/start`, `stop`, `call` (`{"to": "ABCH", "amd": "QSY 7102"}`),
 `accept`, `reject`, `terminate`, `sound`, with the matching `ale.*` commands
-([docs/API-REFERENCE.md](docs/API-REFERENCE.md)).
+([docs/API-REFERENCE.md](docs/API-REFERENCE.md)). `ale.html`, installed with the web
+page, is an operator's page on them.
 
 The receivers listen on the radio's RX audio. That is the same 8 kHz feed Mercury and the RTP stream get: before
 noise reduction and AGC in SSB and data modes, after AGC in FM, and the
@@ -1367,7 +1368,15 @@ step or type a frequency, or **Next / Prev station** to seek: it steps through t
 `radio.set`, and stops where `radio.state`'s S-meter rises a set margin above the noise it has
 seen. Stations found are listed to go back to. With `rtc.offer`, **Listen** plays the receiver
 (receive only); with `noise_reduction` in the state, a switch turns the profile's on and off.
-The main page links the three pages.
+
+`https://<station>:8080/ale.html` is ALE 2G on this API (`gui_interface/web/ale.html`): it
+subscribes to `ale.state` and `ale.events`, shows the mode, the link layer's state, the peer,
+the channel and who may key the radio, and logs every event (each word decoded, with its
+receiver and votes, can be hidden). **Monitor**, **Listen** and **Scan** are `ale.stop` and
+`ale.start`; a call takes an address and an optional AMD message (`ale.call`); a call for the
+station, without `ale:auto_respond`, asks **Accept** or **Reject**; **Terminate link** and
+**Sound** are `ale.terminate` and `ale.sound`. The buttons follow the session's role and the state.
+The main page links the four pages.
 
 A daemon built without Go answers `/api/v2` with 503 (`not_supported`).
 Errors are RFC 9457 `application/problem+json` with a stable `code`, and every

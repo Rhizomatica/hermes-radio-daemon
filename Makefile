@@ -388,6 +388,7 @@ install: radio_daemon radio_client dec_beacon
 	install -m 644 gui_interface/web/map-world.js $(DESTDIR)$(sysconfdir)/hermes/web/map-world.js
 	install -m 644 gui_interface/web/map-prefixes.js $(DESTDIR)$(sysconfdir)/hermes/web/map-prefixes.js
 	install -m 644 gui_interface/web/tune.html $(DESTDIR)$(sysconfdir)/hermes/web/tune.html
+	install -m 644 gui_interface/web/ale.html $(DESTDIR)$(sysconfdir)/hermes/web/ale.html
 	install -D -m 644 config/avahi/hermes-radio.service \
 	  $(DESTDIR)$(sysconfdir)/hermes/avahi/hermes-radio.service
 	# One radio controller per station: on a real install (not a package
