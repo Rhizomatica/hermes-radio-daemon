@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HERMES ALE</title>
+<!--
+  ALE 2G on the station API (hermes.v1): what the link layer is doing
+  (ale.state), what it heard and did (ale.events), and the operator's
+  actions: monitor, listen or scan (ale.stop, ale.start), a call with an
+  optional AMD message (ale.call), answering a call (ale.accept,
+  ale.reject), ending a link (ale.terminate) and a sounding (ale.sound).
+  Self-contained, like tune.html.
+-->
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #121821; --line: #1f2a37; --fg: #d7e0ea; --dim: #7d8b9a;
+    --accent: #3ad1a0; --tx: #ff5d5d; --warn: #ffb84d; --link: #6cb6ff;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px;
+    padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .tag { font: 600 12px/1 var(--mono); padding: 4px 7px; border-radius: 4px;
+    background: var(--line); color: var(--fg); letter-spacing: .06em; }
+  .tag.tx { background: var(--tx); color: #fff; }
+  .tag.linked { background: var(--accent); color: #04140e; }
+  .tag.busy { background: var(--warn); color: #1a1000; }
+  .grow { flex: 1; }
+  #conn { font-size: 12px; }
+  #conn.ok { color: var(--accent); } #conn.bad { color: var(--tx); }
+  main { max-width: 860px; margin: 0 auto; padding: 22px 16px; display: grid; gap: 20px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .fact { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--panel); min-width: 0; }
+  .fact b { display: block; font: 600 18px/1.2 var(--mono); overflow-wrap: anywhere; }
+  .fact span { color: var(--dim); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button, input { font: inherit; color: var(--fg); background: #0d131b;
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; }
+  button { cursor: pointer; } button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  button.danger:hover:not(:disabled) { border-color: var(--tx); }
+  input { font-family: var(--mono); text-transform: uppercase; }
+  #to { width: 13em; } #amd { flex: 1; min-width: 12em; }
+  label { color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  .note { color: var(--dim); font-size: 13px; }
+  #msg { font: 13px var(--mono); color: var(--warn); min-height: 1.4em; }
+  #incoming { border: 1px solid var(--warn); border-radius: 8px; padding: 12px 14px; background: #1d1608;
+    display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+  #incoming .who { font: 600 18px var(--mono); }
+  #incoming .amd { font-family: var(--mono); color: var(--warn); overflow-wrap: anywhere; }
+  #events { font: 13px var(--mono); max-height: 28em; overflow: auto; border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 8px; background: #070a0e; }
+  #events div { white-space: pre-wrap; word-break: break-word; }
+  #events .meta { color: var(--dim); }
+  #events .word { color: var(--dim); }
+  #events .linked, #events .amd { color: var(--accent); }
+  #events .call { color: var(--warn); }
+  #events .terminated { color: var(--link); }
+  #login { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(5, 8, 12, .88); }
+  #login form { display: grid; gap: 10px; width: min(320px, 90vw); padding: 22px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  #login h1 { margin: 0 0 6px; font-size: 18px; }
+  #login input { text-transform: none; font-family: inherit; }
+  #login .err { color: var(--tx); font-size: 13px; min-height: 1.2em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <b>HERMES ALE</b>
+  <span class="tag" id="mode">–</span>
+  <span class="tag" id="state">–</span>
+  <span class="tag" id="txrx">RX</span>
+  <span class="tag" id="owner" title="Who may tune and key the radio">–</span>
+  <span class="grow"></span>
+  <span id="conn" class="bad">offline</span>
+  <button id="logout" type="button" hidden>Log out</button>
+</header>
+
+<main>
+  <div id="absent" class="note" hidden></div>
+
+  <div class="facts">
+    <div class="fact"><span>Self</span><b id="self">–</b></div>
+    <div class="fact"><span>Peer</span><b id="peer">–</b></div>
+    <div class="fact"><span>Channel</span><b id="chan">–</b></div>
+    <div class="fact"><span>Linked for</span><b id="linkfor">–</b></div>
+    <div class="fact"><span>Last word</span><b id="votes">–</b></div>
+    <div class="fact"><span>Scan list</span><b id="channels">–</b></div>
+  </div>
+
+  <div id="incoming" hidden>
+    <span>Call from</span><span class="who" id="caller"></span>
+    <span class="amd" id="calleramd"></span>
+    <span class="grow"></span>
+    <button id="accept" type="button">Accept</button>
+    <button id="reject" type="button" class="danger">Reject</button>
+  </div>
+
+  <div class="row">
+    <button id="monitor" type="button" title="The receivers only: ALE does not transmit, tune or answer">Monitor</button>
+    <button id="listen" type="button" title="Idle on the radio's channel, answering calls">Listen</button>
+    <button id="scan" type="button" title="Scan ale:channel_file, answering calls">Scan</button>
+    <span class="grow"></span>
+    <button id="sound" type="button" title="A sounding: this station's address, on the air">Sound</button>
+    <button id="terminate" type="button" class="danger">Terminate link</button>
+  </div>
+
+  <form class="row" id="callform">
+    <input id="to" placeholder="address" maxlength="15" autocomplete="off" spellcheck="false" required>
+    <input id="amd" placeholder="AMD message (optional)" maxlength="90" autocomplete="off" spellcheck="false">
+    <button type="submit" id="call">Call</button>
+  </form>
+  <div id="msg"></div>
+  <div class="note">Listen and scan answer calls, and calls and soundings transmit:
+    the radio needs an antenna or a dummy load on. While ALE listens or scans it owns the
+    radio, and other clients' tuning and keying are refused until it goes back to monitor.</div>
+
+  <div>
+    <div class="row note">
+      <span>What ALE heard and did, newest first.</span>
+      <span class="grow"></span>
+      <label><input id="showwords" type="checkbox" checked> every word decoded</label>
+    </div>
+    <div id="events"></div>
+  </div>
+</main>
+
+<div id="login" hidden>
+  <form id="loginform">
+    <h1>Log in to the station</h1>
+    <input id="station" placeholder="station (host:port)" autocomplete="off">
+    <input id="user" placeholder="username" autocomplete="username" required>
+    <input id="pass" type="password" placeholder="password" autocomplete="current-password" required>
+    <button type="submit">Log in</button>
+    <div class="err" id="loginerr"></div>
+  </form>
+</div>
+
+<script>
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
+
+// The station's limits (api-rest.yaml AleCallArgs; radiod validates them too).
+var ADDRESS_RE = /^[A-Z0-9@?]{1,15}$/;   // the basic set
+var AMD_RE = /^[\x20-\x5f]{0,90}$/;      // the expanded set: space to underscore
+var EVENTS_SHOWN = 500;                  // rows kept in the log
+var RECONNECT_MS = 2000;
+var LOGIN_AFTER_REFUSALS = 3;
+var VOTES_MAX = 48;
+
+// ── session, as tune.html ────────────────────────────────────────────────
+function store(k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} }
+function load(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+
+var station = load('hermes.station') || location.host || '';
+var token = load('hermes.token');
+var secure = location.protocol === 'https:';
+function apiBase() { return (secure ? 'https://' : 'http://') + station + '/api/v2'; }
+function wsURL() { return (secure ? 'wss://' : 'ws://') + station + '/api/v2/ws'; }
+
+function showLogin(why) {
+  $('station').value = station;
+  $('loginerr').textContent = why || '';
+  $('login').hidden = false;
+  $('logout').hidden = true;
+  $('user').focus();
+}
+$('loginform').addEventListener('submit', function (ev) {
+  ev.preventDefault();
+  station = $('station').value.trim() || location.host;
+  fetch(apiBase() + '/session', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({username: $('user').value, password: $('pass').value})
+  }).then(function (r) {
+    return r.json().then(function (j) { return {status: r.status, body: j}; });
+  }).then(function (r) {
+    if (r.status !== 201 || !r.body.token) { $('loginerr').textContent = r.body.detail || ('login failed (' + r.status + ')'); return; }
+    token = r.body.token;
+    store('hermes.token', token); store('hermes.station', station);
+    $('pass').value = ''; $('loginerr').textContent = ''; $('login').hidden = true;
+    connect();
+  }).catch(function () { $('loginerr').textContent = 'cannot reach ' + station; });
+});
+$('logout').addEventListener('click', function () {
+  fetch(apiBase() + '/session', {method: 'DELETE', headers: token ? {Authorization: 'Bearer ' + token} : {}}).catch(function () {});
+  token = null; store('hermes.token', null);
+  if (ws) ws.close();
+  showLogin();
+});
+
+// ── hermes.v1 ────────────────────────────────────────────────────────────
+var ws = null, helloSeen = false, everLive = false, refused = 0, nextId = 1, pending = {};
+var allowed = [];          // the commands this session's role may run
+var ale = null;            // the last ale.state
+function cmd(name, args) {
+  if (!ws || ws.readyState !== 1) return Promise.reject({code: 'closed', message: 'not connected'});
+  var id = String(nextId++);
+  ws.send(JSON.stringify({type: 'cmd', id: id, cmd: name, args: args || {}}));
+  return new Promise(function (ok, fail) { pending[id] = {ok: ok, fail: fail}; });
+}
+function connect() {
+  helloSeen = false;
+  setConn('connecting', false);
+  var protocols = token ? ['hermes.v1', 'hermes.token.' + token] : ['hermes.v1'];
+  try { ws = new WebSocket(wsURL(), protocols); }
+  catch (e) { setConn('bad URL', false); showLogin('cannot open ' + wsURL()); return; }
+  ws.onmessage = function (ev) {
+    if (typeof ev.data !== 'string') return;
+    var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (m.type === 'hello') {
+      helloSeen = everLive = true;
+      allowed = m.commands || [];
+      $('logout').hidden = !token;
+      setConn('live · ' + m.role, true);
+      clearEvents();
+      if ((m.topics || []).indexOf('ale.state') < 0) {
+        absent('This station\'s API has no ALE (a radiod built without it).');
+        return;
+      }
+      ws.send(JSON.stringify({type: 'subscribe', id: 'sub', topics: ['ale.state', 'ale.events']}));
+    } else if (m.type === 'event' && m.topic === 'ale.state') {
+      if (m.snapshot || !ale) ale = {};
+      for (var k in m.data) ale[k] = m.data[k];
+      absent('');
+      showState();
+    } else if (m.type === 'event' && m.topic === 'ale.events') {
+      addEvent(m.data, !m.snapshot);
+    } else if (m.type === 'reply' && m.id === 'sub') {
+      if (!m.ok) absent('ALE is not running on this station: ale:enable_ale in core.ini turns it on.');
+    } else if (m.type === 'reply') {
+      var p = pending[m.id];
+      if (p) { delete pending[m.id]; if (m.ok) p.ok(m.data); else p.fail(m.error); }
+    }
+  };
+  ws.onclose = function (ev) {
+    setConn('offline', false);
+    for (var id in pending) pending[id].fail({code: 'closed', message: 'the connection closed'});
+    pending = {};
+    ale = null; showState();
+    if (ev.code === 1008) {                   // the session ended
+      token = null; store('hermes.token', null);
+      showLogin('the session ended: log in again');
+      return;
+    }
+    if (!helloSeen && !everLive) {            // refused from the start: a login is needed
+      token = null; store('hermes.token', null);
+      showLogin('log in to the station');
+      return;
+    }
+    reconnect(helloSeen);
+  };
+}
+// As tune.html: once live, a failed reconnect is a restart or the network.
+function reconnect(wasLive) {
+  if (wasLive) { refused = 0; setTimeout(connect, RECONNECT_MS); return; }
+  fetch(apiBase() + '/health').then(function (r) {
+    if (r.ok && ++refused >= LOGIN_AFTER_REFUSALS) {
+      refused = 0;
+      token = null; store('hermes.token', null);
+      showLogin('the station refused the connection: log in again');
+    } else {
+      setTimeout(connect, RECONNECT_MS);
+    }
+  }, function () { setTimeout(connect, RECONNECT_MS); });
+}
+function setConn(text, ok) { var c = $('conn'); c.textContent = text; c.className = ok ? 'ok' : 'bad'; }
+function absent(why) { $('absent').textContent = why; $('absent').hidden = !why; if (why) { ale = null; showState(); } }
+
+// ── the state ────────────────────────────────────────────────────────────
+function duration(s) {
+  var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = s % 60;
+  return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (r < 10 ? '0' : '') + r;
+}
+function showState() {
+  var a = ale || {}, live = !!(ale && ale.running);
+  $('mode').textContent = live ? a.mode : '–';
+  $('state').textContent = live ? a.state : '–';
+  $('state').className = 'tag' + (a.state === 'LINKED' ? ' linked' :
+    (a.state === 'CALLING' || a.state === 'HANDSHAKE' || a.state === 'SOUNDING') ? ' busy' : '');
+  $('txrx').textContent = a.transmitting ? 'TX' : 'RX';
+  $('txrx').className = 'tag' + (a.transmitting ? ' tx' : '');
+  $('owner').textContent = live ? 'radio: ' + (a.owner === 'ale_channel' ? 'ALE channel' : a.owner === 'ale' ? 'ALE' : 'anyone') : '–';
+  $('self').textContent = live ? (a.self || '(no ale:self_address)') : '–';
+  $('peer').textContent = live && a.peer ? a.peer : '–';
+  $('chan').textContent = live && a.frequency_hz ? (a.frequency_hz / 1000).toFixed(a.frequency_hz % 1000 ? 2 : 0) + ' kHz ' + a.sideband : '–';
+  $('linkfor').textContent = live && a.state === 'LINKED' ? duration(a.link_seconds || 0) : '–';
+  $('votes').textContent = live && a.votes ? a.votes + '/' + VOTES_MAX + ' votes' : '–';
+  $('channels').textContent = live ? (a.channels || 0) + ' channels' : '–';
+
+  var may = function (c) { return live && allowed.indexOf(c) >= 0; };
+  var linking = a.mode === 'listen' || a.mode === 'scan';
+  $('monitor').disabled = !may('ale.stop') || a.mode === 'monitor';
+  $('listen').disabled = !may('ale.start') || a.mode === 'listen';
+  $('scan').disabled = !may('ale.start') || a.mode === 'scan' || !a.channels;
+  ['monitor', 'listen', 'scan'].forEach(function (b) { $(b).className = live && a.mode === b ? 'on' : ''; });
+  var idle = linking && (a.state === 'IDLE' || a.state === 'SCANNING');
+  $('call').disabled = !may('ale.call') || !idle;
+  $('sound').disabled = !may('ale.sound') || !idle;
+  $('terminate').disabled = !may('ale.terminate') || a.state !== 'LINKED';
+  $('accept').disabled = !may('ale.accept');
+  $('reject').disabled = !may('ale.reject');
+  if (!live || a.auto_respond) $('incoming').hidden = true;
+}
+
+// ── the operator's actions ───────────────────────────────────────────────
+function act(name, args) {
+  $('msg').textContent = '';
+  return cmd(name, args).then(function (st) {
+    if (st) { ale = st; showState(); }
+  }, function (e) {
+    $('msg').textContent = name + ': ' + (e.message || e.code);
+  });
+}
+$('monitor').addEventListener('click', function () { act('ale.stop'); });
+$('listen').addEventListener('click', function () { act('ale.start', {mode: 'listen'}); });
+$('scan').addEventListener('click', function () { act('ale.start', {mode: 'scan'}); });
+$('sound').addEventListener('click', function () { act('ale.sound'); });
+$('terminate').addEventListener('click', function () { act('ale.terminate'); });
+$('accept').addEventListener('click', function () { $('incoming').hidden = true; act('ale.accept'); });
+$('reject').addEventListener('click', function () { $('incoming').hidden = true; act('ale.reject'); });
+['to', 'amd'].forEach(function (id) {
+  $(id).addEventListener('input', function () {
+    var p = this.selectionStart;
+    this.value = this.value.toUpperCase();
+    this.setSelectionRange(p, p);
+  });
+});
+$('callform').addEventListener('submit', function (ev) {
+  ev.preventDefault();
+  var to = $('to').value.trim(), amd = $('amd').value;
+  if (!ADDRESS_RE.test(to)) { $('msg').textContent = 'an address is 1 to 15 of A-Z 0-9 @ ?'; return; }
+  if (!AMD_RE.test(amd)) { $('msg').textContent = 'AMD: at most 90 of A-Z 0-9, space and  ! " # $ % & \' ( ) * + , - . / : ; < = > ? @ [ \\ ] ^ _'; return; }
+  var args = {to: to};
+  if (amd) args.amd = amd;
+  act('ale.call', args);
+});
+
+// ── events ───────────────────────────────────────────────────────────────
+// Addresses and AMD come off the air: untrusted, only ever set as text.
+var seen = {};
+function clearEvents() { seen = {}; $('events').textContent = ''; }
+function describe(e) {
+  var peer = e.peer || '?';
+  switch (e.kind) {
+  case 'word':
+    return (e.preamble || '?') + ' ' + peer + '  ' + e.receiver +
+      (e.combined ? ' K=' + e.combined : '') + '  ' + e.unanimous + '/' + VOTES_MAX + ' votes';
+  case 'state': return 'state ' + (e.text || '');
+  case 'call': return 'call from ' + peer + (e.text ? '  AMD: ' + e.text : '');
+  case 'linked': return 'linked with ' + peer;
+  case 'terminated': return 'link with ' + peer + ' ended' + (e.text ? ': ' + e.text : '');
+  case 'amd': return 'AMD from ' + peer + ': ' + (e.text || '');
+  case 'channel': return 'tuned to ' + (e.frequency_hz ? (e.frequency_hz / 1000) + ' kHz' : '?');
+  default: return e.kind;
+  }
+}
+// A live call event (not the history) asks the operator, until the
+// handshake ends: a state other than HANDSHAKE, a link, or its end.
+function addEvent(e, live) {
+  if (!e || seen[e.id]) return;
+  seen[e.id] = true;
+  var box = $('events'), row = document.createElement('div'), meta = document.createElement('span');
+  row.className = e.kind;
+  row.hidden = e.kind === 'word' && !$('showwords').checked;
+  meta.className = 'meta';
+  meta.textContent = (e.at || '').slice(11, 19) + ' ' +
+    (e.frequency_hz && e.kind !== 'channel' ? (e.frequency_hz / 1000) + ' ' : '');
+  row.appendChild(meta);
+  row.appendChild(document.createTextNode(describe(e)));
+  box.insertBefore(row, box.firstChild);
+  while (box.children.length > EVENTS_SHOWN) box.removeChild(box.lastChild);
+
+  if (live && e.kind === 'call' && ale && !ale.auto_respond) {
+    $('caller').textContent = e.peer || '?';
+    $('calleramd').textContent = e.text ? 'AMD: ' + e.text : '';
+    $('incoming').hidden = false;
+  } else if (e.kind === 'linked' || e.kind === 'terminated' || (e.kind === 'state' && e.text !== 'HANDSHAKE')) {
+    $('incoming').hidden = true;
+  }
+}
+$('showwords').addEventListener('change', function () {
+  var on = this.checked;
+  Array.prototype.forEach.call($('events').children, function (r) { if (r.className === 'word') r.hidden = !on; });
+});
+
+showState();
+connect();
+</script>
+</body>
+</html>
