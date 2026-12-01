@@ -1161,3 +1161,21 @@ int js8_msg_pack(const char *mycall, const char *mygrid, const char *text, bool 
     }
     return count;
 }
+
+void js8_msg_callsign(const char *call, char *out, size_t out_size)
+{
+    if (!out_size)
+        return;
+    snprintf(out, out_size, "%s", call ? call : "");
+
+    char *dash = strrchr(out, '-');
+    if (!dash || dash == out)
+        return;
+    size_t digits = strlen(dash + 1);
+    if (digits < 1 || digits > JS8_SSID_MAX_DIGITS)
+        return;
+    for (size_t i = 1; i <= digits; i++)
+        if (dash[i] < '0' || dash[i] > '9')
+            return;
+    *dash = '/';
+}

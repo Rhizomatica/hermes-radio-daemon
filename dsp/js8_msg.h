@@ -21,6 +21,7 @@
 #define JS8_MSG_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "js8_frame.h"
 
@@ -73,5 +74,12 @@ typedef struct {
  * most max; 0 if nothing packs. */
 int js8_msg_pack(const char *mycall, const char *mygrid, const char *text, bool fast,
                  js8_tx_frame *out, int max);
+
+/* A station callsign as JS8 can send it: a HERMES-style SSID suffix
+ * ("PU2UIT-2", "-1" to "-99") becomes JS8's compound form ("PU2UIT/2"),
+ * which JS8Call packs and shows; anything else is copied as it is. JS8 has
+ * no '-' in callsigns, so "PU2UIT-2" packed into nothing. */
+#define JS8_SSID_MAX_DIGITS 2
+void js8_msg_callsign(const char *call, char *out, size_t out_size);
 
 #endif
