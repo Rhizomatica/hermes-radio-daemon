@@ -32,7 +32,7 @@
 /* Each test starts from the same noise (setUp), so what one test draws
  * does not depend on which tests ran before it. */
 #ifndef NOISE_SEED
-#define NOISE_SEED 30u
+#define NOISE_SEED 12345u
 #endif
 static unsigned rng = NOISE_SEED;
 static float gauss(void)
