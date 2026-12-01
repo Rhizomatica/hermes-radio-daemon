@@ -279,8 +279,20 @@ static void chan_open(rtty_chan *c, float lo_hz, float hi_hz, int baud)
     c->osc_h[0] = c->osc_l[0] = 1.0f;
 }
 
+/* The polarity that frames: its score leads the other's. */
+static int chan_pol(const rtty_chan *c)
+{
+    return c->u[1].score > c->u[0].score ? 1 : 0;
+}
+
+/* A line ends: given out from the polarity that frames, by then. Both
+ * polarities keep their text until here, so the characters the right one
+ * framed while the wrong one still led (a reversed station's first ones)
+ * are not lost; the other polarity's text, its noise frames, goes. */
 static void line_flush(rtty_chan *c, rtty_uart *u, int pol, sbitx_rtty_rx_cb cb, void *user)
 {
+    bool lead = pol == chan_pol(c);
+
     while (u->len > 0 && u->text[u->len - 1] == ' ')
         u->len--;
     int start = 0;
@@ -289,7 +301,7 @@ static void line_flush(rtty_chan *c, rtty_uart *u, int pol, sbitx_rtty_rx_cb cb,
     u->text[u->len] = '\0';
     /* noise frames now and then: text only from a polarity that framed
      * during the line (not at its end, after the pause's noise frames) */
-    if (u->len > start && u->best >= RTTY_SCORE_MIN && cb) {
+    if (lead && u->len > start && u->best >= RTTY_SCORE_MIN && cb) {
         sbitx_rtty_rx_line line = {
             .text = u->text + start,
             .mark_hz = pol ? c->lo_hz : c->hi_hz,
@@ -300,12 +312,8 @@ static void line_flush(rtty_chan *c, rtty_uart *u, int pol, sbitx_rtty_rx_cb cb,
     }
     u->len = 0;
     u->best = u->score;
-}
-
-/* The polarity that frames: its score leads the other's. */
-static int chan_pol(const rtty_chan *c)
-{
-    return c->u[1].score > c->u[0].score ? 1 : 0;
+    if (lead)
+        c->u[!pol].len = 0;
 }
 
 static void uart_char(rtty_chan *c, int pol, unsigned word, sbitx_rtty_rx_cb cb, void *user)
@@ -320,11 +328,8 @@ static void uart_char(rtty_chan *c, int pol, unsigned word, sbitx_rtty_rx_cb cb,
         u->figs = false;                                  /* unshift on space */
     if (!ch)
         return;
-    if (pol != chan_pol(c)) {
-        u->len = 0;                   /* the other polarity's text is the line */
-        return;
-    }
-    c->last_char_t = c->t;
+    if (pol == chan_pol(c))
+        c->last_char_t = c->t;
     if (ch == '\r' || ch == '\n') {
         line_flush(c, u, pol, cb, user);
         return;
