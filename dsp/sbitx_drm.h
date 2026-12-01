@@ -71,6 +71,14 @@ bool   sbitx_drm_tx_running(void);
 void   sbitx_drm_tx_audio(const float *in, size_t n);
 /* up to n IQ samples (+-1.0) at 48 kHz, centred on the dial; how many */
 size_t sbitx_drm_tx_iq(float *i, float *q, size_t n);
+/* A transmit block at rate went out with sent samples of Dream's I/Q,
+ * then silent samples of silence (Dream had no more ready): counted and
+ * logged as gaps. DSP thread. */
+void   sbitx_drm_tx_sent(size_t sent, size_t silent, double rate);
+/* Since the transmitter started (or the reset): samples sent as silence,
+ * gaps (an open one counts), the longest gap; samples at the DSP's rate. */
+void   sbitx_drm_tx_silence(uint64_t *silent, uint64_t *gaps, uint64_t *longest);
+void   sbitx_drm_tx_silence_reset(void);
 
 /* The transmitter's Dream.ini for cfg, into buf; its length, or -1. */
 int    sbitx_drm_tx_ini(const sbitx_drm_tx_config *cfg, char *buf, size_t len);

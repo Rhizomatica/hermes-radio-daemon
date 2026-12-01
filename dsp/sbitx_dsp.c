@@ -3042,6 +3042,7 @@ void dsp_process_tx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
             fft_in[i] = re + I * im;
             fft_m[k] = fft_in[i];
         }
+        sbitx_drm_tx_sent(use, block_size - use, TX_RATE_HZ);
         drm_tx_fifo_n -= use;
         memmove(drm_tx_fifo_i, drm_tx_fifo_i + use, drm_tx_fifo_n * sizeof(float));
         memmove(drm_tx_fifo_q, drm_tx_fifo_q + use, drm_tx_fifo_n * sizeof(float));
