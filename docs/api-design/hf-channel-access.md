@@ -9,9 +9,27 @@ session at a time. This document proposes how the stations take turns, for UUCP 
 networks alike. It is meant to replace the gateway's `caller.sh` and NNCP's call schedule for
 calls over the air.
 
-It builds on ALE 2G in radiod ([ALE-DESIGN.md](../ALE-DESIGN.md)): addresses, calls with a
-handshake, AMD text, sounding, channel lists, scanning, and the hand-off of a link to voice
-or to Mercury. Nothing here is built yet. §14 lists what is still to decide.
+It builds on ALE 2G in radiod ([ALE-DESIGN.md](../ALE-DESIGN.md)).
+
+**Built and tested on radios** (ALE-DESIGN §16, §17):
+- the ALE receiver, including the combining receiver;
+- calls with the handshake, AMD text, reject and terminate;
+- scanning a channel list, and sounding;
+- the hand-off of a link to voice (RADEv2, SSB or FM), and who owns the radio meanwhile;
+- the `ale.*` commands and topics of the station API, and the web page `ale.html`.
+
+**Not built yet,** and proposed here:
+- the hand-off of a link to Mercury for data (ALE-DESIGN §5.2), driven by the transport
+  layer (§4);
+- the list of addresses answered automatically (§5);
+- the AMD tokens (§6);
+- the busy rule (§3), and the retries with a random, growing wait (§7);
+- the gateway's soundings feeding the choice of channel (§7);
+- jitter on the position beacon: `modem/beacon_tx.c` still sends at a fixed interval (§10);
+- replacing `caller.sh` and NNCP's call schedule. The gateway still calls through
+  `caller.sh` today, without ALE.
+
+§14 lists what is still to decide.
 
 ## 1. What changed since the first proposal
 
