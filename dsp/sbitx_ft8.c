@@ -101,10 +101,106 @@ bool sbitx_ft8_init(void)
 
 void sbitx_ft8_shutdown(void) {}
 
+/* A word WSJT-X would take for a callsign (its stdcall and compound-call
+ * checks, loosely): letters, digits and '/', a letter and a digit both in
+ * it, FT8_CALL_MIN to FT8_CALL_MAX long; or one already hashed, in <>. */
+#define FT8_CALL_MIN 3
+#define FT8_CALL_MAX 11
+
+static bool ft8_callsign_like(const char *w, size_t n)
+{
+    bool letter = false, digit = false;
+
+    if (n >= 2 && w[0] == '<' && w[n - 1] == '>')
+        return true;
+    if (n < FT8_CALL_MIN || n > FT8_CALL_MAX)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        if (w[i] >= 'A' && w[i] <= 'Z')
+            letter = true;
+        else if (w[i] >= '0' && w[i] <= '9')
+            digit = true;
+        else if (w[i] != '/')
+            return false;
+    }
+    return letter && digit;
+}
+
+/* The n-th word of s (from 0): where it starts, its length in *len. */
+static const char *ft8_word(const char *s, int n, size_t *len)
+{
+    for (;;) {
+        while (*s == ' ')
+            s++;
+        if (!*s)
+            return NULL;
+        size_t k = strcspn(s, " ");
+        if (n-- == 0) {
+            *len = k;
+            return s;
+        }
+        s += k;
+    }
+}
+
+/* A word ft8_lib takes in a callsign's place without hashing it: CQ's
+ * DE/QRZ relatives, or a CQ modifier ("CQ DX", "CQ 145"). */
+#define FT8_CQ_MOD_MAX 4
+
+static bool ft8_word_is(const char *w, size_t n, const char *s)
+{
+    return n == strlen(s) && !strncmp(w, s, n);
+}
+
+static bool ft8_cq_modifier(const char *w, size_t n)
+{
+    bool letters = n >= 1 && n <= FT8_CQ_MOD_MAX, digits = n == 3;
+
+    for (size_t i = 0; i < n; i++) {
+        letters = letters && w[i] >= 'A' && w[i] <= 'Z';
+        digits = digits && w[i] >= '0' && w[i] <= '9';
+    }
+    return letters || digits;
+}
+
+/* ft8_lib's encoder, except that a message whose callsign places hold
+ * words that are not callsigns goes as free text, as WSJT-X sends it:
+ * ft8_lib hashes any word it cannot pack as a callsign ("TEST DANIEL"
+ * went out as two hashes and arrived as "<...> <...>"). */
+static ftx_message_rc_t ft8_message_encode(ftx_message_t *msg, const char *text)
+{
+    ftx_message_rc_t rc = ftx_message_encode(msg, NULL, text);
+    ftx_message_type_t type;
+
+    if (rc != FTX_MESSAGE_RC_OK)
+        return rc;
+    type = ftx_message_get_type(msg);
+    if (type == FTX_MESSAGE_TYPE_STANDARD || type == FTX_MESSAGE_TYPE_NONSTD_CALL) {
+        size_t n0 = 0, n1 = 0, n2 = 0;
+        const char *w0 = ft8_word(text, 0, &n0), *w1 = ft8_word(text, 1, &n1);
+        const char *w2 = ft8_word(text, 2, &n2);
+        bool calls;
+
+        if (w0 && ft8_word_is(w0, n0, "CQ")) {
+            if (w1 && w2 && !ft8_callsign_like(w1, n1) && ft8_cq_modifier(w1, n1))
+                calls = ft8_callsign_like(w2, n2);       /* CQ DX PU2UIT */
+            else
+                calls = w1 && ft8_callsign_like(w1, n1);
+        } else {
+            calls = w0 && w1 && ft8_callsign_like(w1, n1) &&
+                    (ft8_callsign_like(w0, n0) || ft8_word_is(w0, n0, "DE") ||
+                     ft8_word_is(w0, n0, "QRZ"));
+        }
+        if (!calls)
+            rc = ftx_message_encode_free(msg, text);
+    }
+    return rc;
+}
+
 bool sbitx_ft8_can_encode(const char *message)
 {
     ftx_message_t msg;
-    return message && ftx_message_encode(&msg, NULL, message) == FTX_MESSAGE_RC_OK;
+    return message && ft8_message_encode(&msg, message) == FTX_MESSAGE_RC_OK;
 }
 
 int sbitx_ft8_encode(const char *message, float *signal, int max_samples,
@@ -118,7 +214,7 @@ int sbitx_ft8_encode(const char *message, float *signal, int max_samples,
      * old code passed a zeroed struct, which is non-NULL but has NULL
      * function pointers — pack28() then called save_hash() == NULL and
      * segfaulted. */
-    ftx_message_rc_t rc = ftx_message_encode(&msg, NULL, message);
+    ftx_message_rc_t rc = ft8_message_encode(&msg, message);
     if (rc != FTX_MESSAGE_RC_OK)
         return -1;
 

@@ -29,7 +29,12 @@
 #include "test_util.h"
 
 
-static unsigned rng = 12345;
+/* Each test starts from the same noise (setUp), so what one test draws
+ * does not depend on which tests ran before it. */
+#ifndef NOISE_SEED
+#define NOISE_SEED 30u
+#endif
+static unsigned rng = NOISE_SEED;
 static float gauss(void)
 {
     float u1, u2;
@@ -506,7 +511,7 @@ static void test_noise_only(void)
     TEST_ASSERT_LESS_OR_EQUAL_INT64_MESSAGE(2, rt_n, test_msg("RTTY printed %d characters from noise", rt_n));
 }
 
-void setUp(void) {}
+void setUp(void) { rng = NOISE_SEED; }
 void tearDown(void) {}
 
 static void test_ft8_snr_falls_with_noise(void)
@@ -716,6 +721,12 @@ static void test_ft8_grid_field(void)
     TEST_ASSERT_EQUAL_STRING("", out);
 }
 static void test_ft8_fields_free_text(void) { check_ft8_fields("HERMES TEST.9", 0.05f, "", "", ""); }
+/* Two words that are not callsigns: free text, not a nonstandard-call
+ * hash (which arrived as "<...> <...>"). */
+static void test_ft8_two_words_free_text(void) { check_ft8_fields("TEST DANIEL", 0.05f, "", "", ""); }
+static void test_ft8_cq_word_free_text(void)   { check_ft8_fields("CQ HERMESNET", 0.05f, "", "", ""); }
+/* A real nonstandard callsign keeps its type-4 message. */
+static void test_ft8_nonstd_call_kept(void)    { check_ft8_fields("CQ PJ4/KA1ABC", 0.05f, "CQ", "PJ4/KA1ABC", ""); }
 static void test_cw_clean(void)             { check_cw(0.0f); }
 static void test_cw_noisy(void)             { check_cw(0.4f); }
 static void test_rtty_clean(void)           { check_rtty(0.0f); }
@@ -736,6 +747,9 @@ int main(void)
     RUN_TEST(test_ft8_subtraction);
     RUN_TEST(test_ft8_hashed_call);
     RUN_TEST(test_ft8_fields_free_text);
+    RUN_TEST(test_ft8_two_words_free_text);
+    RUN_TEST(test_ft8_cq_word_free_text);
+    RUN_TEST(test_ft8_nonstd_call_kept);
     RUN_TEST(test_ft8_log_once);
     RUN_TEST(test_ft8_same_text_two_stations);
     RUN_TEST(test_ft8_dt_fold);
