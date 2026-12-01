@@ -8,6 +8,7 @@
 #include "gps.h"
 #include "pskreporter_ipfix.h"
 #include "js8_tx.h"
+#include "js8_msg.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +18,7 @@ bool js8_station(radio *radio_h, char *call, size_t call_size, char grid[JS8_GRI
     bool fixed;
     double lat, lon;
     pthread_mutex_lock(&radio_h->cfg_mutex);
-    snprintf(call, call_size, "%s", radio_h->callsign);
+    js8_msg_callsign(radio_h->callsign, call, call_size);
     fixed = radio_h->has_station_position;
     lat = radio_h->station_latitude;
     lon = radio_h->station_longitude;

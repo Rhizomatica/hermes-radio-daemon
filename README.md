@@ -826,7 +826,9 @@ those `js8_submodes` names (default `normal`):
   `@HB HEARTBEAT`, `EA1A SNR?`, `EA1A hello`), becomes JS8Call's frames
   (`js8_msg_pack`, its `buildMessageFrames`: heartbeats, directed commands,
   compound callsigns, Huffman or JSC text, a buffered command's checksum),
-  from `callsign` in the station's 4-character grid. Each frame goes out
+  from `callsign` in the station's 4-character grid. JS8 has no `-` in
+  callsigns, so a HERMES SSID goes out in JS8's compound form: `PU2UIT-2`
+  sends as `PU2UIT/2`. Each frame goes out
   in its own UTC period of the first enabled submode, at JS8Call's start
   delay, so JS8Call's receivers decode it; PTT keys 0.3 s before the slot.
   The tones are 79 of continuous-phase FSK from 1500 Hz, made a sample at

@@ -322,6 +322,28 @@ static int pack_read(const char *my, const char *grid, const char *text, bool fa
     return n;
 }
 
+/* A HERMES callsign with an SSID ("PU2UIT-2") goes out as JS8's compound
+ * form ("PU2UIT/2"); others are left alone. */
+static void test_ssid_callsign(void)
+{
+    static const struct { const char *in, *out; } CASES[] = {
+        { "PU2UIT-2", "PU2UIT/2" }, { "PU2UIT-12", "PU2UIT/12" }, { "PU2UIT", "PU2UIT" },
+        { "PU2UIT/7", "PU2UIT/7" }, { "PU2UIT-123", "PU2UIT-123" }, { "PU2UIT-A", "PU2UIT-A" },
+        { "-2", "-2" }, { "", "" },
+    };
+    char call[16];
+    for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
+        js8_msg_callsign(CASES[i].in, call, sizeof call);
+        TEST_ASSERT_EQUAL_STRING(CASES[i].out, call);
+    }
+
+    js8_msg m[16];
+    js8_msg_callsign("PU2UIT-2", call, sizeof call);
+    TEST_ASSERT_EQUAL_INT(1, pack_read(call, "", "@HB HEARTBEAT", true, m, 16));
+    TEST_ASSERT_EQUAL_STRING("PU2UIT/2: @HB HEARTBEAT", m[0].text);
+    TEST_ASSERT_EQUAL_INT(0, pack_read("PU2UIT-2", "", "@HB HEARTBEAT", true, m, 16));
+}
+
 static void test_pack_lines(void)
 {
     js8_msg m[16];
@@ -380,5 +402,6 @@ int main(void)
     RUN_TEST(test_jsc);
     RUN_TEST(test_chain);
     RUN_TEST(test_not_a_frame);
+    RUN_TEST(test_ssid_callsign);
     return UNITY_END();
 }
