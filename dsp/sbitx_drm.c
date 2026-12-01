@@ -60,9 +60,12 @@ static int n_to_stop;
  * return without the lock (tx_stop runs on every receive block) */
 static atomic_bool rx_pending, tx_pending;
 
+/* How often the drop and silence counts below are logged, at most. */
+#define DRM_LOG_INTERVAL_S 10
+
 /* Samples a ring had no room for, into Dream or out of it, logged at most
- * every 10 s: a Dream that falls behind gets a broken stream, and a
- * receiver fed one does not lock. */
+ * every DRM_LOG_INTERVAL_S: a Dream that falls behind gets a broken stream,
+ * and a receiver fed one does not lock. */
 typedef struct {
     const char *what;
     uint64_t in, out;
@@ -76,15 +79,88 @@ static void log_drops(dream_proc *p, drop_log *d)
     uint64_t in, out;
     time_t now = time(NULL);
 
-    if (!p || now - d->when < 10)
+    if (!p || now - d->when < DRM_LOG_INTERVAL_S)
         return;
     d->when = now;
     dream_proc_dropped(p, &in, &out);
     if (in != d->in || out != d->out)
         HLOGW(LOG_C, "Dream's %s: %llu samples dropped going in, %llu coming out, in %d s",
-              d->what, (unsigned long long) (in - d->in), (unsigned long long) (out - d->out), 10);
+              d->what, (unsigned long long) (in - d->in), (unsigned long long) (out - d->out),
+              DRM_LOG_INTERVAL_S);
     d->in = in;
     d->out = out;
+}
+
+/* Transmit samples that went out as silence because Dream had none ready,
+ * once its first ones went out (the wait for those is the start, not a
+ * gap). Dream's pace and the codec's differ (the sBitx codec runs about
+ * 300 ppm fast), so this is where a transmitter that falls behind shows:
+ * how much, in how many gaps, the longest; over the whole transmission,
+ * and logged at most every DRM_LOG_INTERVAL_S. The DSP thread alone uses
+ * it. Counts are samples at the DSP's rate. */
+#define MS_PER_S 1000.0
+
+typedef struct {
+    bool     started;
+    double   rate;
+    uint64_t run;                       /* the gap open now */
+    uint64_t silent, gaps, longest;     /* since the start */
+    uint64_t logged_silent, logged_gaps, logged_longest;   /* since the last log */
+    time_t   when;
+} silence_log;
+
+static silence_log tx_silence;
+
+void sbitx_drm_tx_silence_reset(void)
+{
+    tx_silence = (silence_log) { .when = time(NULL) };
+}
+
+void sbitx_drm_tx_silence(uint64_t *silent, uint64_t *gaps, uint64_t *longest)
+{
+    const silence_log *s = &tx_silence;
+
+    *silent = s->silent;
+    *gaps = s->gaps + (s->run ? 1 : 0);
+    *longest = s->run > s->longest ? s->run : s->longest;
+}
+
+void sbitx_drm_tx_sent(size_t sent, size_t silent, double rate)
+{
+    silence_log *s = &tx_silence;
+    time_t now = time(NULL);
+
+    s->rate = rate;
+    if (!s->started && !sent)
+        return;
+    s->started = true;
+    if (sent && s->run) {               /* a gap closes: data is before the silence in a block */
+        s->gaps++;
+        if (s->run > s->longest)
+            s->longest = s->run;
+        if (s->run > s->logged_longest)
+            s->logged_longest = s->run;
+        s->run = 0;
+    }
+    s->run += silent;
+    s->silent += silent;
+
+    if (now - s->when < DRM_LOG_INTERVAL_S)
+        return;
+    s->when = now;
+    if (s->silent != s->logged_silent) {
+        uint64_t longest = s->run > s->logged_longest ? s->run : s->logged_longest;
+        double ms = MS_PER_S / s->rate;
+
+        HLOGW(LOG_C, "Dream's transmitter: %.1f ms sent as silence in %d s, in %llu gaps%s, "
+              "the longest %.1f ms",
+              (double) (s->silent - s->logged_silent) * ms, DRM_LOG_INTERVAL_S,
+              (unsigned long long) (s->gaps - s->logged_gaps), s->run ? " and one open" : "",
+              (double) longest * ms);
+    }
+    s->logged_silent = s->silent;
+    s->logged_gaps = s->gaps;
+    s->logged_longest = 0;
 }
 
 /* The receiver's status report: Dream rewrites it about once a second, on
@@ -577,6 +653,7 @@ bool sbitx_drm_tx_start(const char *dream_path, const char *dir, const sbitx_drm
         return false;
     tx_drops.in = tx_drops.out = 0;
     tx_drops.when = time(NULL);
+    sbitx_drm_tx_silence_reset();
     tx_phase = 0.0;
     tx_primed = false;
     ctl_ask_start(&tx_req, &tx_pending, dream_path, dir, ini);

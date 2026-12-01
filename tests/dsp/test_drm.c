@@ -187,6 +187,39 @@ static void test_tx_ini(void)
 }
 
 /* What a report must be to reach the state frame: one JSON object */
+/* Transmit blocks with Dream's I/Q first and silence after: the wait for
+ * the first I/Q is not a gap, a gap spans blocks until I/Q comes again,
+ * and one still open counts. */
+#define TEST_BLOCK 1024
+#define TEST_RATE  96000.0
+
+static void test_tx_silence_gaps(void)
+{
+    uint64_t silent, gaps, longest;
+
+    sbitx_drm_tx_silence_reset();
+    sbitx_drm_tx_sent(0, TEST_BLOCK, TEST_RATE);            /* start: not counted */
+    sbitx_drm_tx_sent(TEST_BLOCK, 0, TEST_RATE);
+    sbitx_drm_tx_silence(&silent, &gaps, &longest);
+    TEST_ASSERT_EQUAL_UINT64(0, silent);
+    TEST_ASSERT_EQUAL_UINT64(0, gaps);
+
+    sbitx_drm_tx_sent(TEST_BLOCK - 10, 10, TEST_RATE);      /* a gap of 10 ... */
+    sbitx_drm_tx_sent(TEST_BLOCK, 0, TEST_RATE);            /* ... closed */
+    sbitx_drm_tx_sent(TEST_BLOCK - 4, 4, TEST_RATE);        /* 4 + a whole block ... */
+    sbitx_drm_tx_sent(0, TEST_BLOCK, TEST_RATE);
+    sbitx_drm_tx_sent(TEST_BLOCK - 6, 6, TEST_RATE);        /* ... closed; 6 open */
+    sbitx_drm_tx_silence(&silent, &gaps, &longest);
+    TEST_ASSERT_EQUAL_UINT64(10 + 4 + TEST_BLOCK + 6, silent);
+    TEST_ASSERT_EQUAL_UINT64(3, gaps);
+    TEST_ASSERT_EQUAL_UINT64(4 + TEST_BLOCK, longest);
+
+    sbitx_drm_tx_sent(TEST_BLOCK, 0, TEST_RATE);            /* the 6 closed */
+    sbitx_drm_tx_silence(&silent, &gaps, &longest);
+    TEST_ASSERT_EQUAL_UINT64(3, gaps);
+    TEST_ASSERT_EQUAL_UINT64(4 + TEST_BLOCK, longest);
+}
+
 static void test_json_object(void)
 {
     static const char *const good[] = {
@@ -373,6 +406,7 @@ int main(void)
     RUN_TEST(test_missing_program_stops_running);
     RUN_TEST(test_mix_down);
     RUN_TEST(test_tx_ini);
+    RUN_TEST(test_tx_silence_gaps);
     RUN_TEST(test_json_object);
     RUN_TEST(test_rx_status);
     RUN_TEST(test_loopback_through_dream);
