@@ -253,7 +253,7 @@ typedef struct {
 
 typedef struct {
     bool     used, on, carrier, first;
-    uint32_t first_mark_t;            /* when the channel's first mark began */
+    uint32_t first_mark_t;            /* when the channel's first kept mark began */
     float    pitch;
     float    rot[2], osc[2];
     float    tick[2];
@@ -393,6 +393,11 @@ static void chan_flush(cw_chan *c, sbitx_cw_rx_cb cb, void *user)
     c->snr_sum = 0.0f;                /* the next line's, whatever this one is */
     if (n == 0)
         return;
+    /* Only the channel's first line can have begun before it opened: the
+     * next starts after this one's end, whether this one is given out or
+     * not (a glitch as the envelope settled, a line of noise). */
+    bool first = c->first;
+    c->first = false;
     if (!c->locked)
         return;                       /* never saw both dots and dashes */
     float first_dot = c->dot;
@@ -401,12 +406,11 @@ static void chan_flush(cw_chan *c, sbitx_cw_rx_cb cb, void *user)
 
     /* A channel that opened mid-character (its audio began less than a
      * character gap before its first mark) has that character partial. */
-    if (c->first && c->first_mark_t < 3.0f * first_dot) {
+    if (first && c->first_mark_t < 3.0f * first_dot) {
         while (i < n && c->el[i].gap && c->el[i].gap <= 2.0f * (c->el[i].dot > 0 ? c->el[i].dot : first_dot))
             i++;
         i++;
     }
-    c->first = false;
     for (; i < n; i++) {
         const cw_el *e = &c->el[i];
         float dot = e->dot > 0.0f ? e->dot : first_dot;
@@ -515,8 +519,6 @@ static void chan_tick(cw_chan *c, float a, sbitx_cw_rx_cb cb, void *user)
 
     if (want && !c->on) {
         c->edge_t = c->t;
-        if (c->first && !c->first_mark_t)
-            c->first_mark_t = c->t;
     } else if (!want && c->on) {
         uint32_t len = c->t - c->edge_t;
         if (c->carrier) {
@@ -525,6 +527,10 @@ static void chan_tick(cw_chan *c, float a, sbitx_cw_rx_cb cb, void *user)
         } else if (len < CW_MIN_MARK) {
             c->edge_t = c->last_mark_t;   /* never there: the gap goes on */
         } else {
+            /* the first mark is the first one kept: a glitch while the
+             * envelope settles is not the station starting */
+            if (c->first && !c->first_mark_t)
+                c->first_mark_t = c->edge_t;
             c->edge_t = c->t;
             chan_mark_end(c, len, cb, user);
             c->last_mark_t = c->t;
@@ -534,6 +540,7 @@ static void chan_tick(cw_chan *c, float a, sbitx_cw_rx_cb cb, void *user)
             c->carrier = true;
             c->nel = 0;
             c->first = true;
+            c->first_mark_t = 0;      /* what comes after it starts afresh */
         }
     } else if (c->nel > 0 && (float) (c->t - c->edge_t) * CW_TICK_S > CW_FLUSH_S) {
         chan_flush(c, cb, user);
