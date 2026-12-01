@@ -15,6 +15,7 @@
  */
 
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -362,6 +363,11 @@ static void test_loopback_through_dream(void)
 
 int main(void)
 {
+    /* As radiod does (radio_daemon_core.c): a write to a Dream that has
+     * exited fails with EPIPE instead of killing the process. Without it,
+     * test_missing_program_stops_running dies of SIGPIPE whenever its write
+     * reaches the pipe after the child is gone. */
+    signal(SIGPIPE, SIG_IGN);
     UNITY_BEGIN();
     RUN_TEST(test_cat_echoes_in_order);
     RUN_TEST(test_missing_program_stops_running);
