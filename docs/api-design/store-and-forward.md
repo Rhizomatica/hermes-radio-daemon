@@ -166,10 +166,13 @@ turns. This is how they do it today, what goes wrong, and what radiod could do i
 
 ### What to do about it
 
-The design is in [hf-channel-access.md](hf-channel-access.md), a separate proposal:
-- only the gateway places ARQ calls;
-- a remote with traffic asks for one, with a short request frame in a window after the
-  gateway's poll frame, and retries a set number of times;
+The design is in [hf-channel-access.md](hf-channel-access.md), a separate proposal built on
+ALE ([ALE-DESIGN.md](../ALE-DESIGN.md)):
+- every Mercury call starts with an ALE link, so a collision costs seconds, not a minute;
+- the gateway is the hub: it calls the remotes it holds traffic for, and a remote with
+  traffic calls the gateway, with retries and a random, growing wait;
+- a remote doesn't call while it hears the gateway busy, which covers remotes that can't
+  hear each other;
 - every periodic frame gets random jitter per station.
 
 ## Order of work
