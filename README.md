@@ -1352,12 +1352,14 @@ link: over `ws://` passwords and session tokens cross the network in the clear.
 to `radio.state` and `radio.spectrum.rx`/`.tx`; a click centres a signal, the wheel tunes.
 Served from elsewhere, it logs in to the station named in its login form (CORS).
 
-`https://<station>:8080/map.html` is who the station hears on FT8, on a world map
-(`gui_interface/web/map.html`): it subscribes to `digi`, `radio.state` and `gps`, reads the
-last six hours from `GET /digi/log`, and places each sender by the locator it sends (until it
-sends one, by its callsign's country, a ring: `map-prefixes.js` from AD1C's `cty.dat`, made by
+`https://<station>:8080/map.html` is who the station hears on FT8 and JS8 and by its position
+beacon, on a world map (`gui_interface/web/map.html`): it subscribes to `digi`, `radio.state` and
+`gps`, reads the last six hours of each from `GET /digi/log`, and places each sender by the
+locator it sends, an FT8 station as a dot and a JS8 one as a triangle (until it sends one, by its
+callsign's country, hollow: `map-prefixes.js` from AD1C's `cty.dat`, made by
 `utils/map_prefixes.py`), coloured by SNR and fading with age. A station heard by its position
-beacon is a square at its exact position, and one in an emergency is ringed and labelled SOS.
+beacon (the Mercury broadcast frame) is a square at its exact position, and one in an emergency
+is ringed and labelled SOS. A selector shows all three or one mode alone.
 Stations in one place (one grid square, one country, one position) are spread round it in a
 small spiral, so none hides another at any zoom. With the station's GPS fix, or a locator typed in,
 it draws the paths and gives distance and bearing. **Listen** plays the receiver over
@@ -1526,8 +1528,8 @@ A self-contained websocket client is provided at `gui_interface/web/index.html`.
 - **Mercury tab** (mercury linked in): its status, TX gain, waterfall and
   callsign controls, its spectrum (binary type 4), message history and its
   other events, all on the daemon's websocket
-- **FT8 Map tab**: band buttons that put the radio in FT8 on each band's usual
-  frequency, or on any frequency typed in, above the FT8 map (`map.html`, which
+- **Map tab**: band buttons that put the radio in FT8 on each band's usual
+  frequency, or on any frequency typed in, above the station map (`map.html`, which
   logs in to the station API by itself)
 - RX audio playback via Web Audio API (8 kHz mono S16_LE)
 
