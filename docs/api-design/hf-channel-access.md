@@ -1,6 +1,7 @@
 # HF channel access on ALE: who calls whom, and how a station asks
 
-2026-12-01 · proposal for review · replaces the proposal of 2026-11-08 (#118)
+2026-12-01 · proposal for review, decisions of 2026-12-01 in §11 · replaces the proposal of
+2026-11-08 (#118)
 
 A HERMES network shares its HF channels among one gateway and its remote stations. Every
 exchange of mail, messages or files is one Mercury ARQ session, and a channel carries one
@@ -10,7 +11,7 @@ calls over the air.
 
 It builds on ALE 2G in radiod ([ALE-DESIGN.md](../ALE-DESIGN.md)): addresses, calls with a
 handshake, AMD text, sounding, channel lists, scanning, and the hand-off of a link to voice
-or to Mercury. Nothing here is built yet. §12 lists what is still to decide.
+or to Mercury. Nothing here is built yet. §14 lists what is still to decide.
 
 ## 1. What changed since the first proposal
 
@@ -54,8 +55,11 @@ first one invented, and keeps the first proposal's decisions where they still ap
    `busy_hold_s` after the last time it heard it. This covers the remotes that can't hear
    each other: they all hear the hub.
 6. **Voice goes first.** Any station may make an ALE voice call (RADEv2, SSB or FM) to any
-   other. While a voice link is up on a channel, or the station decodes digital voice on it,
-   no data call starts there; data waits `voice_hold_s` after the last voice (§11).
+   other, also while the gateway is busy with another station. It then uses a channel of the
+   list where it doesn't hear the gateway busy: on the gateway's channel the two would talk
+   over each other's sessions. While a voice link is up on a channel, or the station decodes
+   digital voice on it, no data call starts there; data waits `voice_hold_s` after the last
+   voice (§11).
 
 ## 4. A data session on an ALE link
 
@@ -116,9 +120,10 @@ The exact spelling and the size steps go into ALE-DESIGN when this is built.
   without being called. On a network with one channel there is nothing to choose, and the
   sounding is only the gateway's presence. The position beacon can do the same job on
   Mercury's waveforms (ALE-DESIGN §14.3).
-- **Scanning.** On a network with several channels every station scans the list, and calls
-  carry the scanning preamble. The list stays short, so calls stay short. On a network with
-  one channel the stations listen on it, which is how they work today.
+- **Scanning.** Every station scans the network's short channel list, the gateway included,
+  and calls carry the scanning preamble. The list stays short, so calls stay short. A network
+  may also run with the gateway listening on one channel and only the remotes scanning, or
+  with a single channel that every station listens on, which is how they work today.
 - **Invitations, if needed later.** If measurements on a busy network show remotes colliding
   on calls to the gateway, the gateway can invite them instead: a sounding with an AMD
   token opening a short window, which is the first proposal's poll. It is left out until
@@ -158,9 +163,20 @@ call and its accept do their job.
 - **The gateway's TCP calls** to the central server stay as they are.
 - **Mercury doesn't change.** It is placed and released through ALE's hand-off.
 
-## 11. Decisions kept from the first proposal
+## 11. Decisions
 
-Decided on 2026-11-11, and still valid:
+Decided on 2026-12-01:
+1. **Remotes call the gateway directly** (§3 (3)). Invitations stay a later option, for
+   when collisions show up (§7).
+2. **The ALE caller also places the Mercury call** (§4).
+3. **Every station scans a short channel list** (§7). A gateway listening on one channel
+   remains possible.
+4. **ALE addresses are the base callsigns** (§5), for now.
+5. **Remote-to-remote voice is allowed** while the gateway is busy, on another channel of
+   the list (§3 (6)).
+6. **The AMD tokens** as in §6, unless something clashes when built.
+
+Decided on 2026-11-11, kept from the first proposal:
 1. **The gateway is the hub.** On NNCP networks mail stays addressed to the final station,
    and is relayed through the gateway with NNCP's `via`, so it stays encrypted end to end.
 2. **No idle calls.** The gateway doesn't call a station that has nothing waiting and didn't
@@ -175,18 +191,22 @@ Dropped, because ALE does the job:
 
 ## 12. Parameters
 
-Network-wide, with per-station overrides. Each gets a named default with its reason when it
-is built.
+Network-wide, with per-station overrides. The defaults below are proposed, to be checked on
+the bench and in the field; each becomes a named constant with its reason when built.
 
-| Parameter | Meaning |
-|---|---|
-| `channels` | the network's channel list (ALE's channel file); one channel means listen, more means scan |
-| `answer` | addresses answered automatically (§5) |
-| `retries`, `retry_interval_s`, `retry_backoff`, `retry_jitter` | call attempts and the waits between them (§7) |
-| `busy_hold_s` | how long a remote waits after last hearing the gateway (§3) |
-| `voice_hold_s` | how long data waits after the last voice on a channel (§3) |
-| `sounding_interval_s`, `sounding_jitter` | the gateway's soundings (§7) |
-| `windows` | the gateway's time windows (§10) |
+| Parameter | Meaning | Proposed default | Why |
+|---|---|---|---|
+| `channels` | the network's channel list (ALE's channel file) | the network's one frequency | today's networks have one; a list is added per network |
+| `answer` | addresses answered automatically (§5) | gateway: its remotes; remote: its gateway | from the station list the gateway keeps |
+| `retries` | call attempts before giving up | 5 | with the waits below (1, 2, 4, 8 minutes), a quarter of an hour of trying |
+| `retry_interval_s` | wait before the second attempt | 60 | longer than an ALE call and its handshake |
+| `retry_backoff` | how much each wait grows | 2 | remotes that collided spread out fast |
+| `retry_jitter` | random spread of each wait | ±50 % | two remotes that collided rarely pick the same moment again |
+| `busy_hold_s` | how long a remote waits after last hearing the gateway | 30 | covers the gap between a link's end and the gateway's next call, and the quiet moments within a Mercury session |
+| `voice_hold_s` | how long data waits after the last voice on a channel | 120 | the pause of a voice conversation |
+| `sounding_interval_s` | how often the gateway sounds each channel | 1800 | enough for LQA on slow HF changes, little airtime |
+| `sounding_jitter` | random spread of each interval | ±20 % | as the position beacon (§10) |
+| `windows` | the gateway's time windows (§10) | none: always | a network without windows set never got its mail out (store-and-forward.md) |
 
 ## 13. Order of work
 
@@ -203,14 +223,6 @@ Each step is measured on the bench before the next.
 
 ## 14. Open questions
 
-1. **Remotes call directly (§3 (3)), or wait for an invitation (§7)?** This proposal lets
-   them call and keeps invitations for when collisions show up.
-2. **Who sends the Mercury call:** the ALE caller (this proposal), or always the gateway?
-3. **Scanning:** every station scans a short list (this proposal), or the gateway listens on
-   one channel and only the remotes scan?
-4. **AMD tokens:** the spelling in §6, and whether they clash with AMD usage on the networks
-   that matter.
-5. **ALE addresses:** the base callsign, or a separate ALE address per station?
-6. **Remote-to-remote voice:** allowed while the gateway is busy on the same channel, or held
-   like data?
-7. **Defaults** for the parameters in §12.
+1. **Defaults:** the values proposed in §12, to be confirmed on the bench and in the field.
+2. **AMD tokens:** whether the spelling of §6 clashes with AMD usage on the networks that
+   matter (checked when built).
