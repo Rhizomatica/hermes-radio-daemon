@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HERMES FT8 map</title>
+<title>HERMES station map</title>
 <!--
-  Who the station hears: every FT8 decode on the station API (hermes.v1),
-  the senders placed on a world map by the locator they send, or by their
-  callsign's country until they send one (map-prefixes.js). Log in,
+  Who the station hears: every FT8 and JS8 decode and every position beacon
+  (the Mercury broadcast frame) on the station API (hermes.v1), the senders
+  placed on a world map: a beacon exactly, the others by the locator they
+  send, or by their callsign's country until they send one (map-prefixes.js). Log in,
   subscribe to digi, radio.state and gps, and read the last hours from
   GET /digi/log. With rtc.offer, Listen plays the receiver (receive only).
   Self-contained: stations are often offline, so no library, no web font
@@ -111,10 +112,10 @@
     <div id="tip" hidden></div>
   </div>
   <aside>
-    <h2>FT8 received, newest first</h2>
+    <h2>FT8, JS8 and beacons received, newest first</h2>
     <div id="list">
       <table>
-        <thead><tr><th>UTC</th><th class="num">dB</th><th class="num">DT</th><th class="num" title="The USB dial frequency it was received on, kHz">dial</th><th class="num" title="The signal's centre on the air: the dial plus its audio offset, kHz">center</th><th>message</th><th class="num">km</th></tr></thead>
+        <thead><tr><th>UTC</th><th>mode</th><th class="num">dB</th><th class="num">DT</th><th class="num" title="The USB dial frequency it was received on, kHz">dial</th><th class="num" title="The signal's centre on the air: the dial plus its audio offset, kHz">center</th><th>message</th><th class="num">km</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
@@ -130,11 +131,19 @@
       <option value="0">everything loaded</option>
     </select>
   </label>
+  <label>Modes
+    <select id="modes">
+      <option value="all" selected>all</option>
+      <option value="FT8">FT8</option>
+      <option value="JS8">JS8</option>
+      <option value="BEACON">beacons</option>
+    </select>
+  </label>
   <label>Paths <input id="paths" type="checkbox" checked></label>
   <label>Station <input id="mygrid" placeholder="locator" maxlength="6" autocomplete="off"></label>
   <span class="stat" id="home">–</span>
   <span class="stat">SNR −24 <span class="legend"></span> +10 dB</span>
-  <span class="stat">● FT8 locator · ○ callsign's country · ■ beacon (exact) · <span class="sos">◯ SOS</span></span>
+  <span class="stat">● FT8 · ▲ JS8 · filled: its locator · hollow: its callsign's country · ■ beacon (exact) · <span class="sos">◯ SOS</span></span>
   <span class="stat">drag: move · wheel: zoom</span>
 </footer>
 
@@ -301,22 +310,27 @@ function showState() {
 }
 
 // The last hours from the log (the topic's snapshot is only what radiod
-// keeps in memory), newest first, a few pages of 200.
+// keeps in memory), newest first, a few pages of 200 for each mode: the log
+// takes one mode a query.
+var HISTORY_S = 6 * 3600, HISTORY_PAGE = 200, HISTORY_PAGES = 5;
 function loadHistory() {
-  var since = new Date(Date.now() - 6 * 3600 * 1000).toISOString();
-  var url = apiBase() + '/digi/log?mode=FT8&dir=rx&limit=200&since=' + encodeURIComponent(since);
-  (function page(u, left) {
-    fetch(u, {headers: authHeaders()}).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-      if (!j || !j.data) return;
-      j.data.forEach(add);
-      if (j.next_cursor && left > 1) page(url + '&cursor=' + encodeURIComponent(j.next_cursor), left - 1);
-    }).catch(function () {});
-  })(url, 5);
+  var since = new Date(Date.now() - HISTORY_S * 1000).toISOString();
+  MAP_MODES.forEach(function (mode) {
+    var url = apiBase() + '/digi/log?mode=' + mode + '&dir=rx&limit=' + HISTORY_PAGE +
+              '&since=' + encodeURIComponent(since);
+    (function page(u, left) {
+      fetch(u, {headers: authHeaders()}).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+        if (!j || !j.data) return;
+        j.data.forEach(add);
+        if (j.next_cursor && left > 1) page(url + '&cursor=' + encodeURIComponent(j.next_cursor), left - 1);
+      }).catch(function () {});
+    })(url, HISTORY_PAGES);
+  });
 }
 
 // ── decodes and stations ─────────────────────────────────────────────────
 // Decoded text and callsigns come off the air: untrusted, only ever text.
-var seen = {}, decodes = [], stations = {};   // stations: call -> {grid, lat, lon, last}
+var seen = {}, decodes = [], stations = {};   // stations: call -> {grid, lat, lon, last, lastBy}
 var GRID = /^[A-R]{2}[0-9]{2}([a-x]{2})?$/i;
 
 function gridToLatLon(g) {                     // the centre of the square
@@ -353,8 +367,11 @@ function countryOf(call) {
 }
 
 // A position beacon (docs/BEACON-FORMAT.md) places its station exactly; an
-// FT8 locator only at the centre of its square, and never over a beacon's.
+// FT8 or JS8 locator only at the centre of its square, and never over a beacon's.
 var BEACON = 'BEACON';
+var LOCATOR_MODES = {FT8: true, JS8: true};
+var MAP_MODES = ['FT8', 'JS8', BEACON];
+function modeShown(mode) { var m = $('modes').value; return m === 'all' || m === mode; }
 // The emergency codes (BEACON-FORMAT.md §7): 0 none, 8 a drill, 31 over.
 var EMERGENCY = {1: 'distress', 2: 'medical', 3: 'fire', 4: 'flood', 5: 'security',
                  6: 'missing person', 7: 'comms/power down', 8: 'exercise', 31: 'emergency over'};
@@ -365,19 +382,19 @@ function inEmergency(b) {
 }
 
 function add(d) {
-  if (!d || (d.mode !== 'FT8' && d.mode !== BEACON) || seen[d.id]) return;
+  if (!d || MAP_MODES.indexOf(d.mode) < 0 || seen[d.id]) return;
   seen[d.id] = true;
   d.t = Date.parse(d.at) || Date.now();
   // a hashed call comes as <...>, or <CALL> once resolved: only the latter is a station
   var call = d.dir === 'rx' && d.from ? String(d.from).toUpperCase().replace(/[<>]/g, '') : null;
   if (call && !/^[A-Z0-9\/]+$/.test(call)) call = null;
   if (call) {
-    var s = stations[call] || (stations[call] = {call: call});
+    var s = stations[call] || (stations[call] = {call: call, lastBy: {}});
     if (d.mode === BEACON && d.beacon && (!s.beacon || d.t >= s.beaconAt)) {
       s.beacon = d.beacon; s.beaconAt = d.t;
       s.lat = d.beacon.latitude; s.lon = d.beacon.longitude;
       s.grid = latLonToGrid(s.lat, s.lon); s.country = null;
-    } else if (d.mode === 'FT8' && !s.beacon && d.grid && GRID.test(d.grid)) {
+    } else if (LOCATOR_MODES[d.mode] && !s.beacon && d.grid && GRID.test(d.grid)) {
       var ll = gridToLatLon(d.grid);
       s.grid = d.grid; s.lat = ll[0]; s.lon = ll[1]; s.country = null;
     } else if (!s.grid && s.lat == null) {
@@ -385,6 +402,7 @@ function add(d) {
       if (c) { s.lat = c.lat; s.lon = c.lon; s.country = c.name; }
     }
     if (!s.last || d.t >= s.last.t) s.last = d;
+    if (!s.lastBy[d.mode] || d.t >= s.lastBy[d.mode].t) s.lastBy[d.mode] = d;
     d.station = s;
   }
   decodes.push(d);
@@ -405,7 +423,18 @@ function centerKHz(d) {
 
 function visible(d, now) {
   var max = +$('age').value;
-  return !max || now - d.t <= max * 1000;
+  return modeShown(d.mode) && (!max || now - d.t <= max * 1000);
+}
+
+// What the map shows of a station: the newest of what it was heard in, in
+// the modes shown and the time shown; null if nothing.
+function shownLast(s, now) {
+  var best = null;
+  MAP_MODES.forEach(function (m) {
+    var d = s.lastBy[m];
+    if (d && visible(d, now) && (!best || d.t > best.t)) best = d;
+  });
+  return best;
 }
 
 var listDirty = false, selected = null;
@@ -424,12 +453,12 @@ function renderList() {
     if (selected && d.station === selected) tr.className += ' sel';
     var km = d.station && d.station.lat != null && home ?
       (d.station.grid ? '' : '~') + Math.round(distance(home, d.station)) : '';
-    [new Date(d.t).toISOString().slice(11, 19), d.snr_db, d.dt_s == null ? '' : d.dt_s.toFixed(1),
+    [new Date(d.t).toISOString().slice(11, 19), d.mode === BEACON ? 'beacon' : d.mode, d.snr_db, d.dt_s == null ? '' : d.dt_s.toFixed(1),
      dialKHz(d), centerKHz(d), (d.dir === 'tx' ? 'TX ' : '') + (d.text || ''), km].forEach(function (v, i) {
       var td = document.createElement('td');
       td.textContent = v == null ? '' : v;
-      if (i !== 0 && i !== 5) td.className = 'num';
-      if (i === 5) td.className = 'text';
+      if (i > 1 && i !== 6) td.className = 'num';
+      if (i === 6) td.className = 'text';
       tr.appendChild(td);
     });
     if (d.station) tr.addEventListener('click', function () { select(d.station, true); });
@@ -610,12 +639,13 @@ function render() {
   var now = Date.now(), list = [], n = 0, heard = 0;
   for (var c in stations) {
     var s = stations[c];
-    if (!s.last || !visible(s.last, now)) continue;
+    s.shown = shownLast(s, now);
+    if (!s.shown) continue;
     heard++;                                    // a hashed call (<...>) has nowhere to go
     if (s.lat != null) list.push(s);
   }
   $('nheard').textContent = heard;
-  list.sort(function (a, b) { return a.last.t - b.last.t; });
+  list.sort(function (a, b) { return a.shown.t - b.shown.t; });
   var max = (+$('age').value || 6 * 3600) * 1000;
 
   if (home && $('paths').checked) {
@@ -650,7 +680,7 @@ function render() {
   drawn = [];
   ctx.textBaseline = 'middle';
   list.forEach(function (s) {
-    var age = Math.min(1, (now - s.last.t) / max), alpha = 1 - 0.65 * age;
+    var d = s.shown, age = Math.min(1, (now - d.t) / max), alpha = 1 - 0.65 * age;
     var sos = inEmergency(s.beacon);
     n++;
     offs.forEach(function (o) {
@@ -664,15 +694,16 @@ function render() {
       var r = s === selected ? 7 : 5;
       ctx.beginPath();
       if (s.beacon) ctx.rect(p[0] - r, p[1] - r, 2 * r, 2 * r);   // a beacon: its exact position
+      else if (d.mode === 'JS8') triangle(p[0], p[1], r * TRIANGLE_SCALE);
       else ctx.arc(p[0], p[1], r, 0, 2 * Math.PI);
-      if (s.grid) {                              // a beacon's square, or a locator's dot
-        ctx.fillStyle = s.beacon && s.last.mode === BEACON ? colours.accent : snrColour(s.last.snr_db, alpha);
+      if (s.grid) {                              // a beacon's square, or a locator's mark
+        ctx.fillStyle = s.beacon && d.mode === BEACON ? colours.accent : snrColour(d.snr_db, alpha);
         ctx.fill();
         ctx.lineWidth = s === selected ? 2 : 1;
         ctx.strokeStyle = s === selected ? colours.fg : 'rgba(0, 0, 0, .6)';
       } else {                                   // by its callsign's country: a ring
         ctx.lineWidth = s === selected ? 3 : 2;
-        ctx.strokeStyle = s === selected ? colours.fg : snrColour(s.last.snr_db, alpha);
+        ctx.strokeStyle = s === selected ? colours.fg : snrColour(d.snr_db, alpha);
       }
       ctx.stroke();
       if (sos) {
@@ -704,6 +735,13 @@ var SPREAD_PX = 8;                              // the spiral's step: markers 12
 var GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 var SAME_PLACE_DECIMALS = 4;                    // about 10 m: one place
 var SOS_RING_PX = 4;
+var TRIANGLE_SCALE = 1.25;                      // a JS8 triangle as heavy as an FT8 dot
+
+// A triangle pointing up, centred on its marker's point, r to its corners.
+function triangle(x, y, r) {
+  var h = r * Math.sqrt(3) / 2;
+  ctx.moveTo(x, y - r); ctx.lineTo(x + h, y + r / 2); ctx.lineTo(x - h, y + r / 2); ctx.closePath();
+}
 
 function nearest(x, y) {
   var best = null, bd = 100;
@@ -715,14 +753,15 @@ function nearest(x, y) {
 }
 
 function tipText(s) {
-  var d = s.last, lines = [s.call + '  ' + (s.grid || '~' + s.country + ' (from the callsign)')];
+  var d = s.shown || s.last, lines = [s.call + '  ' + (s.grid || '~' + s.country + ' (from the callsign)')];
   if (s.beacon) {
     var b = s.beacon;
     lines.push('beacon ' + b.latitude.toFixed(5) + ', ' + b.longitude.toFixed(5) +
                (b.altitude_m == null ? '' : '  ' + b.altitude_m + ' m'));
     if (b.emergency) lines.push('EMERGENCY ' + b.emergency + ': ' + (EMERGENCY[b.emergency] || 'code ' + b.emergency));
   }
-  lines.push((d.snr_db == null ? '' : d.snr_db + ' dB  ') + new Date(d.t).toISOString().slice(11, 19) + ' UTC');
+  lines.push((d.mode === BEACON ? 'beacon  ' : d.mode + '  ') + (d.snr_db == null ? '' : d.snr_db + ' dB  ') +
+             new Date(d.t).toISOString().slice(11, 19) + ' UTC');
   if (d.frequency_hz != null)
     lines.push('dial ' + dialKHz(d) + ' kHz USB' + (d.offset_hz != null ? ', center ' + centerKHz(d) + ' kHz' : ''));
   if (home) lines.push((s.grid ? '' : '~') + Math.round(distance(home, s)) + ' km  ' + Math.round(bearing(home, s)) + '°');
@@ -793,8 +832,11 @@ $('zin').addEventListener('click', function () { zoomAt(W / 2, H / 2, 1.6); });
 $('zout').addEventListener('click', function () { zoomAt(W / 2, H / 2, 1 / 1.6); });
 $('zhome').addEventListener('click', function () { view.lon = 0; view.lat = 20; view.scale = minScale(); clampView(); draw(); });
 $('age').addEventListener('change', function () { keep('hermes.mapage', this.value); listDirty = true; draw(); });
+$('modes').addEventListener('change', function () { keep('hermes.mapmodes', this.value); listDirty = true; draw(); });
 $('paths').addEventListener('change', function () { keep('hermes.mappaths', this.checked ? '1' : '0'); draw(); });
 if (recall('hermes.mapage')) $('age').value = recall('hermes.mapage');
+if (recall('hermes.mapmodes')) $('modes').value = recall('hermes.mapmodes');
+if ($('modes').selectedIndex < 0) $('modes').value = 'all';     // a stored value no longer offered
 if (recall('hermes.mappaths')) $('paths').checked = recall('hermes.mappaths') === '1';
 setInterval(function () { listDirty = true; draw(); }, 15000);     // ageing
 

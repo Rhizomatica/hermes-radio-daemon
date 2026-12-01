@@ -78,7 +78,7 @@ label { color: #080; }
 <body>
 
 <h1>HERMES Radio Control</h1>
-<div id="pages">On the station API (log in):<a href="tune.html">Tuner</a><a href="map.html">FT8 map</a><a href="spectrum.html">Spectrum</a><a href="ale.html">ALE</a></div>
+<div id="pages">On the station API (log in):<a href="tune.html">Tuner</a><a href="map.html">Station map</a><a href="spectrum.html">Spectrum</a><a href="ale.html">ALE</a></div>
 
 <div class="panel row">
   <label>WS:</label>
@@ -106,7 +106,7 @@ label { color: #080; }
   <span class="tab" onclick="show_tab('rig', this)">Rig Controls</span>
   <span class="tab" onclick="show_tab('spectrum-tab', this)">Spectrum</span>
   <span class="tab" onclick="show_tab('mercury', this)">Mercury</span>
-  <span class="tab" onclick="show_tab('map', this)">FT8 Map</span>
+  <span class="tab" onclick="show_tab('map', this)">Map</span>
 </div>
 
 <!-- Control tab -->
@@ -389,7 +389,7 @@ label { color: #080; }
   </div>
 </div>
 
-<!-- FT8 map tab: the band buttons tune on this socket; below them map.html,
+<!-- Map tab: the FT8 band buttons tune on this socket; below them map.html,
      which talks to the station API and asks for its own login. -->
 <div id="tab-map" class="tab-content">
   <div class="panel row" id="map-bar">
@@ -400,7 +400,7 @@ label { color: #080; }
            onkeydown="if (event.key === 'Enter') map_set_freq()">
     <button onclick="map_set_freq()">Set</button>
   </div>
-  <iframe id="map-frame" title="FT8 map"></iframe>
+  <iframe id="map-frame" title="Station map"></iframe>
 </div>
 
 <script>
