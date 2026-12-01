@@ -5,7 +5,7 @@
  * only stops running. The mix-down onto the dial and the transmitter's
  * Dream.ini need no Dream either.
  *
- * With DREAM set to a Dream (the xhe-aac-tx branch's console build, with
+ * With DREAM set to a Dream (the main branch's console build, with
  * fdk-xhe-aac), the whole loop runs through radiod's code: a tone pattern
  * into the transmitter, its I/Q (centred on the dial) into the receiver,
  * and the tones back.

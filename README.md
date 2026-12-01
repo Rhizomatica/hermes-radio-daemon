@@ -115,14 +115,14 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 sudo cmake --install build && sudo ldconfig
 ```
 
-**Dream** (optional, for DRM mode): its console build, from the `xhe-aac-tx`
+**Dream** (optional, for DRM mode): its console build, from the `main`
 branch of `rafael2k/dream`, which reads and writes raw s16le on stdin and
 stdout and transmits xHE-AAC. `CONFIG+=vendored-fdk` builds the fdk-aac it
 carries, with xHE-AAC. `DEFINES+=USE_CONSOLEIO` builds the console receiver's
 `--status-file`, the report radiod shows (lock, SNR, mode, services); a Dream
 without it still works, with no report.
 ```bash
-cd dream                     # your checkout of Dream, branch xhe-aac-tx
+cd dream                     # your checkout of Dream, branch main
 qmake6 CONFIG+=console CONFIG+=release CONFIG+=vendored-fdk DEFINES+=USE_CONSOLEIO dream.pro
 make
 sudo cp dream /usr/bin/dream
