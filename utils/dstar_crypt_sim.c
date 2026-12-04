@@ -15,9 +15,9 @@
  * usage: dstar_crypt_sim MODE in.wav out8k.wav [snr3k_dB] [foff_Hz] [CHAN] [seed] [join_s]
  *   MODE: plain | key | nokey (TX keyed, RX none) | wrongkey
  *   in.wav: 8 or 16 kHz mono 16-bit
- *   CHAN: awgn | good | mpg | mpp | mpd (two equal Rayleigh paths: 0.5 ms
- *         0.1 Hz, 1 ms 0.1 Hz, 2 ms 1 Hz, 4 ms 2 Hz; Gaussian Doppler),
- *         flat (one path, 1 Hz)
+ *   CHAN: a channel preset from utils/hf_channel.c (awgn; good, mpg, mpp,
+ *         mpd; the MIL-STD-188-110D test channels ...); run with no
+ *         arguments for the list
  *   join_s: seconds into the over at which the receiver starts listening
  *
  * Copyright (C) 2026 Rhizomatica
@@ -34,6 +34,7 @@
 #include <mbelib-neo/mbelib.h>
 
 #include "dstar_voice.h"
+#include "hf_channel.h"
 #include "sbitx_dstar.h"
 #include "voice_crypto.h"
 
@@ -45,33 +46,6 @@
 
 static const uint8_t KEY_A[VOICE_KEY_BYTES] = "hermes dstar_crypt_sim key A...";
 static const uint8_t KEY_B[VOICE_KEY_BYTES] = "hermes dstar_crypt_sim key B...";
-
-/* ---- channel, as in rade_crypt_sim ---- */
-static double gauss(void)
-{
-    double u1 = (rand() + 1.0) / (RAND_MAX + 2.0), u2 = rand() / (RAND_MAX + 1.0);
-    return sqrt(-2 * log(u1)) * cos(2 * M_PI * u2);
-}
-
-#define NSIN 64
-typedef struct { double f[NSIN], ph[NSIN]; } fader;
-static void fader_init(fader *f, double spread_hz)
-{
-    for (int k = 0; k < NSIN; k++) {
-        f->f[k] = gauss() * spread_hz / 2;
-        f->ph[k] = 2 * M_PI * rand() / (RAND_MAX + 1.0);
-    }
-}
-static double complex fader_at(const fader *f, double t)
-{
-    double sr = 0, si = 0;
-    for (int k = 0; k < NSIN; k++) {
-        double a = 2 * M_PI * f->f[k] * t + f->ph[k];
-        sr += cos(a);
-        si += sin(a);
-    }
-    return (sr + I * si) / sqrt(NSIN);
-}
 
 /* windowed-sinc low-pass, cutoff fc (Hz) at rate fs, n taps (odd) */
 static void lowpass(double *h, int n, double fc, double fs)
@@ -228,7 +202,8 @@ int main(int argc, char **argv)
 {
     if (argc < 4) {
         fprintf(stderr, "usage: %s plain|key|nokey|wrongkey in.wav out8k.wav "
-                        "[snr3k_dB] [foff_Hz] [awgn|good|mpg|mpp|mpd|flat] [seed] [join_s]\n", argv[0]);
+                        "[snr3k_dB] [foff_Hz] [CHAN] [seed] [join_s]\nCHAN:\n", argv[0]);
+        hf_channel_print_presets(stderr);
         return 1;
     }
     const char *mode = argv[1];
@@ -309,18 +284,12 @@ int main(int argc, char **argv)
     mbe_ambe2400EncoderFree(enc);
 
     /* channel */
-    int two = 0;
-    double spread = 0, delay_s = 0;
-    if (!strcmp(chan, "good"))      { two = 1; delay_s = 0.5e-3; spread = 0.1; }
-    else if (!strcmp(chan, "mpg"))  { two = 1; delay_s = 1e-3; spread = 0.1; }
-    else if (!strcmp(chan, "mpp"))  { two = 1; delay_s = 2e-3; spread = 1.0; }
-    else if (!strcmp(chan, "mpd"))  { two = 1; delay_s = 4e-3; spread = 2.0; }
-    else if (!strcmp(chan, "flat")) { spread = 1.0; }
-    else if (strcmp(chan, "awgn"))  { fprintf(stderr, "unknown channel %s\n", chan); return 1; }
-    fader fa, fb;
-    fader_init(&fa, spread);
-    fader_init(&fb, spread);
-    int d = (int) lround(delay_s * FS);
+    hf_channel hc;
+    if (hf_channel_init(&hc, chan, FS) < 0) {
+        fprintf(stderr, "unknown channel %s; one of:\n", chan);
+        hf_channel_print_presets(stderr);
+        return 1;
+    }
 
     /* noise per 3 kHz: unit carrier, complex noise over the 24 kHz band */
     double sigma = sqrt(8.0 / pow(10, snr / 10) / 2);
@@ -351,15 +320,9 @@ int main(int argc, char **argv)
     int dn = 0;
     for (size_t i = 0; i < sig_n; i++) {
         double t = i / FS;
-        double complex y;
-        if (spread == 0)
-            y = tx[i];
-        else if (!two)
-            y = fader_at(&fa, t) * tx[i];
-        else
-            y = (fader_at(&fa, t) * tx[i] + fader_at(&fb, t) * (i >= (size_t) d ? tx[i - d] : 0)) / sqrt(2);
+        double complex y = hf_channel_out(&hc, i, tx[i], i >= (size_t) hc.delay ? tx[i - hc.delay] : 0);
         y *= cexp(I * 2 * M_PI * foff * t);
-        y += sigma * (gauss() + I * gauss());
+        y += sigma * (hf_channel_gauss() + I * hf_channel_gauss());
         memmove(ifh + 1, ifh, sizeof(ifh) - sizeof(ifh[0]));
         ifh[0] = y;
         double complex z = 0;
