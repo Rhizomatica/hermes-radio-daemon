@@ -21,19 +21,21 @@
  * (1); CLIP=0, no clipper; SNR_PEAK=1, take snr3k against the over's peak
  * power instead of its mean (a transmitter that is peak-limited, as a PA
  * is).
- *   CHAN: awgn | mpg | mpp | mpd (two equal Rayleigh paths: 1 ms 0.1 Hz,
- *         2 ms 1 Hz, 4 ms 2 Hz; Gaussian Doppler), static (2 ms, frozen),
- *         flat (one path, 1 Hz)
+ *   CHAN: a channel preset from utils/hf_channel.c (awgn; mpg, mpp, mpd;
+ *         the MIL-STD-188-110D test channels ...); run with no arguments
+ *         for the list
  *
  * Copyright (C) 2026 Rhizomatica
  * Author: Rafael Diniz <rafael@riseup.net>
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <complex.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "hf_channel.h"
 #include "rade_api.h"
 #include "radae_vocoder.h"
 #include "rade_voice.h"
@@ -72,36 +74,6 @@ static void rx_hook(void *user, rade_v2_hook_frame *f)
     else
         voice_crypto_clear_key();
     f->align = rade_voice_rx_symbol(&vrx, f->z, (const float *) f->aux, f->sym);
-}
-
-/* ---- channel ---- */
-static double gauss(void)
-{
-    double u1 = (rand() + 1.0) / (RAND_MAX + 2.0), u2 = rand() / (RAND_MAX + 1.0);
-    return sqrt(-2 * log(u1)) * cos(2 * M_PI * u2);
-}
-
-/* Rayleigh path, Gaussian Doppler spectrum (Watterson): a sum of sinusoids
- * with frequencies from N(0, (spread/2)^2), unit mean power. */
-#define NSIN 64
-typedef struct { double f[NSIN], ph[NSIN]; } fader;
-static void fader_init(fader *f, double spread_hz)
-{
-    for (int k = 0; k < NSIN; k++) {
-        f->f[k] = gauss() * spread_hz / 2;
-        f->ph[k] = 2 * M_PI * rand() / (RAND_MAX + 1.0);
-    }
-}
-static void fader_at(const fader *f, double t, double *re, double *im)
-{
-    double sr = 0, si = 0;
-    for (int k = 0; k < NSIN; k++) {
-        double a = 2 * M_PI * f->f[k] * t + f->ph[k];
-        sr += cos(a);
-        si += sin(a);
-    }
-    *re = sr / sqrt(NSIN);
-    *im = si / sqrt(NSIN);
 }
 
 static RADE_COMP *sig;
@@ -161,8 +133,9 @@ static void wav_header(FILE *f, unsigned samples)
 int main(int argc, char **argv)
 {
     if (argc < 4) {
-        fprintf(stderr, "usage: %s plain|key|nokey|wrongkey in16k.wav out16k.wav "
-                        "[snr3k_dB] [foff_Hz] [awgn|mpg|mpp|mpd|static|flat] [seed] [join_s]\n", argv[0]);
+        fprintf(stderr, "usage: %s plain|key|nokey|wrongkey|clear in16k.wav out16k.wav "
+                        "[snr3k_dB] [foff_Hz] [CHAN] [seed] [join_s]\nCHAN:\n", argv[0]);
+        hf_channel_print_presets(stderr);
         return 1;
     }
     const char *mode = argv[1];
@@ -225,8 +198,7 @@ int main(int argc, char **argv)
         push(zero, 800);
 
     /* channel: paths, frequency offset, AWGN at the over's power */
-    double S = 0, fs = RADE_MODEM_SAMPLE_RATE, dly_ms = 0, spread = 0;
-    int two_paths = 1, fading = 1;
+    double S = 0, fs = RADE_MODEM_SAMPLE_RATE;
     /* the transmitter's clipper (rade_voice.h), on encrypted overs */
     const int clip = keyed_tx && !(getenv("CLIP") && !atoi(getenv("CLIP")));
     if (clip) {
@@ -244,36 +216,22 @@ int main(int argc, char **argv)
     const double S_mean = S;
     if (getenv("SNR_PEAK") && atoi(getenv("SNR_PEAK")))
         S = peak;
-    if (!strcmp(chan, "mpg"))         { dly_ms = 1; spread = 0.1; }
-    else if (!strcmp(chan, "mpp"))    { dly_ms = 2; spread = 1; }
-    else if (!strcmp(chan, "mpd"))    { dly_ms = 4; spread = 2; }
-    else if (!strcmp(chan, "static")) { dly_ms = 2; spread = 0; }
-    else if (!strcmp(chan, "flat"))   { two_paths = 0; spread = 1; }
-    else                              { fading = 0; }
-    int dly = (int) lround(dly_ms * fs / 1000);
-    fader f1, f2;
-    fader_init(&f1, spread);
-    fader_init(&f2, spread);
+    hf_channel hc;
+    if (hf_channel_init(&hc, chan, fs) < 0) {
+        fprintf(stderr, "unknown channel %s; one of:\n", chan);
+        hf_channel_print_presets(stderr);
+        return 1;
+    }
     double sigma = sqrt(S * fs / (3000 * pow(10, snr / 10)) / 2);
     RADE_COMP *ch = calloc(sig_n, sizeof(*ch));
     for (size_t i = 0; i < sig_n; i++) {
-        double re = sig[i].real, im = sig[i].imag;
-        if (fading) {
-            double t = (double) i / fs, g1r, g1i, g2r = 0, g2i = 0;
-            fader_at(&f1, t, &g1r, &g1i);
-            double dr = i >= (size_t) dly ? sig[i - dly].real : 0;
-            double di = i >= (size_t) dly ? sig[i - dly].imag : 0;
-            double k = 1;
-            if (two_paths) {
-                fader_at(&f2, t, &g2r, &g2i);
-                k = 1 / sqrt(2);   /* two unit-power paths, unit total */
-            }
-            re = k * (g1r * sig[i].real - g1i * sig[i].imag + g2r * dr - g2i * di);
-            im = k * (g1r * sig[i].imag + g1i * sig[i].real + g2r * di + g2i * dr);
-        }
+        const RADE_COMP *d = i >= (size_t) hc.delay ? &sig[i - hc.delay] : NULL;
+        double complex y = hf_channel_out(&hc, i, sig[i].real + I * sig[i].imag,
+                                          d ? d->real + I * d->imag : 0);
+        double re = creal(y), im = cimag(y);
         double ph = 2 * M_PI * foff * (double) i / fs, c = cos(ph), s = sin(ph);
-        ch[i].real = (float) (re * c - im * s + sigma * gauss());
-        ch[i].imag = (float) (re * s + im * c + sigma * gauss());
+        ch[i].real = (float) (re * c - im * s + sigma * hf_channel_gauss());
+        ch[i].imag = (float) (re * s + im * c + sigma * hf_channel_gauss());
     }
 
     /* RX */
