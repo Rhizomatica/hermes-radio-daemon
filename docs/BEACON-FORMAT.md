@@ -69,12 +69,35 @@ top 3 bits and a 5-bit extension.
 - **The extension** gives the message and its version:
   - `0` = compact beacon v1;
   - `1` = full beacon v1;
+  - `2` = Mercury gateway beacon v1, sent by Mercury itself (below);
   - `31` = escape: the message type is in byte 1, for later one-frame types;
-  - `2` to `30` are reserved.
+  - `3` to `30` are reserved.
 - **Unknown values:** a receiver ignores a frame whose extension it doesn't
   know.
 
-So a compact v1 beacon starts with `0xE0`, and a full v1 beacon with `0xE1`.
+So a compact v1 beacon starts with `0xE0`, a full v1 beacon with `0xE1`, and
+a gateway beacon with `0xE2`.
+
+**Layout 2, the gateway beacon.** Mercury itself sends it (opt-in, `[beacon]`
+in `mercury.ini`) every 15 minutes or so while it listens for calls. It
+carries the gateway's callsign, the dial frequency it listens on, its 4-character
+grid and its bandwidth, in one 14-byte frame on DATAC16:
+
+```
+ offset  size  field
+   0       1   header 0xE2
+   1       6   callsign, packed as §5
+   7       4   dial frequency, Hz, uint32 little-endian; 0 = unknown
+  11       2   grid: ((F1*18 + F2)*10 + D1)*10 + D2, plus 1, little-endian;
+               0 = none
+  13       1   bits 0-1: bandwidth (1 = 500, 2 = 2300, 3 = 2750 Hz, 0 =
+               unknown); bits 2-7: zero
+```
+
+Mercury's `docs/GATEWAY-BEACON.md` defines it
+([Rhizomatica/mercury#733](https://github.com/Rhizomatica/mercury/pull/733)).
+It isn't a position beacon, so radiod's decoder rejects it (`BEACON_E_LAYOUT`)
+and §8 drops it, as for any layout it doesn't know.
 
 ## 3. Compact layout (14 bytes)
 
