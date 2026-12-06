@@ -766,6 +766,14 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     radio_h->ale_handoff = !strcasecmp(s, "none") ? ALE_HANDOFF_NONE : ALE_HANDOFF_VOICE;
     s = iniparser_getstring(ini, "ale:voice_mode", "ssb");
     radio_h->ale_voice_mode = !strcasecmp(s, "rade") ? ALE_VOICE_RADE : ALE_VOICE_SSB;
+    s = iniparser_getstring(ini, "ale:answer", "");
+    snprintf(radio_h->ale_answer, sizeof(radio_h->ale_answer), "%s", s);
+    i = iniparser_getint(ini, "ale:data_start_timeout_s", ALE_DATA_START_TIMEOUT_S_DEFAULT);
+    radio_h->ale_data_start_timeout_s = (uint32_t) (i >= ALE_DATA_TIMEOUT_S_MIN && i <= ALE_DATA_TIMEOUT_S_MAX
+                                                    ? i : ALE_DATA_START_TIMEOUT_S_DEFAULT);
+    i = iniparser_getint(ini, "ale:data_idle_timeout_s", ALE_DATA_IDLE_TIMEOUT_S_DEFAULT);
+    radio_h->ale_data_idle_timeout_s = (uint32_t) (i >= ALE_DATA_TIMEOUT_S_MIN && i <= ALE_DATA_TIMEOUT_S_MAX
+                                                   ? i : ALE_DATA_IDLE_TIMEOUT_S_DEFAULT);
     s = iniparser_getstring(ini, "main:mercury_config", "/etc/mercury/mercury.ini");
     snprintf(radio_h->mercury_config, sizeof(radio_h->mercury_config), "%s", s);
     s = iniparser_getstring(ini, "main:mercury_args", "");

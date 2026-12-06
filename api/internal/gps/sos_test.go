@@ -40,6 +40,14 @@ func (q *queued) Start(name string, args ...string) error {
 	return nil
 }
 
+func (q *queued) Call(ctx context.Context, name string, args ...string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.calls = append(q.calls, strings.Join(append([]string{"call", name}, args...), " "))
+	q.stdin = append(q.stdin, nil)
+	return nil
+}
+
 // sosWait is how long a test waits for the SOS, queued in the background;
 // sosQuiet, how long it waits to see that nothing more runs.
 const (

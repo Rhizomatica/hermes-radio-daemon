@@ -18,11 +18,12 @@ It builds on ALE 2G in radiod ([ALE-DESIGN.md](../ALE-DESIGN.md)).
 - the hand-off of a link to voice (RADEv2, SSB or FM), and who owns the radio meanwhile;
 - the `ale.*` commands and topics of the station API, and the web page `ale.html`.
 
+**Built since** (ALE-DESIGN §18): the hand-off of a link to Mercury for data, driven by the
+transport layer (§4), the list of addresses answered automatically (§5), and the data token of
+§6.
+
 **Not built yet,** and proposed here:
-- the hand-off of a link to Mercury for data (ALE-DESIGN §5.2), driven by the transport
-  layer (§4);
-- the list of addresses answered automatically (§5);
-- the AMD tokens (§6);
+- the other AMD tokens (§6);
 - the busy rule (§3), and the retries with a random, growing wait (§7);
 - the gateway's soundings feeding the choice of channel (§7);
 - jitter on the position beacon: `modem/beacon_tx.c` still sends at a fixed interval (§10);
@@ -112,17 +113,20 @@ calls). The gateway knows its remotes' addresses from the station list it alread
 
 ALE 2G carries no field for why a station calls, so the reason travels in the AMD text at
 link-up, as private tokens a HERMES station reads and a stock ALE radio just displays. That
-is the same convention as the voice-mode token of ALE-DESIGN §5.1 (`~V:RADE`).
+is the same convention as the voice-mode token of ALE-DESIGN §5.1 (`^V:RADE`). AMD is sent in
+ALE's 64-character set (0x20 to 0x5F, upper case), which has `^` but not `~`, so the tokens
+start with `^` (they were first written with `~`, which no ALE radio can send).
 
 | Token | Sent by | Meaning |
 |---|---|---|
-| `~D` | either | a data call: hand the link to Mercury (§4) |
-| `~Q:<n>` | a remote | it has traffic for the gateway, about 4ⁿ kB queued |
-| `~P` | a remote | priority traffic |
-| `~SOS` | a remote | an emergency (§8) |
-| `~B` | the gateway | busy: try again later (a reject that says why) |
+| `^D` | either | a data call: hand the link to Mercury (§4) |
+| `^Q:<n>` | a remote | it has traffic for the gateway, about 4ⁿ kB queued |
+| `^P` | a remote | priority traffic |
+| `^SOS` | a remote | an emergency (§8) |
+| `^B` | the gateway | busy: try again later (a reject that says why) |
 
-The exact spelling and the size steps go into ALE-DESIGN when this is built.
+`^D` is built (ALE-DESIGN §18); the others' spelling and the size steps go into ALE-DESIGN
+when they are built.
 
 ## 7. Collisions, retries and channel choice
 
@@ -149,7 +153,7 @@ The exact spelling and the size steps go into ALE-DESIGN when this is built.
 
 ## 8. SOS
 
-- **A remote with an SOS doesn't wait.** It calls the gateway at once with `~SOS`, ignoring
+- **A remote with an SOS doesn't wait.** It calls the gateway at once with `^SOS`, ignoring
   `busy_hold_s` but not a transmission in progress, and repeats with a short random wait
   until it links.
 - **The gateway answers an SOS first,** ahead of any queued call, and outside the time
@@ -229,10 +233,10 @@ the bench and in the field; each becomes a named constant with its reason when b
 ## 13. Order of work
 
 1. **The data hand-off** of ALE-DESIGN §5.2, driven by the transport layer (§4), and the
-   automatic answer list (§5).
+   automatic answer list (§5). Built (ALE-DESIGN §18).
 2. **The gateway calls through it:** the transport layer replaces `caller.sh` and NNCP's call
    schedule for calls over the air; the gateway calls remotes it holds traffic for.
-3. **Remotes call the gateway** with `~Q`, `~P` and `~SOS`, with the busy rule and the
+3. **Remotes call the gateway** with `^Q`, `^P` and `^SOS`, with the busy rule and the
    retries.
 4. **Jitter** for the beacon and the soundings; soundings and LQA for channel choice.
 5. **The robust call layer** for links below the ALE 2G floor (ALE-DESIGN §14).
@@ -243,4 +247,5 @@ Each step is measured on the bench before the next.
 
 1. **Defaults:** the values proposed in §12, to be confirmed on the bench and in the field.
 2. **AMD tokens:** whether the spelling of §6 clashes with AMD usage on the networks that
-   matter (checked when built).
+   matter (checked when built). Building `^D` showed the first spelling, with `~`, could not be
+   sent at all (§6).

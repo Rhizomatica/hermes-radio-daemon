@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	rad "github.com/Rhizomatica/hermes-radio-daemon/api/cgo/radio"
@@ -50,6 +51,26 @@ func (ExecRunner) Start(name string, args ...string) error {
 	return nil
 }
 
+// CallStopWait is how long a call stopped (ctx) has to end, as uucico does
+// on SIGTERM (Stop's signal too), before it is killed.
+const CallStopWait = 10 * time.Second
+
+func (ExecRunner) Call(ctx context.Context, name string, args ...string) error {
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = CallStopWait
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if len(msg) > stderrMax {
+			msg = msg[:stderrMax]
+		}
+		return fmt.Errorf("%s: %w: %s", name, err, msg)
+	}
+	return nil
+}
+
 // NewRunner runs the transports' programs for ForRadio, a variable for the
 // tests.
 var NewRunner = func() Runner { return ExecRunner{} }
@@ -61,5 +82,5 @@ func ForRadio(r rad.Radio) *Layer {
 		Prefer:           Kind(t.Prefer),
 		UucicoAirOptions: t.UucicoAirOptions,
 		UucicoTCPSystems: t.UucicoTCPSystems,
-	}, NewRunner())
+	}, NewRunner()).WithAle(r)
 }

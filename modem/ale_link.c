@@ -14,6 +14,7 @@
 #include <time.h>
 
 #include "ale_engine.h"
+#include "ale_handoff.h"
 #include "modem_audio.h"
 #include "radio_backend.h"
 #include "radiod_log.h"
@@ -39,6 +40,19 @@ _Static_assert(ALE_MODE_USB == MODE_USB && ALE_MODE_LSB == MODE_LSB, "ALE's side
 #define ALE_CMD_TIMEOUT_MS   3000
 #define MS_PER_S             1000
 #define NS_PER_MS            1000000L
+/* A caller's request for data (its AMD) holds for the link that follows
+ * within this long: a call on a channel list takes well under a minute. */
+#define ALE_DATA_ASK_FRESH_MS     120000
+/* An asked-for end of a data link waits for the channel to be quiet this
+ * long, longer than the gap between a Mercury frame and the other side's
+ * answer, so ALE's terminate cuts neither. */
+#define ALE_DATA_SETTLE_MS        10000
+/* PC-ALE's link idle (ALE_LINK_IDLE_S) while a link is Mercury's: ALE hears
+ * no words of its own then, and radiod ends the link itself. */
+#define ALE_DATA_LINK_IDLE_S      86400
+/* An end of a data link the link layer refused (it was transmitting) is
+ * tried again this often. */
+#define ALE_DATA_END_RETRY_MS     1000
 
 static radio           *s_radio;
 static int16_t          s_ring[ALE_RING_SAMPLES];
@@ -61,6 +75,18 @@ static bool            s_dv_by_ale;      /* RADEv2 switched on for a voice hand-
  * each in turn), and the station comes back here after it. */
 static uint32_t        s_listen_hz;
 
+/* The link and what it was handed to (on the worker). */
+static bool             s_link_up;           /* LINKED, and handed over */
+static uint8_t          s_handoff;           /* ALE_HANDOFF_*, while s_link_up */
+static bool             s_call_data;         /* our call asked for data */
+static char             s_data_from[ALE_ADDRESS_MAX + 1];   /* a caller that asked for data */
+static int64_t          s_data_from_ms;
+static ale_data_session s_data;
+static bool             s_data_ending;       /* ALE's terminate is on its way */
+static int64_t          s_data_end_tried_ms; /* when a refused terminate was tried */
+static bool             s_answer_pending;    /* a call from ale:answer, to accept */
+static char             s_answer_peer[ALE_ADDRESS_MAX + 1];
+
 /* ── events ── */
 static pthread_mutex_t    s_ev_mutex = PTHREAD_MUTEX_INITIALIZER;
 static ale_link_event_rec s_ev[ALE_LINK_EVENTS_MAX];
@@ -73,11 +99,18 @@ static int64_t wall_ms(void)
     return (int64_t) t.tv_sec * MS_PER_S + t.tv_nsec / NS_PER_MS;
 }
 
-static uint32_t mono_ms(void)
+/* The monotonic clock in ms: radio:ptt_other_ms's, and (cut to 32 bits)
+ * the engine's. */
+static int64_t mono_ms64(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint32_t) ((uint64_t) t.tv_sec * MS_PER_S + (uint64_t) t.tv_nsec / NS_PER_MS);
+    return (int64_t) t.tv_sec * MS_PER_S + t.tv_nsec / NS_PER_MS;
+}
+
+static uint32_t mono_ms(void)
+{
+    return (uint32_t) mono_ms64();
 }
 
 static void push_event(const ale_link_event_rec *in)
@@ -132,6 +165,7 @@ static void update_status(void)
     s_st.votes = ls.votes;
     s_st.channels = ls.channels;
     s_st.owner = s_radio->owner;
+    s_st.handoff = s_link_up ? s_handoff : ALE_HANDOFF_NONE;
     pthread_mutex_unlock(&s_st_mutex);
 }
 
@@ -174,11 +208,29 @@ static void on_link_event(const ale_link_event *ev, void *user)
     switch (ev->kind)
     {
     case ALE_EV_STATE:      HLOGI(LOG_C, "state %s", ev->text); break;
-    case ALE_EV_CALL:       HLOGI(LOG_C, "call from %s%s", ev->peer,
-                                  s_radio->ale_auto_respond ? "" : " (ale.accept answers it)"); break;
+    case ALE_EV_CALL:
+    {
+        s_call_data = false;                /* a call to us: ours, if any, is over */
+        bool listed = !s_radio->ale_auto_respond && ale_address_in_list(s_radio->ale_answer, ev->peer);
+        HLOGI(LOG_C, "call from %s%s", ev->peer, s_radio->ale_auto_respond ? ""
+              : listed ? " (in ale:answer: answering it)" : " (ale.accept answers it)");
+        if (listed)
+        {
+            s_answer_pending = true;        /* accepted after the tick */
+            snprintf(s_answer_peer, sizeof(s_answer_peer), "%s", ev->peer);
+        }
+        break;
+    }
     case ALE_EV_LINKED:     HLOGI(LOG_C, "linked with %s", ev->peer); break;
     case ALE_EV_TERMINATED: HLOGI(LOG_C, "link with %s ended: %s", ev->peer, ev->text); break;
-    case ALE_EV_AMD:        HLOGI(LOG_C, "AMD from %s: %s", ev->peer, ev->text); break;
+    case ALE_EV_AMD:
+        HLOGI(LOG_C, "AMD from %s: %s", ev->peer, ev->text);
+        if (ale_amd_has_token(ev->text, ALE_TOKEN_DATA))
+        {
+            snprintf(s_data_from, sizeof(s_data_from), "%s", ev->peer);
+            s_data_from_ms = mono_ms64();
+        }
+        break;
     case ALE_EV_CHANNEL:    HLOGD(LOG_C, "tuned to %u Hz", ev->hz); break;
     default: break;
     }
@@ -304,6 +356,9 @@ static void release_radio(const char *why)
     if (s_saved_dv)
         radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx);
     ale_engine_set_stock(s_engine, s_radio->ale_stock_receiver);
+    s_link_up = s_call_data = s_data_ending = s_answer_pending = false;
+    s_handoff = ALE_HANDOFF_NONE;
+    s_data_from[0] = '\0';
     s_mode = ALE_START_MONITOR;
     HLOGI(LOG_C, "%s: the radio is back on %u Hz %s", why, s_saved_hz,
           s_saved_mode == MODE_LSB ? "LSB" : s_saved_mode == MODE_USB ? "USB" : "(its mode)");
@@ -325,33 +380,106 @@ static void keep_listening(void)
         HLOGI(LOG_C, "back on %u Hz", s_listen_hz);
 }
 
-/* A link up and handed to voice: others may key on the channel; back to
- * ALE alone when it ends. */
+/* A link just up: to voice or data, others may key on the channel. */
+static void hand_over(const ale_link_state *ls)
+{
+    s_link_up = true;
+    bool data = s_call_data
+        || (s_data_from[0] && ale_address_same(s_data_from, ls->peer)
+            && mono_ms64() - s_data_from_ms < ALE_DATA_ASK_FRESH_MS);
+    s_handoff = data ? ALE_HANDOFF_DATA : s_radio->ale_handoff;
+    if (s_handoff == ALE_HANDOFF_NONE)
+        return;
+    s_radio->owner = RADIO_OWNER_ALE_CHANNEL;
+    if (s_handoff == ALE_HANDOFF_DATA)
+    {
+        ale_engine_set_link_idle_s(s_engine, ALE_DATA_LINK_IDLE_S);
+        ale_data_begin(&s_data, mono_ms64());
+        s_data_ending = false;
+        s_data_end_tried_ms = 0;
+        HLOGI(LOG_C, "data on %u Hz with %s (%s): the channel is Mercury's until the session ends",
+              ls->hz, ls->peer, s_call_data ? "we called" : "they called");
+        return;
+    }
+    if (s_radio->ale_voice_mode == ALE_VOICE_RADE
+        && radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx))
+        s_dv_by_ale = true;
+    HLOGI(LOG_C, "voice on %u Hz with %s (%s): PTT is free", ls->hz, ls->peer,
+          s_dv_by_ale ? "RADEv2" : "SSB");
+}
+
+/* A data link: ended once its session is over (ale_handoff.h). */
+static void watch_data(const ale_link_state *ls)
+{
+    int64_t now = mono_ms64();
+    if (s_data_ending || now - s_data_end_tried_ms < ALE_DATA_END_RETRY_MS)
+        return;
+    const ale_data_limits lim = {
+        .start_timeout_ms = s_radio->ale_data_start_timeout_s * MS_PER_S,
+        .idle_timeout_ms = s_radio->ale_data_idle_timeout_s * MS_PER_S,
+        .settle_ms = ALE_DATA_SETTLE_MS,
+    };
+    int action = ale_data_check(&s_data, &lim, now, atomic_load(&s_radio->ptt_other_keyed),
+                                atomic_load(&s_radio->ptt_other_ms));
+    if (action == ALE_DATA_GO_ON)
+        return;
+    if (!ale_engine_terminate(s_engine))
+    {
+        if (!s_data_end_tried_ms)
+            HLOGW(LOG_C, "could not end the link with %s yet: trying again", ls->peer);
+        s_data_end_tried_ms = now;
+        return;
+    }
+    s_data_ending = true;
+    HLOGI(LOG_C, "ending the link with %s: %s", ls->peer, ale_data_end_reason(action));
+}
+
+/* The link is down: back to ALE alone. */
+static void take_back(void)
+{
+    if (s_dv_by_ale)
+    {
+        radio_backend_set_digital_voice(s_radio, false, s_radio->profile_active_idx);
+        s_dv_by_ale = false;
+    }
+    if (s_handoff == ALE_HANDOFF_DATA)
+    {
+        ale_engine_set_link_idle_s(s_engine, ALE_LINK_IDLE_S);
+        HLOGI(LOG_C, "data link over after %.0f s; ALE has the radio again",
+              (double) (mono_ms64() - s_data.up_ms) / MS_PER_S);
+    }
+    if (s_handoff != ALE_HANDOFF_NONE)
+        s_radio->owner = RADIO_OWNER_ALE_FULL;
+    s_link_up = s_call_data = s_data_ending = false;
+    s_handoff = ALE_HANDOFF_NONE;
+    s_data_from[0] = '\0';
+}
+
 static void follow_handoff(void)
 {
-    if (s_mode == ALE_START_MONITOR || s_radio->ale_handoff != ALE_HANDOFF_VOICE)
+    if (s_mode == ALE_START_MONITOR)
         return;
     ale_link_state ls;
     ale_engine_link_get_state(s_engine, &ls);
     bool linked = !strcmp(ls.state, "LINKED");
-    if (linked && s_radio->owner == RADIO_OWNER_ALE_FULL && !ls.transmitting)
-    {
-        s_radio->owner = RADIO_OWNER_ALE_CHANNEL;
-        if (s_radio->ale_voice_mode == ALE_VOICE_RADE
-            && radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx))
-            s_dv_by_ale = true;
-        HLOGI(LOG_C, "voice on %u Hz with %s (%s): PTT is free", ls.hz, ls.peer,
-              s_dv_by_ale ? "RADEv2" : "SSB");
-    }
-    else if (!linked && s_radio->owner == RADIO_OWNER_ALE_CHANNEL)
-    {
-        if (s_dv_by_ale)
-        {
-            radio_backend_set_digital_voice(s_radio, false, s_radio->profile_active_idx);
-            s_dv_by_ale = false;
-        }
-        s_radio->owner = RADIO_OWNER_ALE_FULL;
-    }
+    if (linked && !s_link_up && !ls.transmitting)
+        hand_over(&ls);
+    else if (linked && s_link_up && s_handoff == ALE_HANDOFF_DATA)
+        watch_data(&ls);
+    else if (!linked && s_link_up)
+        take_back();
+}
+
+/* A call from ale:answer: accepted once the tick that alerted it is over. */
+static void answer_listed(void)
+{
+    if (!s_answer_pending)
+        return;
+    s_answer_pending = false;
+    if (ale_engine_accept(s_engine))
+        HLOGI(LOG_C, "answered %s (ale:answer)", s_answer_peer);
+    else
+        HLOGW(LOG_C, "could not answer %s: the call is gone", s_answer_peer);
 }
 
 /* ── the operator's actions: a mailbox to the worker ── */
@@ -400,12 +528,21 @@ static int run_command(void)
     case CMD_CALL:      ok = ale_engine_call(s_engine, s_cmd.to, s_cmd.amd[0] ? s_cmd.amd : NULL); break;
     case CMD_ACCEPT:    ok = ale_engine_accept(s_engine); break;
     case CMD_REJECT:    ok = ale_engine_reject(s_engine); break;
-    case CMD_TERMINATE: ok = ale_engine_terminate(s_engine); break;
+    case CMD_TERMINATE:
+        /* a data link ends once its channel is quiet (watch_data) */
+        if (s_link_up && s_handoff == ALE_HANDOFF_DATA)
+            ok = s_data.end_asked = true;
+        else
+            ok = ale_engine_terminate(s_engine);
+        break;
     case CMD_SOUND:     ok = ale_engine_sound(s_engine); break;
     default: break;
     }
     if (ok && s_cmd.op == CMD_CALL)
+    {
+        s_call_data = ale_amd_has_token(s_cmd.amd, ALE_TOKEN_DATA);
         HLOGI(LOG_C, "calling %s%s%s", s_cmd.to, s_cmd.amd[0] ? " with AMD: " : "", s_cmd.amd);
+    }
     return ok ? ALE_LINK_OK : ALE_LINK_EBUSY;
 }
 
@@ -509,6 +646,7 @@ static void *worker(void *arg)
 
         uint32_t now = mono_ms();
         ale_engine_tick(s_engine, now);
+        answer_listed();
         if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
             modem_audio_tx_poll();      /* unkeys once an ended over has drained */
 

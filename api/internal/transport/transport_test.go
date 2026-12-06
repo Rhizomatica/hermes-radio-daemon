@@ -19,6 +19,8 @@ type fakeRunner struct {
 	stdin map[string][]byte
 	out   map[string]string // by program name
 	err   map[string]error
+	// callHook runs inside Call
+	callHook func(ctx context.Context)
 }
 
 func newFake() *fakeRunner {
@@ -39,6 +41,19 @@ func (f *fakeRunner) Start(name string, args ...string) error {
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, strings.Join(append([]string{"start", name}, args...), " "))
 	return f.err[name]
+}
+
+// Call records "call name arg arg", then runs callHook (a call in progress,
+// for the ALE tests) if set.
+func (f *fakeRunner) Call(ctx context.Context, name string, args ...string) error {
+	f.mu.Lock()
+	f.calls = append(f.calls, strings.Join(append([]string{"call", name}, args...), " "))
+	hook, err := f.callHook, f.err[name]
+	f.mu.Unlock()
+	if hook != nil {
+		hook(ctx)
+	}
+	return err
 }
 
 func (f *fakeRunner) last() string {

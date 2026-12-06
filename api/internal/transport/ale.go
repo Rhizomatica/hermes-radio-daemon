@@ -1,0 +1,292 @@
+package transport
+
+// Calls over ALE (docs/api-design/hf-channel-access.md §4): while ALE owns
+// the radio, a call over the air first links with the station by ALE,
+// asking for data (AleDataToken in the call's AMD). Once linked, the
+// channel is Mercury's: the call runs as it always does (uucico,
+// hermes-nncp-call), and when it ends, so does the link. The station
+// called answers the link (its ale:answer), and its Mercury, listening as
+// always, takes the session.
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	rad "github.com/Rhizomatica/hermes-radio-daemon/api/cgo/radio"
+)
+
+// Ale is the station's ALE link layer, as the calls drive it (rad.Radio).
+type Ale interface {
+	AleState() rad.AleState
+	AleCall(to, amd string) error
+	AleTerminate() error
+}
+
+// AleDataToken in a call's AMD asks the station called for a data link
+// (modem/ale_handoff.h ALE_TOKEN_DATA).
+const AleDataToken = "^D"
+
+// AleLinkTimeout bounds an ALE call: PC-ALE tries the station on each
+// channel of the list in turn, and a call on one channel links in 16 to
+// 19 s (ALE-DESIGN §17).
+var AleLinkTimeout = 3 * time.Minute
+
+// AlePoll is how often a call looks at ALE's state while it links.
+var AlePoll = 250 * time.Millisecond
+
+// ErrNoAleAddress: a station with no name that is a callsign, so no ALE
+// address to call it by.
+var ErrNoAleAddress = errors.New("the station has no callsign to call it by ALE")
+
+// AleAddressMax is the longest ALE address (ale_engine.h ALE_ADDRESS_MAX).
+const AleAddressMax = 15
+
+// aleWord is the length of an address word: ALE gives some addresses by
+// their first word only (modem/ale_handoff.h ALE_ADDRESS_WORD).
+const aleWord = 3
+
+// Log is where the calls over ALE report, as they run after Call returns.
+var Log = slog.Default()
+
+// One call over ALE at a time, station-wide: the radio has one link.
+var aleRun struct {
+	sync.Mutex
+	busy   bool
+	cancel context.CancelFunc
+}
+
+func aleCalling() bool {
+	aleRun.Lock()
+	defer aleRun.Unlock()
+	return aleRun.busy
+}
+
+func aleStop() {
+	aleRun.Lock()
+	defer aleRun.Unlock()
+	if aleRun.cancel != nil {
+		aleRun.cancel()
+	}
+}
+
+// AleAddress is the ALE address a station is called by: its base callsign
+// (hf-channel-access §5), the first of its names that is one (UUCP names a
+// station by its callsign), upper case and without an SSID ("-2").
+func AleAddress(st Station) string {
+	for _, n := range append([]string{st.Name}, st.Aliases...) {
+		base, _, _ := strings.Cut(strings.ToUpper(n), "-")
+		if isCallsign(base) {
+			return base
+		}
+	}
+	return ""
+}
+
+// isCallsign: an ALE address (A-Z 0-9) with a letter and a digit, as every
+// callsign has; a name such as "mercedes" is not one.
+func isCallsign(s string) bool {
+	if s == "" || len(s) > AleAddressMax {
+		return false
+	}
+	letter, digit := false, false
+	for _, c := range s {
+		switch {
+		case c >= 'A' && c <= 'Z':
+			letter = true
+		case c >= '0' && c <= '9':
+			digit = true
+		default:
+			return false
+		}
+	}
+	return letter && digit
+}
+
+// aleSame: the address ALE reports is the one called (or its first word).
+func aleSame(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return len(a) == aleWord && strings.HasPrefix(b, a)
+}
+
+func (l *Layer) aleOwnsRadio() bool {
+	if l.ale == nil {
+		return false
+	}
+	st := l.ale.AleState()
+	return st.Running && (st.Mode == "listen" || st.Mode == "scan")
+}
+
+// aleTarget is one station to call over ALE.
+type aleTarget struct {
+	kind Kind
+	addr string // its name on the transport
+	ale  string // its ALE address
+}
+
+// callOverAle: Call while ALE owns the radio. Calls over TCP go straight
+// out; the ones over the air run one after another on ALE links, after
+// Call returns.
+func (l *Layer) callOverAle(dest string, via Kind) ([]Kind, error) {
+	var targets []aleTarget
+	called := []Kind{}
+	if dest != "" {
+		k, st, addr, err := l.routeVia(dest, via)
+		if err != nil {
+			return nil, err
+		}
+		b := l.backend(k)
+		if !b.overAir(addr) {
+			return []Kind{k}, l.start(b, addr)
+		}
+		a := AleAddress(st)
+		if a == "" {
+			return nil, ErrNoAleAddress
+		}
+		targets = append(targets, aleTarget{k, addr, a})
+		called = append(called, k)
+	} else {
+		var err error
+		if targets, called, err = l.queuedTargets(via); err != nil {
+			return called, err
+		}
+	}
+	if len(targets) == 0 {
+		return called, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	aleRun.Lock()
+	if aleRun.busy {
+		aleRun.Unlock()
+		cancel()
+		return nil, ErrBusy
+	}
+	aleRun.busy, aleRun.cancel = true, cancel
+	aleRun.Unlock()
+	go func() {
+		defer func() {
+			aleRun.Lock()
+			aleRun.busy, aleRun.cancel = false, nil
+			aleRun.Unlock()
+			cancel()
+		}()
+		for _, t := range targets {
+			if ctx.Err() != nil {
+				return
+			}
+			l.callOne(ctx, t)
+		}
+	}()
+	return called, nil
+}
+
+// queuedTargets: every station with work queued, over via ("": any): the
+// ones over TCP are called now, the others returned to call over ALE.
+func (l *Layer) queuedTargets(via Kind) ([]aleTarget, []Kind, error) {
+	jobs, err := l.Queue(context.Background())
+	if err != nil {
+		return nil, nil, err
+	}
+	all := l.Stations()
+	var targets []aleTarget
+	called := []Kind{}
+	seen := map[string]bool{}
+	for _, j := range jobs {
+		key := string(j.Transport) + " " + j.Station
+		if seen[key] || (via != "" && via != j.Transport) {
+			continue
+		}
+		seen[key] = true
+		b := l.backend(j.Transport)
+		if b == nil {
+			continue
+		}
+		if !containsKind(called, j.Transport) {
+			called = append(called, j.Transport)
+		}
+		if !b.overAir(j.Station) {
+			if err := l.start(b, j.Station); err != nil {
+				Log.Error("call not started", "station", j.Station, "error", err)
+			}
+			continue
+		}
+		a := ""
+		for _, st := range all {
+			if st.Addr[j.Transport] == j.Station {
+				a = AleAddress(st)
+				break
+			}
+		}
+		if a == "" {
+			Log.Error("not called: no callsign to call it by ALE", "station", j.Station)
+			continue
+		}
+		targets = append(targets, aleTarget{j.Transport, j.Station, a})
+	}
+	return targets, called, nil
+}
+
+// callOne links with t by ALE, runs its call on the link, and ends the
+// link.
+func (l *Layer) callOne(ctx context.Context, t aleTarget) {
+	if err := l.aleLink(ctx, t.ale); err != nil {
+		Log.Error("ALE call failed: not called", "station", t.addr, "ale", t.ale, "error", err)
+		return
+	}
+	Log.Info("ALE link up: calling", "station", t.addr, "ale", t.ale, "transport", t.kind)
+	name, args := l.backend(t.kind).callCmd(t.addr)
+	start := time.Now()
+	err := l.run.Call(ctx, name, args...)
+	Log.Info("call over ALE ended", "station", t.addr, "seconds", int(time.Since(start).Seconds()),
+		"error", err)
+	// a data link ends once its channel is quiet (radiod's ale_link.c); one
+	// the station called already ended needs nothing
+	if st := l.ale.AleState(); st.State == "LINKED" && aleSame(st.Peer, t.ale) {
+		if err := l.ale.AleTerminate(); err != nil {
+			Log.Error("could not end the ALE link", "ale", t.ale, "error", err)
+		}
+	}
+}
+
+// aleLink calls addr by ALE, asking for data, and waits for the link.
+func (l *Layer) aleLink(ctx context.Context, addr string) error {
+	if err := l.ale.AleCall(addr, AleDataToken); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, AleLinkTimeout)
+	defer cancel()
+	tick := time.NewTicker(AlePoll)
+	defer tick.Stop()
+	calling := false
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+		st := l.ale.AleState()
+		switch st.State {
+		case "LINKED":
+			if aleSame(st.Peer, addr) {
+				return nil
+			}
+			return errors.New("linked with " + st.Peer + " instead")
+		case "CALLING", "HANDSHAKE":
+			calling = true
+		case "IDLE", "SCANNING":
+			if calling {
+				return errors.New("no answer")
+			}
+		case "OFF", "ERROR":
+			return errors.New("ALE is " + st.State)
+		}
+	}
+}

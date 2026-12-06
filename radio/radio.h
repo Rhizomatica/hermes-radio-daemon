@@ -50,9 +50,12 @@
 #define ALE_START_LISTEN  1
 #define ALE_START_SCAN    2
 /* ale:handoff, what an established link gives the channel to: nothing (ALE
- * keeps the radio), or voice in ale:voice_mode on the channel. */
+ * keeps the radio), or voice in ale:voice_mode on the channel.  A call
+ * whose AMD asks for data (modem/ale_handoff.h) is handed to Mercury
+ * whatever this says (ALE_HANDOFF_DATA, never a setting). */
 #define ALE_HANDOFF_NONE  0
 #define ALE_HANDOFF_VOICE 1
+#define ALE_HANDOFF_DATA  2
 #define ALE_VOICE_SSB     0
 #define ALE_VOICE_RADE    1
 #define ALE_PATH_MAX      256
@@ -73,6 +76,22 @@
 /* ale:accept_timeout_s: a call not accepted in this long is dropped */
 #define ALE_ACCEPT_TIMEOUT_S_DEFAULT 20
 #define ALE_ACCEPT_TIMEOUT_S_MAX     300
+/* ale:answer: the addresses whose calls are answered without ale.accept
+ * (a remote: its gateway; the gateway: its remotes), commas or spaces
+ * between them; room for a network's tens of stations. */
+#define ALE_ANSWER_LEN               512
+/* ale:data_start_timeout_s: a data link on which no Mercury frame goes out
+ * in this long ends.  Mercury's connect starts at once on the caller, but
+ * the callee keys only once it has decoded a connect frame, which takes
+ * several tries on a poor channel. */
+#define ALE_DATA_START_TIMEOUT_S_DEFAULT 120
+/* ale:data_idle_timeout_s: a data link on which nothing has been sent for
+ * this long ends.  During a session one side or the other keys every few
+ * seconds (frames and their acknowledgements); a long quiet means it is
+ * over and the caller's end did not reach us. */
+#define ALE_DATA_IDLE_TIMEOUT_S_DEFAULT  60
+#define ALE_DATA_TIMEOUT_S_MIN           10
+#define ALE_DATA_TIMEOUT_S_MAX           3600
 
 /* each K: words combined, 2 to 16 (12.5 s of a 32-word call holds 32) */
 #define ALE_COMBINE_K_MIN    2
@@ -531,6 +550,11 @@ typedef struct {
     /* A PTT off from someone else while ALE owns the radio: ALE stops
      * (radio_backend_set_ptt sets it, modem/ale_link.c clears it). */
     _Atomic bool    ale_stop_asked;
+    /* Keying by anyone but ALE (radio_backend.c): whether the radio is keyed
+     * for someone else now, and when that last changed (ms, monotonic).  A
+     * data hand-off reads Mercury's session from it. */
+    _Atomic bool    ptt_other_keyed;
+    _Atomic int64_t ptt_other_ms;
     bool    ale_stock_receiver;
     uint8_t ale_combine[ALE_COMBINE_MAX];
     uint8_t ale_combine_count;
@@ -538,7 +562,8 @@ typedef struct {
      * (PC-ALE's format), ale:lqa_file, ale:scan_dwell_ms, ale:auto_respond
      * (answer calls without ale.accept; off by default),
      * ale:accept_timeout_s, ale:auto_sounding (off by default), ale:start,
-     * ale:handoff, ale:voice_mode. */
+     * ale:handoff, ale:voice_mode, ale:answer, ale:data_start_timeout_s,
+     * ale:data_idle_timeout_s. */
     char     ale_self[16];
     char     ale_channel_file[ALE_PATH_MAX];
     char     ale_lqa_file[ALE_PATH_MAX];
@@ -549,6 +574,9 @@ typedef struct {
     uint8_t  ale_start;
     uint8_t  ale_handoff;
     uint8_t  ale_voice_mode;
+    char     ale_answer[ALE_ANSWER_LEN];
+    uint32_t ale_data_start_timeout_s;
+    uint32_t ale_data_idle_timeout_s;
     uint32_t ale_tx_tail_ms;
     /* The /api/v2 REST API and the hermes.v1 websocket (api,
      * Go), on the websocket_url listener.  With sessions they answer any

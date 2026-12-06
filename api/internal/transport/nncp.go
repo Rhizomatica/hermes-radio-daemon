@@ -128,12 +128,15 @@ func (n *nncp) cancel(ctx context.Context, station, id string) error {
 	return err
 }
 
-func (n *nncp) call(dest string) error {
+// overAir: hermes-nncp-call reaches its neighbours over the radio.
+func (n *nncp) overAir(dest string) bool { return true }
+
+func (n *nncp) callCmd(dest string) (string, []string) {
 	// -autotoss: what the call brings in is handed to its handlers at once.
 	if dest == "" {
-		return n.run.Start("hermes-nncp-call", "--all", "-autotoss")
+		return "hermes-nncp-call", []string{"--all", "-autotoss"}
 	}
-	return n.run.Start("hermes-nncp-call", "-autotoss", dest)
+	return "hermes-nncp-call", []string{"-autotoss", dest}
 }
 
 // processes: /proc/<pid>/comm keeps 15 characters of a name.
