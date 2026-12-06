@@ -82,6 +82,19 @@ static void test_conclusion_after_to_is_left_out(void)
     TEST_ASSERT_EQUAL_STRING("BOB", got.addr);
 }
 
+/* The bench's response (09:25:13-15): TO B0A, DATA H@@, its second copy
+ * unseen, then TIS B0A, DATA A@@, three word periods after the last word
+ * seen. It is the station called answering, not a sounding. */
+static void test_response_after_unseen_to_copy(void)
+{
+    word(ALE_PREAMBLE_TO, "B0A", 48);
+    word(ALE_PREAMBLE_DATA, "H@@", 48);
+    at += 2 * W;                                                   /* the second copy, not reported */
+    TEST_ASSERT_FALSE(word(ALE_PREAMBLE_TIS, "B0A", 48));
+    word(ALE_PREAMBLE_DATA, "A@@", 48);
+    TEST_ASSERT_FALSE(quiet());
+}
+
 /* A redundant sounding repeats its word, and the same station soon after
  * is one sounding; a TIS after a TWAS, or another station, is a new one. */
 static void test_repeats_are_one_sounding(void)
@@ -136,6 +149,7 @@ int main(void)
     RUN_TEST(test_short_address_twas);
     RUN_TEST(test_long_address_tis_with_fill);
     RUN_TEST(test_conclusion_after_to_is_left_out);
+    RUN_TEST(test_response_after_unseen_to_copy);
     RUN_TEST(test_repeats_are_one_sounding);
     RUN_TEST(test_next_word_completes);
     RUN_TEST(test_late_words_and_bad_addresses);

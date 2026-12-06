@@ -73,9 +73,11 @@ bool ale_sounding_word(ale_sounding_rx *rx, uint8_t preamble, const char *text3,
         return false;
     }
     bool done = complete(rx, out);
-    if (preamble == ALE_PREAMBLE_TO)
+    const bool to_address = rx->to_seen && end_sample - rx->to_end <= ALE_SOUNDING_NEXT_SAMPLES;
+    if (preamble == ALE_PREAMBLE_TO
+        || (to_address && (preamble == ALE_PREAMBLE_DATA || preamble == ALE_PREAMBLE_REP)))
     {
-        rx->to_seen = true;
+        rx->to_seen = true;             /* a TO word, or the rest of its address */
         rx->to_end = end_sample;
     }
     else if ((preamble == ALE_PREAMBLE_TIS || preamble == ALE_PREAMBLE_TWAS)

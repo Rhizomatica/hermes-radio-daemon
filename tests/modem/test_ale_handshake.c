@@ -29,6 +29,15 @@
 /* Silence on a link: past PC-ALE's link idle (ALE_LINK_IDLE_S), so a link
  * left at it ends, and one handed over must not. */
 #define QUIET_SECONDS  (ALE_LINK_IDLE_S + 15)
+/* A link handed over must also outlast PC-ALE's 120 s safety net
+ * (LINK_TIMEOUT_MS), which ended it whatever the link idle said. */
+#define HANDED_OVER_QUIET_SECONDS 150
+/* The audio's way between two radios, each way: TX buffering, the codecs,
+ * the TX tail. (The bench's failed call with AMD, the caller's calling
+ * budget running out during its ACK, needs the radios' slower turnarounds
+ * too; PC-ALE's StateMachine test 7c checks that budget.) */
+#define RADIO_LATENCY_STEPS 15        /* 300 ms */
+#define LATENCY_MAX_STEPS   32
 /* The link idle of a link handed over, as modem/ale_link.c sets it. */
 #define HANDED_OVER_IDLE_S 86400
 
@@ -120,6 +129,24 @@ static void play(station *s, int16_t *out)
 }
 
 static uint32_t now_ms;
+static unsigned latency_steps;      /* each way; 0: none */
+static int16_t  lat_a[LATENCY_MAX_STEPS][STEP_SAMPLES], lat_b[LATENCY_MAX_STEPS][STEP_SAMPLES];
+static unsigned lat_pos;
+
+/* What each radio's audio is when the other hears it, latency_steps later. */
+static void delay(int16_t *a, int16_t *b)
+{
+    if (!latency_steps)
+        return;
+    int16_t ta[STEP_SAMPLES], tb[STEP_SAMPLES];
+    memcpy(ta, lat_a[lat_pos], sizeof(ta));
+    memcpy(tb, lat_b[lat_pos], sizeof(tb));
+    memcpy(lat_a[lat_pos], a, sizeof(ta));
+    memcpy(lat_b[lat_pos], b, sizeof(tb));
+    memcpy(a, ta, sizeof(ta));
+    memcpy(b, tb, sizeof(tb));
+    lat_pos = (lat_pos + 1) % latency_steps;
+}
 
 static void run(unsigned ms)
 {
@@ -128,6 +155,7 @@ static void run(unsigned ms)
     {
         play(&sam, a);
         play(&bob, b);
+        delay(a, b);
         /* each hears the other when both are on one channel (and not itself) */
         if (sam.hz == bob.hz)
         {
@@ -167,7 +195,14 @@ static bool run_until_both(const char *want, unsigned max_ms)
     return false;
 }
 
-void setUp(void) { now_ms = 1000; }
+void setUp(void)
+{
+    now_ms = 1000;
+    latency_steps = 0;
+    lat_pos = 0;
+    memset(lat_a, 0, sizeof(lat_a));
+    memset(lat_b, 0, sizeof(lat_b));
+}
 void tearDown(void)
 {
     ale_engine_destroy(sam.e);
@@ -296,6 +331,34 @@ static void test_data_token_reaches_the_called_station(void)
     TEST_ASSERT_EQUAL_STRING("^D", amd->text);
 }
 
+/* With the radios' latency, a call with AMD on one channel links on both
+ * sides: the caller's ACK, which the station called links on, must not
+ * outlast the caller's own calling budget. */
+static void test_amd_call_links_with_radio_latency(void)
+{
+    latency_steps = RADIO_LATENCY_STEPS;
+    start(&sam, "SAM", false);
+    start(&bob, "BOB", true);           /* answered as radiod's ale:answer does */
+    run(1000);
+    TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", "^D"));
+    bool accepted = false, sam_left = false;
+    for (unsigned t = 0; t < CALL_SECONDS * 1000; t += STEP_MS)
+    {
+        run(STEP_MS);
+        if (!accepted && find(&bob, ALE_EV_CALL))
+            accepted = ale_engine_accept(bob.e);    /* after the tick that alerted it */
+        const char *st = state(&sam);
+        if (!strcmp(st, "IDLE") || !strcmp(st, "SCANNING"))
+            sam_left = true;                        /* the caller gave up */
+        if (!strcmp(state(&sam), "LINKED") && !strcmp(state(&bob), "LINKED"))
+            break;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(accepted, "BOB heard no call");
+    TEST_ASSERT_FALSE_MESSAGE(sam_left, "the caller gave up before linking");
+    TEST_ASSERT_EQUAL_STRING("LINKED", state(&sam));
+    TEST_ASSERT_EQUAL_STRING("LINKED", state(&bob));
+}
+
 static void link_sam_bob(void)
 {
     start(&sam, "SAM", false);
@@ -322,7 +385,7 @@ static void test_link_held_while_handed_over(void)
     link_sam_bob();
     ale_engine_set_link_idle_s(sam.e, HANDED_OVER_IDLE_S);
     ale_engine_set_link_idle_s(bob.e, HANDED_OVER_IDLE_S);
-    run(QUIET_SECONDS * 1000);
+    run(HANDED_OVER_QUIET_SECONDS * 1000);
     TEST_ASSERT_EQUAL_STRING("LINKED", state(&sam));
     TEST_ASSERT_EQUAL_STRING("LINKED", state(&bob));
     TEST_ASSERT_NULL(find(&sam, ALE_EV_TERMINATED));
@@ -399,6 +462,7 @@ int main(void)
     RUN_TEST(test_sounding_ends);
     RUN_TEST(test_amd_reaches_the_called_station);
     RUN_TEST(test_data_token_reaches_the_called_station);
+    RUN_TEST(test_amd_call_links_with_radio_latency);
     RUN_TEST(test_quiet_link_ends_at_the_link_idle);
     RUN_TEST(test_link_held_while_handed_over);
     RUN_TEST(test_manual_accept_waits_then_links);

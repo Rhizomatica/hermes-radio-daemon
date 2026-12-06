@@ -31,8 +31,13 @@
 /* A word continues a sounding when it ends within this of the last one:
  * the next word period, with room for the receiver's timing. */
 #define ALE_SOUNDING_NEXT_SAMPLES   (ALE_SOUNDING_WORD_SAMPLES * 3 / 2)
-/* A conclusion this soon after a TO word is a call's, not a sounding. */
-#define ALE_SOUNDING_AFTER_TO_SAMPLES (ALE_SOUNDING_WORD_SAMPLES * 3)
+/* A conclusion this soon after a TO word (or its address's DATA/REP words)
+ * is a call's or a response's, not a sounding. A call sends the TO address
+ * twice, and a receiver reports a word repeated within a few seconds once
+ * (ale_engine.cpp), so the second copy goes unseen: up to five words (a
+ * 15-character address) between the last TO word seen and the conclusion.
+ * On the bench a response's TIS came 3 word periods after it. */
+#define ALE_SOUNDING_AFTER_TO_SAMPLES (ALE_SOUNDING_WORD_SAMPLES * 8)
 /* The same station's sounding again within this is one sounding (a
  * redundant sounding repeats its words). */
 #define ALE_SOUNDING_REPEAT_SAMPLES (ALE_SOUNDING_WORD_SAMPLES * 25)
