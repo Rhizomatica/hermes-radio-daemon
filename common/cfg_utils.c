@@ -766,6 +766,8 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     radio_h->ale_handoff = !strcasecmp(s, "none") ? ALE_HANDOFF_NONE : ALE_HANDOFF_VOICE;
     s = iniparser_getstring(ini, "ale:voice_mode", "ssb");
     radio_h->ale_voice_mode = !strcasecmp(s, "rade") ? ALE_VOICE_RADE : ALE_VOICE_SSB;
+    s = iniparser_getstring(ini, "ale:sounding", "tis");
+    radio_h->ale_sounding_twas = !strcasecmp(s, "twas");
     s = iniparser_getstring(ini, "ale:answer", "");
     snprintf(radio_h->ale_answer, sizeof(radio_h->ale_answer), "%s", s);
     i = iniparser_getint(ini, "ale:data_start_timeout_s", ALE_DATA_START_TIMEOUT_S_DEFAULT);
