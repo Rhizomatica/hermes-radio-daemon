@@ -171,6 +171,11 @@ bool ale_engine_sound(ale_engine *e);
  * false while it is not idle or scanning, or the radio cannot. */
 bool ale_engine_tune(ale_engine *e, uint32_t hz, uint8_t mode);
 
+/* A link with no ALE word for this long ends (PC-ALE's Twa; its default
+ * ALE_LINK_IDLE_S).  ALE only hears its own words, so a link handed to
+ * voice or data gets a longer one, and the host ends it itself. */
+#define ALE_LINK_IDLE_S   30
+void ale_engine_set_link_idle_s(ale_engine *e, uint32_t seconds);
 /* Drive the controller (timers, handshake) and the transmitter: often,
  * every few ms, from the feeding thread.  now_ms: a monotonic clock. */
 void ale_engine_tick(ale_engine *e, uint32_t now_ms);

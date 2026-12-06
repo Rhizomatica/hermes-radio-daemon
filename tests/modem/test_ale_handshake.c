@@ -1,6 +1,7 @@
 /* test_ale_handshake - the ALE link layer (modem/ale_engine.cpp over PC-ALE's
  * controller), two stations on one simulated channel: a call, its three-way
- * handshake, AMD, a manual accept and a reject, and terminating a link.
+ * handshake, AMD, a manual accept and a reject, terminating a link, and a
+ * link held up without ALE words (handed to voice or data).
  *
  * Each station is an engine with radio callbacks: what one transmits is
  * played at 8 kHz, 20 ms a step, and heard by the other, as the radio's
@@ -25,6 +26,11 @@
 /* Long enough for a call, its handshake and a termination at the
  * controller's timing (a call is a few seconds of words). */
 #define CALL_SECONDS   60
+/* Silence on a link: past PC-ALE's link idle (ALE_LINK_IDLE_S), so a link
+ * left at it ends, and one handed over must not. */
+#define QUIET_SECONDS  (ALE_LINK_IDLE_S + 15)
+/* The link idle of a link handed over, as modem/ale_link.c sets it. */
+#define HANDED_OVER_IDLE_S 86400
 
 typedef struct
 {
@@ -275,6 +281,67 @@ static void test_amd_reaches_the_called_station(void)
     TEST_ASSERT_EQUAL_STRING("SAM", amd->peer);
 }
 
+/* The data call's token (modem/ale_handoff.h) is AMD text ALE can send:
+ * its 64-character set has '^' but no '~'. */
+static void test_data_token_reaches_the_called_station(void)
+{
+    TEST_ASSERT_FALSE(ale_amd_valid("~D"));
+    start(&sam, "SAM", false);
+    start(&bob, "BOB", false);
+    run(1000);
+    TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", "^D"));
+    TEST_ASSERT_TRUE_MESSAGE(run_until_both("LINKED", CALL_SECONDS * 1000), "no link");
+    const ale_link_event *amd = find(&bob, ALE_EV_AMD);
+    TEST_ASSERT_NOT_NULL_MESSAGE(amd, "no AMD");
+    TEST_ASSERT_EQUAL_STRING("^D", amd->text);
+}
+
+static void link_sam_bob(void)
+{
+    start(&sam, "SAM", false);
+    start(&bob, "BOB", false);
+    run(1000);
+    TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", NULL));
+    TEST_ASSERT_TRUE_MESSAGE(run_until_both("LINKED", CALL_SECONDS * 1000), "no link");
+}
+
+/* With no ALE word for the link idle, a link ends: the reason a link handed
+ * over gets a longer one. */
+static void test_quiet_link_ends_at_the_link_idle(void)
+{
+    link_sam_bob();
+    run(QUIET_SECONDS * 1000);
+    TEST_ASSERT_NOT_NULL(find(&sam, ALE_EV_TERMINATED));
+    TEST_ASSERT_NOT_NULL(find(&bob, ALE_EV_TERMINATED));
+}
+
+/* A link handed over stays up through the quiet, and is ended by its host;
+ * set back, the link idle ends a quiet link again. */
+static void test_link_held_while_handed_over(void)
+{
+    link_sam_bob();
+    ale_engine_set_link_idle_s(sam.e, HANDED_OVER_IDLE_S);
+    ale_engine_set_link_idle_s(bob.e, HANDED_OVER_IDLE_S);
+    run(QUIET_SECONDS * 1000);
+    TEST_ASSERT_EQUAL_STRING("LINKED", state(&sam));
+    TEST_ASSERT_EQUAL_STRING("LINKED", state(&bob));
+    TEST_ASSERT_NULL(find(&sam, ALE_EV_TERMINATED));
+
+    TEST_ASSERT_TRUE(ale_engine_terminate(sam.e));
+    run(CALL_SECONDS * 1000 / 4);
+    TEST_ASSERT_NOT_NULL_MESSAGE(find(&bob, ALE_EV_TERMINATED), "the called station missed the termination");
+    TEST_ASSERT_NOT_EQUAL(0, strcmp("LINKED", state(&bob)));
+
+    /* the next link, at the usual idle again */
+    ale_engine_set_link_idle_s(sam.e, ALE_LINK_IDLE_S);
+    ale_engine_set_link_idle_s(bob.e, ALE_LINK_IDLE_S);
+    sam.nev = bob.nev = 0;
+    TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", NULL));
+    TEST_ASSERT_TRUE_MESSAGE(run_until_both("LINKED", CALL_SECONDS * 1000), "no second link");
+    run(QUIET_SECONDS * 1000);
+    TEST_ASSERT_NOT_NULL(find(&sam, ALE_EV_TERMINATED));
+}
+
 static void test_manual_accept_waits_then_links(void)
 {
     start(&sam, "SAM", false);
@@ -331,6 +398,9 @@ int main(void)
     RUN_TEST(test_no_empty_keyups);
     RUN_TEST(test_sounding_ends);
     RUN_TEST(test_amd_reaches_the_called_station);
+    RUN_TEST(test_data_token_reaches_the_called_station);
+    RUN_TEST(test_quiet_link_ends_at_the_link_idle);
+    RUN_TEST(test_link_held_while_handed_over);
     RUN_TEST(test_manual_accept_waits_then_links);
     RUN_TEST(test_reject_gives_no_link);
     return UNITY_END();

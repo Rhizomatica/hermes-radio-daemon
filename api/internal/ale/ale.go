@@ -40,6 +40,7 @@ type State struct {
 	Votes          int     `json:"votes"`
 	Channels       int     `json:"channels"`
 	Owner          string  `json:"owner"`
+	Handoff        string  `json:"handoff"`
 	AutoRespond    bool    `json:"auto_respond"`
 	SamplesDropped uint64  `json:"samples_dropped"`
 }
@@ -69,7 +70,7 @@ func stateOf(s rad.AleState) State {
 	out := State{
 		Running: s.Running, Mode: s.Mode, State: s.State, Self: s.Self, Peer: str(s.Peer),
 		FrequencyHz: s.FrequencyHz, Sideband: "LSB", Transmitting: s.Transmitting,
-		LinkSeconds: s.LinkSeconds, Votes: s.Votes, Channels: s.Channels, Owner: s.Owner,
+		LinkSeconds: s.LinkSeconds, Votes: s.Votes, Channels: s.Channels, Owner: s.Owner, Handoff: s.Handoff,
 		AutoRespond: s.AutoRespond, SamplesDropped: s.SamplesDropped,
 	}
 	if s.USB {
@@ -80,6 +81,9 @@ func stateOf(s rad.AleState) State {
 	}
 	if out.Owner == "" {
 		out.Owner = "none"
+	}
+	if out.Handoff == "" {
+		out.Handoff = "none"
 	}
 	if out.State == "" {
 		out.State = "OFF"

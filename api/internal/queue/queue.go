@@ -121,6 +121,8 @@ func (h handlers) call(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, transport.ErrNotSupported):
 		api.Problem(w, r, http.StatusUnprocessableEntity, "not_supported",
 			"that transport does not reach the station", nil)
+	case errors.Is(err, transport.ErrNoAleAddress):
+		api.Problem(w, r, http.StatusUnprocessableEntity, "not_supported", err.Error(), nil)
 	case err != nil:
 		api.Problem(w, r, http.StatusInternalServerError, "internal", err.Error(), nil)
 	default:

@@ -176,7 +176,10 @@ func (u *uucp) cancel(ctx context.Context, station, id string) error {
 	return nil
 }
 
-func (u *uucp) call(dest string) error {
+// overAir: every system but the ones reached over TCP.
+func (u *uucp) overAir(dest string) bool { return !contains(u.s.UucicoTCPSystems, dest) }
+
+func (u *uucp) callCmd(dest string) (string, []string) {
 	// -m: report failures by mail, as hermes-api's calls did.
 	args := []string{"-m"}
 	if dest == "" {
@@ -190,7 +193,7 @@ func (u *uucp) call(dest string) error {
 		}
 		args = append(args, "-S", dest)
 	}
-	return u.run.Start("uucico", args...)
+	return "uucico", args
 }
 
 func (u *uucp) processes() []string { return []string{"uucico"} }

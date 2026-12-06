@@ -278,6 +278,7 @@ type AleState struct {
 	Votes          int
 	Channels       int
 	Owner          string // none, ale, ale_channel
+	Handoff        string // none, voice, data: what the link up now went to
 	AutoRespond    bool
 	SamplesDropped uint64
 }
@@ -306,6 +307,9 @@ var AleModes = []string{"monitor", "listen", "scan"}
 
 // AleOwners are who may tune and key, by number (RADIO_OWNER_*).
 var AleOwners = []string{"none", "ale", "ale_channel"}
+
+// AleHandoffs are what a link goes to, by number (ALE_HANDOFF_*).
+var AleHandoffs = []string{"none", "voice", "data"}
 
 type Radio interface {
 	State() State

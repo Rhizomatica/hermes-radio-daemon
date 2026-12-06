@@ -10,6 +10,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "cfg_utils.h"
 #include "radio_controls.h"
@@ -21,6 +22,9 @@
 #include "radiod_log.h"
 
 #define LOG_C "radio"
+
+#define MS_PER_S  1000
+#define NS_PER_MS 1000000L
 /* Timer reset flag — defined by hamlib/radio_hamlib.c (used only by hamlib's
  * profile-timeout io thread; harmless when hfsignals backend is selected). */
 extern _Atomic bool timer_reset;
@@ -211,18 +215,34 @@ static const char *ptt_source_name(ptt_source src)
     }
 }
 
-static void ptt_apply(radio *radio_h, bool txrx_state)
-{
-    const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
-    if (ops && ops->set_txrx_state)
-        ops->set_txrx_state(radio_h, txrx_state);
-}
-
 /* ALE's own keying is a modem's (modem_audio); the daemon's (an SWR trip) is
  * internal. */
 static bool is_ale(ptt_source src, long id)
 {
     return src == PTT_SRC_MODEM && id == ALE_LINK_PTT_ID;
+}
+
+static int64_t mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t) t.tv_sec * MS_PER_S + t.tv_nsec / NS_PER_MS;
+}
+
+/* Under ptt_lock, with the owner already updated: keying records its owner
+ * first, unkeying clears it first. */
+static void ptt_apply(radio *radio_h, bool txrx_state)
+{
+    const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
+    if (ops && ops->set_txrx_state)
+        ops->set_txrx_state(radio_h, txrx_state);
+    /* radio:ptt_other_*, for ALE's data hand-off */
+    if (txrx_state == IN_TX ? !is_ale(ptt_owner_src, ptt_owner_id)
+                            : atomic_load(&radio_h->ptt_other_keyed))
+    {
+        atomic_store(&radio_h->ptt_other_ms, mono_ms());
+        atomic_store(&radio_h->ptt_other_keyed, txrx_state == IN_TX);
+    }
 }
 
 void radio_backend_set_ptt(radio *radio_h, bool txrx_state,

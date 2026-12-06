@@ -46,6 +46,13 @@ func (f *fake) Start(name string, args ...string) error {
 	return nil
 }
 
+func (f *fake) Call(ctx context.Context, name string, args ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, strings.Join(append([]string{"call", name}, args...), " "))
+	return nil
+}
+
 func (f *fake) last() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -1142,6 +1142,7 @@ void radiod_api_ale_state_get(radiod_api_ale_state *out)
     out->votes = st.votes;
     out->channels = st.channels;
     out->owner = st.owner;
+    out->handoff = st.handoff;
     out->auto_respond = s_radio && s_radio->ale_auto_respond;
     out->samples_dropped = st.samples_dropped;
 #endif

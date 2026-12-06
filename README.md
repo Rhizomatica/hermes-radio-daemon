@@ -19,7 +19,7 @@ Radio control daemon for the [HERMES](https://github.com/Rhizomatica/hermes-net)
 - **Station API** (`/api/v2` REST and the `hermes.v1` WebSocket, as specified in `api/spec/`): handlers written in Go (`api/`), linked into the daemon; the daemon's C code owns every socket. Off by default; see [Station API](#station-api-apiv2-hermesv1)
 - **Mercury HF modem inside the daemon** (`enable_mercury`): keyed and fed audio by the daemon directly, its UI traffic on the daemon's websocket
 - **Broadcast plane and position beacons** (`broadcast_enable`): radiod is Mercury's broadcast client, sending files as a RaptorQ carousel from a spool directory, filing the ones it receives, and sending and receiving the HERMES position beacon ([docs/BEACON-FORMAT.md](docs/BEACON-FORMAT.md)); see [Broadcast Plane and Position Beacons](#broadcast-plane-and-position-beacons)
-- **ALE 2G** (`[ale] enable_ale`): MIL-STD-188-141B ALE through PC-ALE: listening, scanning, calls with the three-way handshake, AMD text, sounding, and a hand-off of the link to voice; a combining receiver hears scanning calls about 6 dB weaker than a standard one. Driven by the station API (`/api/v2/ale`, `ale.*`); see [ALE 2G](#ale-2g)
+- **ALE 2G** (`[ale] enable_ale`): MIL-STD-188-141B ALE through PC-ALE: listening, scanning, calls with the three-way handshake, AMD text, sounding, and a hand-off of the link to voice or to Mercury for UUCP and NNCP calls; a combining receiver hears scanning calls about 6 dB weaker than a standard one. Driven by the station API (`/api/v2/ale`, `ale.*`); see [ALE 2G](#ale-2g)
 - **GPS tracks** (`gps_logging`): the station's positions and every station's beacons, recorded in fixed records and read by time range; see [GPS Tracks](#gps-tracks)
 - WAV recording with remote start/stop on both backends
 - INI configuration at `/etc/hermes/core.ini` and `/etc/hermes/user.ini`
@@ -404,6 +404,9 @@ channel_file = /etc/hermes/ale-channels.ale   ; the scan list
 scan_dwell_ms = 784             ; two word periods on each channel
 handoff = voice                 ; a link gives the channel to voice
 voice_mode = ssb                ; or rade
+answer =                        ; addresses answered without ale.accept
+data_start_timeout_s = 120      ; a data link with no Mercury frame by then ends
+data_idle_timeout_s = 60        ; and one quiet this long
 stock_receiver = 1              ; PC-ALE's per-word receiver
 combine = 4,8,16                ; combining receiver: words summed, each K 2-16
 
@@ -922,11 +925,27 @@ filter, profile and PTT changes are refused (`busy` on the station API,
 `RPRT -9` on rigctld) until `ale.stop`, which tunes the radio back to the
 operator's frequency and mode; ALE's own tuning is never saved. A PTT off
 from any client stops ALE too. A call for this station waits for `ale.accept`
-(or `ale.reject`) unless `auto_respond = 1`; one not answered in
-`accept_timeout_s` (20) is dropped with nothing sent. Sounding is manual
-(`ale.sound`) unless `auto_sounding = 1`. Once a link is up, `handoff = voice`
-lets others key on the channel, in SSB or RADEv2 (`voice_mode`), until the
-link ends; ALE still holds the frequency.
+(or `ale.reject`) unless `auto_respond = 1` or the caller is in `answer`
+(addresses separated by commas: on a remote its gateway, on the gateway its
+remotes); one not answered in `accept_timeout_s` (20) is dropped with
+nothing sent. Sounding is manual (`ale.sound`) unless `auto_sounding = 1`.
+Once a link is up, `handoff = voice` lets others key on the channel, in SSB
+or RADEv2 (`voice_mode`), until the link ends; ALE still holds the
+frequency.
+
+**Data over ALE.** While ALE listens or scans, a UUCP or NNCP call over the
+air (`POST /api/v2/queue/call`, an SOS) first links with the station by ALE.
+The station's callsign is its ALE address, and the call's AMD carries `^D`,
+which asks for data. Once linked, the channel is Mercury's on both stations:
+the caller runs its `uucico` or `hermes-nncp-call` on it as always, and the
+station called, its Mercury listening as always, takes the session. When the
+call ends the caller ends the link, once the channel has been quiet for
+10 s, so the termination cuts no frame. ALE hears none of its own words
+meanwhile, so radiod follows the session by its keying. A data link with no
+Mercury frame within `data_start_timeout_s` ends, and so does one quiet for
+`data_idle_timeout_s`. Calls to several stations go one after another, and a
+call over TCP goes straight out. `GET /ale` shows `handoff: data` while a
+data link is up.
 
 The station API (`/api/v2`, operator role to act): `GET /ale` and the
 `ale.state` topic, `GET /ale/events` and the `ale.events` stream, and

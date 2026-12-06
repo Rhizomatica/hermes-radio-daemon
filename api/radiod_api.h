@@ -514,6 +514,7 @@ typedef struct {
     uint8_t  votes;
     uint16_t channels;
     uint8_t  owner;              /* 0 none, 1 ALE, 2 ALE's channel (RADIO_OWNER_*) */
+    uint8_t  handoff;            /* the link up now went to: 0 nothing, 1 voice, 2 data (ALE_HANDOFF_*) */
     bool     auto_respond;
     uint64_t samples_dropped;
 } radiod_api_ale_state;
