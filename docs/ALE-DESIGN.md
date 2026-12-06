@@ -442,7 +442,7 @@ ALELite public domain; all compatible with the combined binary. Keep PC-ALE's li
 
 **Status: not planned for v1; possible later.** Update 2026-12-06: we have MIL-STD-188-141D
 with Appendix G complete (4G, WALE), and WALE scans asynchronously as well, so it needs no common
-clock; 3G is only a pointer to STANAG 4538 there. A plan for 4G Deep WALE is
+clock; 3G is only a pointer to STANAG 4538 there. A plan for 4G WALE (Deep and Fast) is
 [WALE-PLAN.md](WALE-PLAN.md). The text below predates it.
 
 What we know and what we do not:
