@@ -764,3 +764,20 @@ layer's calls over ALE are tested against a fake ALE (`ale_test.go`): link, call
 answer; over TCP or with ALE only monitoring, straight out; a station without a callsign;
 every station with work, one after another; and stop.
 
+## 19. TWAS soundings
+
+A sounding was TIS, "here, calls welcome". `ale.sound` with `twas` sends it as TWAS, "here, but
+not taking calls": a station that only sounds to be heard, as a beacon, or a busy gateway.
+`ale:sounding = twas` makes the automatic soundings TWAS. PC-ALE (main 57d07e4) gained
+`send_sounding(twas)`, `set_automatic_sounding_twas`, and takes heard TWAS soundings into LQA
+as it did TIS ones.
+
+Other stations' soundings are put together in radiod from the words heard
+(`modem/ale_sounding.c`, tested in `test_ale_sounding`): the TIS or TWAS anchor word, then DATA
+and REP words for the rest of the address; a conclusion that follows TO words is a call's or a
+link's end and is left out; the same sounding again within ten seconds is one. Each is an
+`ale.events` event `sounding` with the whole address, TIS or TWAS, and the weakest word's
+votes, in every mode, monitor included. `ale.html` has a Sound TWAS button and lists them.
+
+A sounding is one conclusion, a word or two: a station scanning a long channel list may miss
+it. The redundant sounding of 141B (the conclusion repeated over a scan cycle) is not built.
