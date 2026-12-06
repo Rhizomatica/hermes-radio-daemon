@@ -346,14 +346,14 @@ ws_client: $(WS_CLIENT_SRCS) gui_interface/websocket/ws_frame.h gui_interface/we
 
 # ── D-STAR voice encryption through the GMSK modem and a simulated FM
 # channel, a testing aid (not built by "all"): utils/dstar_crypt_sim.c ──
-DSTAR_CRYPT_SIM_OBJS = utils/dstar_crypt_sim.o dsp/dstar_voice.o dsp/voice_crypto.o \
+DSTAR_CRYPT_SIM_OBJS = utils/dstar_crypt_sim.o utils/hf_channel.o dsp/dstar_voice.o dsp/voice_crypto.o \
                        dsp/sbitx_dstar.o vendor/hermes_log/hermes_log.o
 dstar_crypt_sim: $(DSTAR_CRYPT_SIM_OBJS)
 	$(CC) $(CFLAGS) $(DSTAR_CRYPT_SIM_OBJS) -o $@ -lmbe-neo -lcrypto -lpthread -lm
 
 # ── RADE V2 voice scrambling over a simulated HF channel, a testing aid
 # (not built by "all"): utils/rade_crypt_sim.c ──
-RADE_CRYPT_SIM_OBJS = utils/rade_crypt_sim.o dsp/rade_voice.o dsp/voice_crypto.o \
+RADE_CRYPT_SIM_OBJS = utils/rade_crypt_sim.o utils/hf_channel.o dsp/rade_voice.o dsp/voice_crypto.o \
                       dsp/radae_vocoder.o $(RADE_C_EMBED_OBJS) $(OPUS_DNN_OBJS) \
                       vendor/hermes_log/hermes_log.o
 utils/rade_crypt_sim.o: EXTRA_CPPFLAGS := $(RADE_C_EMBED_CPPFLAGS) $(OPUS_DNN_CPPFLAGS)
@@ -410,7 +410,7 @@ install: radio_daemon radio_client dec_beacon
 # ── clean ───────────────────────────────────────────────────────
 clean:
 	rm -f radio_daemon radio_client dec_beacon ale_tool ws_client dstar_crypt_sim rade_crypt_sim \
-	      utils/dstar_crypt_sim.[od] utils/rade_crypt_sim.[od] \
+	      utils/dstar_crypt_sim.[od] utils/rade_crypt_sim.[od] utils/hf_channel.[od] \
 	      $(DAEMON_OBJS) $(DAEMON_OBJS:.o=.d) $(TEST_BINS) tests/modem/dec_beacon_t $(TEST_STAMP) \
 	      $(GO_API_LIB) $(GO_API_DIR)/libhermes_api.h .radiod_version
 
