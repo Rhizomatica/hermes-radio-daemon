@@ -851,6 +851,9 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     i = iniparser_getint(ini, "main:caller_retry_interval_s", CALLER_RETRY_INTERVAL_S_DEFAULT);
     radio_h->caller_retry_interval_s = (uint32_t) (i >= 1 && i <= CALLER_INTERVAL_S_MAX
                                                    ? i : CALLER_RETRY_INTERVAL_S_DEFAULT);
+    i = iniparser_getint(ini, "main:caller_busy_hold_s", CALLER_BUSY_HOLD_S_DEFAULT);
+    radio_h->caller_busy_hold_s = (uint32_t) (i >= 0 && i <= CALLER_INTERVAL_S_MAX
+                                              ? i : CALLER_BUSY_HOLD_S_DEFAULT);
 
     s = iniparser_getstring(ini, "main:log_level", "info");
     snprintf(radio_h->log_level, sizeof(radio_h->log_level), "%s", s);

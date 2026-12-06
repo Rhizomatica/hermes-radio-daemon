@@ -96,7 +96,7 @@ func (h handlers) sosJobs(code int, sent time.Time) ([]string, *transport.Layer)
 		h.log.Error("SOS not queued to its recipients", "code", code, "error", err)
 		return nil, nil
 	}
-	l := transport.ForRadio(h.r).Snapshot()
+	l := transport.ForRadio(h.r).Snapshot().WithSOS()
 	args := []string{strconv.FormatInt(sent.UnixMilli(), 10)}
 	queued := []string{}
 	for _, dest := range list {

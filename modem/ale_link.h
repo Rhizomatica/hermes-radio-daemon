@@ -86,6 +86,7 @@ typedef struct
     uint16_t channels;
     uint8_t  owner;                 /* RADIO_OWNER_* */
     uint8_t  handoff;               /* ALE_HANDOFF_*: what the link up now went to */
+    int64_t  channel_heard_ms;      /* others last heard on the channel (wall ms; 0 never) */
     uint64_t samples_heard;
     uint64_t samples_dropped;
 } ale_link_status;

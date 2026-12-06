@@ -397,6 +397,7 @@ typedef struct {
     uint32_t caller_poll_s;
     uint32_t caller_retries;
     uint32_t caller_retry_interval_s;
+    uint32_t caller_busy_hold_s;
 } radiod_api_transport;
 
 int radiod_api_transport_get(radiod_api_transport *out);
@@ -520,6 +521,7 @@ typedef struct {
     uint16_t channels;
     uint8_t  owner;              /* 0 none, 1 ALE, 2 ALE's channel (RADIO_OWNER_*) */
     uint8_t  handoff;            /* the link up now went to: 0 nothing, 1 voice, 2 data (ALE_HANDOFF_*) */
+    int64_t  channel_heard_ms;   /* others last heard using the channel, ms since the epoch; 0 never */
     bool     auto_respond;
     uint64_t samples_dropped;
 } radiod_api_ale_state;

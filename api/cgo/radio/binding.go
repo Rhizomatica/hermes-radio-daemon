@@ -128,6 +128,9 @@ func (binding) AleState() AleState {
 	if int(c.handoff) < len(AleHandoffs) {
 		st.Handoff = AleHandoffs[c.handoff]
 	}
+	if c.channel_heard_ms > 0 {
+		st.ChannelHeard = time.UnixMilli(int64(c.channel_heard_ms))
+	}
 	return st
 }
 
@@ -691,6 +694,7 @@ func (binding) Transport() TransportSettings {
 			Poll:            time.Duration(t.caller_poll_s) * time.Second,
 			Retries:         int(t.caller_retries),
 			RetryInterval:   time.Duration(t.caller_retry_interval_s) * time.Second,
+			BusyHold:        time.Duration(t.caller_busy_hold_s) * time.Second,
 		},
 	}
 }

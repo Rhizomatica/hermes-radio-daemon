@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -153,8 +154,13 @@ func TestCallOverAleUnanswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(t)
-	if _, ended := a.snapshot(); ended != 0 || len(f.calls) != 0 {
-		t.Errorf("ran %q, ended %d", f.calls, ended)
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "call ") {
+			t.Errorf("ran %q with no link", c)
+		}
+	}
+	if _, ended := a.snapshot(); ended != 0 {
+		t.Errorf("ended %d links", ended)
 	}
 }
 
@@ -197,7 +203,8 @@ func TestCallEveryoneOverAle(t *testing.T) {
 	}
 	waitIdle(t)
 	called, ended := a.snapshot()
-	if !reflect.DeepEqual(called, []string{"B0AA ^D", "B0AB ^D"}) || ended != 2 {
+	// B0AA: 1234 + 99 bytes, 2 kB (^Q:1); B0AB: 99 bytes, 1 kB (^Q:0)
+	if !reflect.DeepEqual(called, []string{"B0AA ^D ^Q:1", "B0AB ^D ^Q:0"}) || ended != 2 {
 		t.Errorf("ALE calls %q, %d links ended", called, ended)
 	}
 }
@@ -224,7 +231,35 @@ func TestStopCallOverAle(t *testing.T) {
 	}
 	l.Stop()
 	waitIdle(t)
-	if called, ended := a.snapshot(); !reflect.DeepEqual(called, []string{"B0AA ^D"}) || ended != 1 {
+	if called, ended := a.snapshot(); !reflect.DeepEqual(called, []string{"B0AA ^D ^Q:1"}) || ended != 1 {
 		t.Errorf("ALE calls %q, %d links ended", called, ended)
+	}
+}
+
+func TestQueueToken(t *testing.T) {
+	for _, c := range []struct {
+		bytes int64
+		want  string
+	}{{0, ""}, {1, "^Q:0"}, {1024, "^Q:0"}, {1025, "^Q:1"}, {4096, "^Q:1"}, {4097, "^Q:2"},
+		{1 << 40, "^Q:9"}} {
+		if got := queueToken(c.bytes); got != c.want {
+			t.Errorf("queueToken(%d) = %q, want %q", c.bytes, got, c.want)
+		}
+	}
+}
+
+// An SOS's calls say so; the queue's size rides along.
+func TestCallOverAleSOS(t *testing.T) {
+	station(t, ptr(sysFile), nil)
+	fastAle(t)
+	f, a := newFake(), newAle("listen")
+	f.out["uustat"] = "B0AA.C00A7 B0AA root 11-06 15:24 Executing dec_beacon (sending 14 bytes)\n"
+	l := New(Settings{}, f).WithAle(a).WithSOS()
+	if _, err := l.Call("B0AA", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t)
+	if called, _ := a.snapshot(); !reflect.DeepEqual(called, []string{"B0AA ^D ^Q:0 ^SOS"}) {
+		t.Errorf("ALE calls %q", called)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +28,32 @@ type Ale interface {
 }
 
 // AleDataToken in a call's AMD asks the station called for a data link
-// (modem/ale_handoff.h ALE_TOKEN_DATA).
-const AleDataToken = "^D"
+// (modem/ale_handoff.h ALE_TOKEN_DATA); AleSOSToken says the call is an
+// emergency's (hf-channel-access.md §6, §8); aleQueueToken how much is
+// queued for the station called: ^Q:n, about 4^n kB.
+const (
+	AleDataToken  = "^D"
+	AleSOSToken   = "^SOS"
+	aleQueueToken = "^Q:"
+	// aleQueueMax is the largest n: 4^9 kB is 256 MB, more than any HF queue.
+	aleQueueMax = 9
+	kib         = 1024
+)
+
+// queueToken is ^Q:n for bytes queued, n the smallest with 4^n kB >= them
+// ("" for none).
+func queueToken(bytes int64) string {
+	if bytes <= 0 {
+		return ""
+	}
+	kb := (bytes + kib - 1) / kib
+	n, size := 0, int64(1)
+	for size < kb && n < aleQueueMax {
+		n++
+		size *= 4
+	}
+	return aleQueueToken + strconv.Itoa(n)
+}
 
 // AleLinkTimeout bounds an ALE call: PC-ALE tries the station on each
 // channel of the list in turn, and a call on one channel links in 16 to
@@ -127,9 +152,10 @@ func (l *Layer) aleOwnsRadio() bool {
 
 // aleTarget is one station to call over ALE.
 type aleTarget struct {
-	kind Kind
-	addr string // its name on the transport
-	ale  string // its ALE address
+	kind  Kind
+	addr  string // its name on the transport
+	ale   string // its ALE address
+	bytes int64  // queued for it (^Q:n)
 }
 
 // callOverAle: Call while ALE owns the radio. Calls over TCP go straight
@@ -151,7 +177,7 @@ func (l *Layer) callOverAle(dest string, via Kind) ([]Kind, error) {
 		if a == "" {
 			return nil, ErrNoAleAddress
 		}
-		targets = append(targets, aleTarget{k, addr, a})
+		targets = append(targets, aleTarget{k, addr, a, l.queuedFor(st, addr)})
 		called = append(called, k)
 	} else {
 		var err error
@@ -199,9 +225,17 @@ func (l *Layer) queuedTargets(via Kind) ([]aleTarget, []Kind, error) {
 	var targets []aleTarget
 	called := []Kind{}
 	seen := map[string]bool{}
+	index := map[string]int{} // a target's place in targets
 	for _, j := range jobs {
 		key := string(j.Transport) + " " + j.Station
-		if seen[key] || (via != "" && via != j.Transport) {
+		if via != "" && via != j.Transport {
+			continue
+		}
+		if i, ok := index[key]; ok {
+			targets[i].bytes += j.Bytes // another job for a station already listed
+			continue
+		}
+		if seen[key] {
 			continue
 		}
 		seen[key] = true
@@ -229,15 +263,44 @@ func (l *Layer) queuedTargets(via Kind) ([]aleTarget, []Kind, error) {
 			Log.Error("not called: no callsign to call it by ALE", "station", j.Station)
 			continue
 		}
-		targets = append(targets, aleTarget{j.Transport, j.Station, a})
+		index[key] = len(targets)
+		targets = append(targets, aleTarget{j.Transport, j.Station, a, j.Bytes})
 	}
 	return targets, called, nil
+}
+
+// queuedFor is the bytes queued for st (0 when the queue cannot be read).
+func (l *Layer) queuedFor(st Station, addr string) int64 {
+	jobs, err := l.Queue(context.Background())
+	if err != nil {
+		return 0
+	}
+	var n int64
+	for _, j := range jobs {
+		if j.Station == st.Name || j.Station == addr {
+			n += j.Bytes
+		}
+	}
+	return n
+}
+
+// amd is the AMD a call to t carries: data, how much is queued, and an
+// emergency's mark.
+func (l *Layer) amd(t aleTarget) string {
+	words := []string{AleDataToken}
+	if q := queueToken(t.bytes); q != "" {
+		words = append(words, q)
+	}
+	if l.sos {
+		words = append(words, AleSOSToken)
+	}
+	return strings.Join(words, " ")
 }
 
 // callOne links with t by ALE, runs its call on the link, and ends the
 // link.
 func (l *Layer) callOne(ctx context.Context, t aleTarget) {
-	if err := l.aleLink(ctx, t.ale); err != nil {
+	if err := l.aleLink(ctx, t.ale, l.amd(t)); err != nil {
 		Log.Error("ALE call failed: not called", "station", t.addr, "ale", t.ale, "error", err)
 		return
 	}
@@ -256,9 +319,10 @@ func (l *Layer) callOne(ctx context.Context, t aleTarget) {
 	}
 }
 
-// aleLink calls addr by ALE, asking for data, and waits for the link.
-func (l *Layer) aleLink(ctx context.Context, addr string) error {
-	if err := l.ale.AleCall(addr, AleDataToken); err != nil {
+// aleLink calls addr by ALE with amd (asking for data), and waits for the
+// link.
+func (l *Layer) aleLink(ctx context.Context, addr, amd string) error {
+	if err := l.ale.AleCall(addr, amd); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, AleLinkTimeout)

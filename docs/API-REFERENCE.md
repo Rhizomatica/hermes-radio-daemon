@@ -3938,6 +3938,7 @@ Every object the API sends or accepts. Field types link to other schemas.
 | `owner` | one of `none`, `ale`, `ale_channel` |  | Who may tune and key: anyone, ALE alone, or anyone may key on ALE's channel (a voice or data hand-off) |
 | `handoff` | one of `none`, `voice`, `data` |  | What the link up now was handed to: nothing (or no link), voice, or Mercury for data (a call whose AMD carries the data token `^D`). A data link ends when its Mercury session does |
 | `auto_respond` | boolean |  |  |
+| `channel_heard_at` | [Timestamp](#schema-timestamp) or null |  | When others were last heard using the channel: ALE words, or a signal over the noise, while this station was in no call or link of its own. The caller waits `main:caller_busy_hold_s` after it before calling |
 | `samples_dropped` | integer (int64) |  | RX audio the receivers fell behind on |
 
 <a id="schema-app"></a>

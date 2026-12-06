@@ -106,7 +106,8 @@ type Layer struct {
 	s        Settings
 	backends []backend
 	run      Runner
-	ale      Ale // nil: no ALE (calls go straight out)
+	ale      Ale  // nil: no ALE (calls go straight out)
+	sos      bool // calls over ALE carry ^SOS (WithSOS)
 	// fixed, when set, is Stations' answer (Snapshot): the configuration
 	// read once for a run of calls.
 	fixed []Station
@@ -127,6 +128,14 @@ func New(s Settings, run Runner) *Layer {
 		s.Prefer = DefaultPrefer
 	}
 	return &Layer{s: s, run: run, backends: []backend{&uucp{s: s, run: run}, &nncp{run: run}}}
+}
+
+// WithSOS is the layer whose calls over ALE say they are an emergency's
+// (^SOS in their AMD; hf-channel-access.md §8).
+func (l *Layer) WithSOS() *Layer {
+	c := *l
+	c.sos = true
+	return &c
 }
 
 // WithAle is the layer with the station's ALE: while ALE owns the radio,

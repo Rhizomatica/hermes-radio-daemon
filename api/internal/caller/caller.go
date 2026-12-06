@@ -54,7 +54,8 @@ type Schedules interface {
 type Caller struct {
 	Settings  func() rad.TransportSettings
 	Layer     func() Calls
-	Schedules Schedules // nil: no schedules, so any time
+	Schedules Schedules           // nil: no schedules, so any time
+	Ale       func() rad.AleState // nil: no ALE, so no busy rule
 	Now       func() time.Time
 	Rand      func() float64 // [0, 1): the retries' spread
 	Log       *slog.Logger
@@ -83,6 +84,7 @@ type pending struct {
 func New(r rad.Radio, st *store.Store) *Caller {
 	c := &Caller{
 		Settings: r.Transport,
+		Ale:      r.AleState,
 		Layer:    func() Calls { return transport.ForRadio(r) },
 		Now:      time.Now,
 		Rand:     rand.Float64,
@@ -160,7 +162,7 @@ func (c *Caller) Tick(ctx context.Context) {
 	}
 
 	open, allowed := c.windows(ctx, now)
-	if !open {
+	if !open || c.busy(set.Caller, now) {
 		return
 	}
 	if p := c.pick(byStation, allowed, l, set.Caller, now); p != nil {
@@ -178,6 +180,20 @@ func (c *Caller) Tick(ctx context.Context) {
 		}
 		c.pending = p
 	}
+}
+
+// busy: others were heard on the channel within the busy hold (ALE running
+// its link layer; hf-channel-access §3 (5)). Not waited for by an SOS, which
+// is called straight from the beacon, not here.
+func (c *Caller) busy(set rad.CallerSettings, now time.Time) bool {
+	if c.Ale == nil || set.BusyHold <= 0 {
+		return false
+	}
+	st := c.Ale()
+	if !st.Running || (st.Mode != "listen" && st.Mode != "scan") || st.ChannelHeard.IsZero() {
+		return false
+	}
+	return now.Sub(st.ChannelHeard) < set.BusyHold
 }
 
 // windows says whether a window is open now, and the stations its windows
