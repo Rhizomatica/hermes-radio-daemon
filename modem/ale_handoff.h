@@ -43,7 +43,8 @@ bool ale_address_same(const char *a, const char *b);
 /* Whether a link just up goes to data:
  *  - when our call asked for it (we_asked) or the caller's AMD did
  *    (they_asked);
- *  - when the peer is one ale:answer answers (peer_listed): a network
+ *  - when the peer called us and is one ale:answer answers (peer_listed;
+ *    never on a call we placed): a network
  *    station calling for data (docs/api-design/hf-channel-access.md §5),
  *    whose ^D may be lost, as AMD travels once in a call and a word missed
  *    takes it (on the bench, a scanning station missed it).
