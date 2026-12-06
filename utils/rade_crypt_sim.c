@@ -8,7 +8,8 @@
  * what rade_voice_rx_play() allows. Prints the frames decoded and played,
  * when playing started, the messages decoded, the signal's PAPR, and a
  * cepstral distance between the input and played features (lower is
- * better; ~1-3 is good speech, >30 is unintelligible).
+ * better; ~1-3 is good speech, >30 is unintelligible; "-" when too
+ * little of what played lines up with the input).
  *
  * usage: rade_crypt_sim MODE in16k.wav out16k.wav [snr3k_dB] [foff_Hz] [CHAN] [seed] [join_s]
  *   MODE: plain (stock RADE V2) | key | nokey (TX keyed, RX none) | wrongkey |
@@ -88,16 +89,55 @@ static void push(const RADE_COMP *s, int n)
     sig_n += (size_t) n;
 }
 
-/* the first 18 features (cepstrum) of every 10 ms frame, in and out */
+#define CEP_N              18     /* the cepstrum, at the head of each feature frame */
+#define FRAMES_PER_S       100    /* feature frames a second (10 ms each) */
+#define LAG_BEHIND_FRAMES  400    /* the output may start up to 4 s into the input (acquiring), */
+#define LAG_AHEAD_FRAMES   60     /* or 0.6 s before it (the quiet ahead, the modem's delay) */
+#define MIN_COVER          0.9    /* of the played frames the input can match */
+
+/* the cepstrum of every 10 ms frame, in and out */
 typedef struct { float *v; size_t n, cap; } feats;
 static void keep(feats *b, const float *f)
 {
     if (b->n == b->cap) {
         b->cap = b->cap * 2 + 1024;
-        b->v = realloc(b->v, b->cap * 18 * sizeof(float));
+        b->v = realloc(b->v, b->cap * CEP_N * sizeof(float));
     }
-    memcpy(b->v + b->n * 18, f, 18 * sizeof(float));
+    memcpy(b->v + b->n * CEP_N, f, CEP_N * sizeof(float));
     b->n++;
+}
+
+/* The cepstral distance at the best alignment of the played frames on the
+ * input, into *out; 0 when no alignment covers enough of them. The receiver
+ * can play more frames than were sent (it holds sync for a while on the
+ * noise after a faded end-of-over), and those have nothing to match, so
+ * the cover asked for is of no more frames than the input has. No INFINITY
+ * here: -Ofast assumes finite math. */
+static int cepdist(const feats *fin, const feats *fout, const unsigned char *was_played,
+                   long played, double join_s, double *out)
+{
+    const long can_match = played < (long) fin->n ? played : (long) fin->n;
+    const long lag0 = -LAG_BEHIND_FRAMES - (long) (join_s * FRAMES_PER_S);
+    int found = 0;
+    for (long lag = lag0; lag <= LAG_AHEAD_FRAMES; lag++) {
+        double d = 0;
+        long n = 0;
+        for (size_t i = 0; i < fin->n; i++) {
+            long j = (long) i + lag;
+            if (j < 0 || (size_t) j >= fout->n || !was_played[j])
+                continue;
+            for (int k = 0; k < CEP_N; k++) {
+                double e = fin->v[i * CEP_N + k] - fout->v[j * CEP_N + k];
+                d += e * e;
+            }
+            n++;
+        }
+        if (n > 0 && n >= MIN_COVER * can_match && (!found || d / n < *out)) {
+            *out = d / n;
+            found = 1;
+        }
+    }
+    return found;
 }
 
 /* minimal 16-bit mono WAV: skip to the data chunk */
@@ -270,32 +310,17 @@ int main(int argc, char **argv)
     }
     wav_header(fo, written);
 
-    /* cepstral distance at the best alignment over the frames decoded */
-    double best = INFINITY;
-    const long lag0 = -400 - (long) (join_s * 100);   /* 100 feature frames a second */
-    for (long lag = lag0; lag <= 60; lag++) {
-        double d = 0;
-        long n = 0;
-        for (size_t i = 0; i < fin.n; i++) {
-            long j = (long) i + lag;
-            if (j < 0 || (size_t) j >= fout.n || !was_played[j])
-                continue;
-            for (int k = 0; k < 18; k++) {
-                double e = fin.v[i * 18 + k] - fout.v[j * 18 + k];
-                d += e * e;
-            }
-            n++;
-        }
-        if (n > 0 && n >= played * 9 / 10 && d / n < best)
-            best = d / n;
-    }
+    double best = 0;
+    char cep[32] = "-";
+    if (cepdist(&fin, &fout, was_played, played, join_s, &best))
+        snprintf(cep, sizeof cep, "%.2f", best);
     static const char *st[] = {"clear", "decrypting", "acquiring", "no key", "bad key"};
     printf("%-8s %-6s snr3k %5.1f dB  foff %5.1f Hz  join %.1f s  in %zu out %zu played %ld "
-           "from %.2f s  msgs %u bad %u  status %s  papr %.1f dB  latent rms %.2f  cepdist %.2f\n",
+           "from %.2f s  msgs %u bad %u  status %s  papr %.1f dB  latent rms %.2f  cepdist %s\n",
            mode, chan, snr, foff, join_s, fin.n, fout.n, played,
            first_play < 0 ? -1.0 : first_play / fs, vrx.msgs, vrx.msgs_bad,
            plain ? "-" : st[vrx.status], 10 * log10(peak / S_mean),
-           lat_n ? sqrt(lat_pow / lat_n) : 0.0, played ? best : INFINITY);
+           lat_n ? sqrt(lat_pow / lat_n) : 0.0, cep);
     free(was_played);
 
     radae_analysis_free(an);
