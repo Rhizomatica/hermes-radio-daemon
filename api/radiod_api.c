@@ -946,6 +946,11 @@ int radiod_api_transport_get(radiod_api_transport *out)
     snprintf(out->prefer, sizeof out->prefer, "%s", s_radio->transport_prefer);
     snprintf(out->uucico_air_options, sizeof out->uucico_air_options, "%s", s_radio->uucico_air_options);
     snprintf(out->uucico_tcp_systems, sizeof out->uucico_tcp_systems, "%s", s_radio->uucico_tcp_systems);
+    out->caller_enable = s_radio->caller_enable;
+    out->caller_central_interval_s = s_radio->caller_central_interval_s;
+    out->caller_poll_s = s_radio->caller_poll_s;
+    out->caller_retries = s_radio->caller_retries;
+    out->caller_retry_interval_s = s_radio->caller_retry_interval_s;
     pthread_mutex_unlock(&s_radio->cfg_mutex);
     return RADIOD_API_OK;
 }

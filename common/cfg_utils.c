@@ -840,6 +840,17 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     snprintf(radio_h->uucico_air_options, sizeof(radio_h->uucico_air_options), "%s", s);
     s = iniparser_getstring(ini, "main:uucico_tcp_systems", "");
     snprintf(radio_h->uucico_tcp_systems, sizeof(radio_h->uucico_tcp_systems), "%s", s);
+    radio_h->caller_enable = iniparser_getboolean(ini, "main:caller_enable", 0) != 0;
+    i = iniparser_getint(ini, "main:caller_central_interval_s", CALLER_CENTRAL_INTERVAL_S_DEFAULT);
+    radio_h->caller_central_interval_s = (uint32_t) (i >= 0 && i <= CALLER_INTERVAL_S_MAX
+                                                     ? i : CALLER_CENTRAL_INTERVAL_S_DEFAULT);
+    i = iniparser_getint(ini, "main:caller_poll_s", 0);
+    radio_h->caller_poll_s = (uint32_t) (i >= 0 && i <= CALLER_INTERVAL_S_MAX ? i : 0);
+    i = iniparser_getint(ini, "main:caller_retries", CALLER_RETRIES_DEFAULT);
+    radio_h->caller_retries = (uint32_t) (i >= 1 && i <= CALLER_RETRIES_MAX ? i : CALLER_RETRIES_DEFAULT);
+    i = iniparser_getint(ini, "main:caller_retry_interval_s", CALLER_RETRY_INTERVAL_S_DEFAULT);
+    radio_h->caller_retry_interval_s = (uint32_t) (i >= 1 && i <= CALLER_INTERVAL_S_MAX
+                                                   ? i : CALLER_RETRY_INTERVAL_S_DEFAULT);
 
     s = iniparser_getstring(ini, "main:log_level", "info");
     snprintf(radio_h->log_level, sizeof(radio_h->log_level), "%s", s);

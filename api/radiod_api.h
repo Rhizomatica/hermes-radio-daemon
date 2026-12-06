@@ -392,6 +392,11 @@ typedef struct {
     char prefer[8];                  /* main:transport_prefer: "uucp" or "nncp" */
     char uucico_air_options[64];     /* main:uucico_air_options */
     char uucico_tcp_systems[256];    /* main:uucico_tcp_systems */
+    bool     caller_enable;          /* main:caller_* (api/internal/caller) */
+    uint32_t caller_central_interval_s;
+    uint32_t caller_poll_s;
+    uint32_t caller_retries;
+    uint32_t caller_retry_interval_s;
 } radiod_api_transport;
 
 int radiod_api_transport_get(radiod_api_transport *out);

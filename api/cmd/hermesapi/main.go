@@ -19,6 +19,7 @@ import "C"
 
 import (
 	"context"
+	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/caller"
 	"log/slog"
 	"os"
 	"runtime/debug"
@@ -62,6 +63,16 @@ func HermesInit() {
 		router = station.NewAuthenticatedRouter(r, st, setup.Config{SetupCodePath: cfg.SetupCodePath})
 	}
 	slog.SetDefault(router.Log) // any slog use in the layer goes to radiod's logger
+
+	// The caller (main:caller_enable): it ticks always and does nothing
+	// while off, so turning it on needs no restart of the layer. Without
+	// the store it has no schedules, so it calls any time.
+	if err != nil {
+		st = nil
+	}
+	c := caller.New(r, st)
+	c.Log = router.Log
+	go c.Run(context.Background())
 }
 
 // HermesHTTP answers one request under /api/v2. Every string is C memory,

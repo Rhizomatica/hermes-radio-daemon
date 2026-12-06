@@ -685,6 +685,13 @@ func (binding) Transport() TransportSettings {
 		Prefer:           cstr(t.prefer[:]),
 		UucicoAirOptions: strings.Fields(cstr(t.uucico_air_options[:])),
 		UucicoTCPSystems: strings.FieldsFunc(cstr(t.uucico_tcp_systems[:]), isListSep),
+		Caller: CallerSettings{
+			Enable:          bool(t.caller_enable),
+			CentralInterval: time.Duration(t.caller_central_interval_s) * time.Second,
+			Poll:            time.Duration(t.caller_poll_s) * time.Second,
+			Retries:         int(t.caller_retries),
+			RetryInterval:   time.Duration(t.caller_retry_interval_s) * time.Second,
+		},
 	}
 }
 
