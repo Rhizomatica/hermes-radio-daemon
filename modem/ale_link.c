@@ -97,6 +97,20 @@ static int              s_voice_from_mode;   /* ALE_AMD_VOICE_* */
 static int64_t          s_voice_from_ms;
 static ale_rx_activity  s_rx_activity;       /* speech heard, for a voice link */
 static int64_t          s_rx_heard_ms;       /* when it last was (monotonic ms); 0 never */
+/* When others were last heard using the channel (wall ms; 0 never): ALE
+ * words, or a signal over the noise, while this station is in no call or
+ * link of its own and not transmitting. The caller's busy rule reads it. */
+static int64_t          s_channel_heard_ms;
+
+/* Whether the link layer is in no call or link of its own. */
+static bool link_layer_idle(void)
+{
+    if (!ale_engine_link_running(s_engine))
+        return true;                            /* monitor: ALE has no calls */
+    ale_link_state ls;
+    ale_engine_link_get_state(s_engine, &ls);
+    return !strcmp(ls.state, "IDLE") || !strcmp(ls.state, "SCANNING");
+}
 static char             s_data_from[ALE_ADDRESS_MAX + 1];   /* a caller that asked for data */
 static int64_t          s_data_from_ms;
 static ale_data_session s_data;
@@ -185,6 +199,7 @@ static void update_status(void)
     s_st.channels = ls.channels;
     s_st.owner = s_radio->owner;
     s_st.handoff = s_link_up ? s_handoff : ALE_HANDOFF_NONE;
+    s_st.channel_heard_ms = s_channel_heard_ms;
     pthread_mutex_unlock(&s_st_mutex);
 }
 
@@ -234,6 +249,8 @@ static void on_word(const ale_word_event *ev, void *user)
     r.preamble = ev->preamble;
     r.unanimous = ev->unanimous;
     push_event(&r);
+    if (!s_link_up && link_layer_idle())
+        s_channel_heard_ms = wall_ms();         /* someone else's ALE */
     ale_sounding s;
     if (!ev->combined   /* the combining receivers repeat the stock one's words */
         && ale_sounding_word(&s_soundings, ev->preamble, ev->text, ev->unanimous, ev->end_sample, &s))
@@ -771,7 +788,11 @@ static void *worker(void *arg)
             ale_engine_feed(s_engine, block, n);
             /* not while we transmit: what comes in then is not the channel */
             if (s_radio->txrx_state != IN_TX && ale_rx_activity_block(&s_rx_activity, block, n))
+            {
                 s_rx_heard_ms = mono_ms64();
+                if (!s_link_up && link_layer_idle())
+                    s_channel_heard_ms = wall_ms();     /* a signal not ours */
+            }
         }
 
         ale_sounding snd;

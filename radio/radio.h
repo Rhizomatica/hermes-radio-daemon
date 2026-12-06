@@ -50,6 +50,10 @@
 /* the wait before the second attempt, longer than an ALE call and its
  * handshake; each later wait is twice the one before */
 #define CALLER_RETRY_INTERVAL_S_DEFAULT   60
+/* how long after hearing others on the channel a call waits: covers the gap
+ * between a link's end and the gateway's next call, and the quiet moments
+ * within a Mercury session (hf-channel-access §12 busy_hold_s) */
+#define CALLER_BUSY_HOLD_S_DEFAULT        30
 #define CALLER_INTERVAL_S_MAX             86400
 
 /* ale:combine: the most K values the ALE combining receiver runs at once,
@@ -669,6 +673,7 @@ typedef struct {
     uint32_t caller_poll_s;              /* main:caller_poll_s: a station not called this long; 0 none */
     uint32_t caller_retries;             /* main:caller_retries */
     uint32_t caller_retry_interval_s;    /* main:caller_retry_interval_s */
+    uint32_t caller_busy_hold_s;         /* main:caller_busy_hold_s: no call this soon after others; 0 none */
     /* Logging (common/radiod_log.c, mercury's hermes_log): main:log_level,
      * main:log_component_levels ("hamlib=debug, ws=warn"), main:log_file
      * ("" for none), main:log_jsonl for the file's format and main:log_utc

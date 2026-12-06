@@ -42,6 +42,7 @@ type State struct {
 	Channels       int     `json:"channels"`
 	Owner          string  `json:"owner"`
 	Handoff        string  `json:"handoff"`
+	ChannelHeardAt *string `json:"channel_heard_at"`
 	AutoRespond    bool    `json:"auto_respond"`
 	SamplesDropped uint64  `json:"samples_dropped"`
 }
@@ -85,6 +86,10 @@ func stateOf(s rad.AleState) State {
 	}
 	if out.Handoff == "" {
 		out.Handoff = "none"
+	}
+	if !s.ChannelHeard.IsZero() {
+		at := s.ChannelHeard.UTC().Format(time.RFC3339Nano)
+		out.ChannelHeardAt = &at
 	}
 	if out.State == "" {
 		out.State = "OFF"

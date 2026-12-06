@@ -4317,6 +4317,9 @@ components:
         owner: {type: string, enum: [none, ale, ale_channel], description: "Who may tune and key: anyone, ALE alone, or anyone may key on ALE's channel (a voice or data hand-off)."}
         handoff: {type: string, enum: [none, voice, data], description: "What the link up now was handed to: nothing (or no link), voice, or Mercury for data (a call whose AMD carries the data token `^D`). A data link ends when its Mercury session does."}
         auto_respond: {type: boolean}
+        channel_heard_at:
+          oneOf: [{$ref: "#/components/schemas/Timestamp"}, {type: "null"}]
+          description: "When others were last heard using the channel: ALE words, or a signal over the noise, while this station was in no call or link of its own. The caller waits `main:caller_busy_hold_s` after it before calling."
         samples_dropped: {type: integer, format: int64, description: RX audio the receivers fell behind on.}
     AleEvent:
       type: object

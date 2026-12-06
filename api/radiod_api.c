@@ -951,6 +951,7 @@ int radiod_api_transport_get(radiod_api_transport *out)
     out->caller_poll_s = s_radio->caller_poll_s;
     out->caller_retries = s_radio->caller_retries;
     out->caller_retry_interval_s = s_radio->caller_retry_interval_s;
+    out->caller_busy_hold_s = s_radio->caller_busy_hold_s;
     pthread_mutex_unlock(&s_radio->cfg_mutex);
     return RADIOD_API_OK;
 }
@@ -1148,6 +1149,7 @@ void radiod_api_ale_state_get(radiod_api_ale_state *out)
     out->channels = st.channels;
     out->owner = st.owner;
     out->handoff = st.handoff;
+    out->channel_heard_ms = st.channel_heard_ms;
     out->auto_respond = s_radio && s_radio->ale_auto_respond;
     out->samples_dropped = st.samples_dropped;
 #endif

@@ -240,7 +240,12 @@ the bench and in the field; each becomes a named constant with its reason when b
    of §7 and the central server's TCP calls; polling (`caller_poll_s`) stays for remotes that
    don't call by themselves until step 3 reaches them.
 3. **Remotes call the gateway** with `^Q`, `^P` and `^SOS`, with the busy rule and the
-   retries.
+   retries. Built: the caller on a remote calls its gateway when it has traffic; data calls
+   carry `^Q:n` (sent and logged; what the gateway does with it is left for later) and an
+   SOS's `^SOS`; the busy rule holds calls `main:caller_busy_hold_s` after others are heard on
+   the channel: any ALE link activity not ours, or a signal over the noise, not only the
+   gateway (the network's addresses share their first word, B0A, which is all one ALE word
+   carries). An SOS skips the hold. `^P` is not sent yet.
 4. **Jitter** for the beacon and the soundings; soundings and LQA for channel choice.
 5. **The robust call layer** for links below the ALE 2G floor (ALE-DESIGN §14).
 

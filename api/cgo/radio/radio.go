@@ -221,6 +221,7 @@ type CallerSettings struct {
 	Poll            time.Duration // 0: no calls without traffic
 	Retries         int
 	RetryInterval   time.Duration
+	BusyHold        time.Duration // no call this soon after others were heard; 0 none
 }
 
 // Beacon is the station's position-beacon settings (docs/BEACON-FORMAT.md).
@@ -288,8 +289,9 @@ type AleState struct {
 	LinkSeconds    uint32
 	Votes          int
 	Channels       int
-	Owner          string // none, ale, ale_channel
-	Handoff        string // none, voice, data: what the link up now went to
+	Owner          string    // none, ale, ale_channel
+	Handoff        string    // none, voice, data: what the link up now went to
+	ChannelHeard   time.Time // others last heard using the channel; zero never
 	AutoRespond    bool
 	SamplesDropped uint64
 }

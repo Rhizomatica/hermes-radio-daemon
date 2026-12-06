@@ -981,7 +981,12 @@ station's calls itself, in place of a gateway's `caller.sh`:
   by themselves.
 
 On a remote, the same caller calls its gateway when it has traffic for it.
-Stop `caller.service` on a station where radiod calls.
+With ALE listening or scanning, no call starts within `caller_busy_hold_s`
+(30) of others last heard on the channel (`GET /ale` `channel_heard_at`):
+ALE words, or a signal over the noise, while this station is in no call of
+its own. A call over ALE says how much is queued for the station called
+(`^Q:n`, about 4ⁿ kB), and an SOS's calls say so (`^SOS`) and don't wait for
+the busy hold. Stop `caller.service` on a station where radiod calls.
 
 The station API (`/api/v2`, operator role to act): `GET /ale` and the
 `ale.state` topic, `GET /ale/events` and the `ale.events` stream, and

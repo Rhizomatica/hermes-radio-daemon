@@ -231,3 +231,32 @@ func TestWaitsForAnotherCall(t *testing.T) {
 		t.Errorf("called during another call: %v", r.f.calls)
 	}
 }
+
+// Others heard on the channel hold calls back for the busy hold, with ALE
+// running its link layer; with ALE only monitoring there is no hold.
+func TestBusyHold(t *testing.T) {
+	r := newRig(nil)
+	r.set.Caller.BusyHold = 30 * time.Second
+	ale := rad.AleState{Running: true, Mode: "scan", ChannelHeard: r.now.Add(-10 * time.Second)}
+	r.c.Ale = func() rad.AleState { return ale }
+	r.f.jobs = []transport.Job{job("uucp.B0AA.1", "B0AA", r.now)}
+	r.tick(0)
+	r.tick(19 * time.Second) // heard 29 s ago
+	if len(r.f.calls) != 0 {
+		t.Fatalf("called while the channel was busy: %v", r.f.calls)
+	}
+	r.tick(time.Second)
+	if len(r.f.calls) != 1 {
+		t.Fatalf("not called after the hold: %v", r.f.calls)
+	}
+
+	r = newRig(nil)
+	r.set.Caller.BusyHold = 30 * time.Second
+	ale = rad.AleState{Running: true, Mode: "monitor", ChannelHeard: r.now}
+	r.c.Ale = func() rad.AleState { return ale }
+	r.f.jobs = []transport.Job{job("uucp.B0AA.1", "B0AA", r.now)}
+	r.tick(0)
+	if len(r.f.calls) != 1 {
+		t.Errorf("held back with ALE only monitoring: %v", r.f.calls)
+	}
+}
