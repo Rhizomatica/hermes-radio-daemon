@@ -10,6 +10,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"math"
+	"time"
 )
 
 // Errors of the setters, matching radiod_api.h.
@@ -210,6 +211,16 @@ type TransportSettings struct {
 	Prefer           string
 	UucicoAirOptions []string
 	UucicoTCPSystems []string
+	Caller           CallerSettings
+}
+
+// CallerSettings are the caller's (main:caller_*, api/internal/caller).
+type CallerSettings struct {
+	Enable          bool
+	CentralInterval time.Duration // 0: no central server calls
+	Poll            time.Duration // 0: no calls without traffic
+	Retries         int
+	RetryInterval   time.Duration
 }
 
 // Beacon is the station's position-beacon settings (docs/BEACON-FORMAT.md).

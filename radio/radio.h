@@ -39,6 +39,19 @@
  * between them (api-rest.yaml UucpName). */
 #define RADIO_SOS_RECIPIENTS_LEN 272
 
+/* The caller's settings (main:caller_*, api/internal/caller), from
+ * docs/api-design/hf-channel-access.md §12. */
+/* the central server's TCP calls, as caller.sh made them (EMAIL_SERVER_DELAY) */
+#define CALLER_CENTRAL_INTERVAL_S_DEFAULT 315
+/* attempts at a station before waiting for new traffic for it: with the
+ * waits below (1, 2, 4, 8 minutes), a quarter of an hour of trying */
+#define CALLER_RETRIES_DEFAULT            5
+#define CALLER_RETRIES_MAX                20
+/* the wait before the second attempt, longer than an ALE call and its
+ * handshake; each later wait is twice the one before */
+#define CALLER_RETRY_INTERVAL_S_DEFAULT   60
+#define CALLER_INTERVAL_S_MAX             86400
+
 /* ale:combine: the most K values the ALE combining receiver runs at once,
  * and the default list (modem/ale_engine.h). */
 #define ALE_COMBINE_MAX      4
@@ -641,6 +654,14 @@ typedef struct {
     char transport_prefer[8];
     char uucico_air_options[64];
     char uucico_tcp_systems[256];
+    /* The caller (api/internal/caller): radiod calls the stations it holds
+     * traffic for, in the schedules' windows, over ALE when ALE owns the
+     * radio (main:caller_enable; replaces the gateway's caller.sh). */
+    bool     caller_enable;
+    uint32_t caller_central_interval_s;  /* main:caller_central_interval_s: the TCP systems; 0 none */
+    uint32_t caller_poll_s;              /* main:caller_poll_s: a station not called this long; 0 none */
+    uint32_t caller_retries;             /* main:caller_retries */
+    uint32_t caller_retry_interval_s;    /* main:caller_retry_interval_s */
     /* Logging (common/radiod_log.c, mercury's hermes_log): main:log_level,
      * main:log_component_levels ("hamlib=debug, ws=warn"), main:log_file
      * ("" for none), main:log_jsonl for the file's format and main:log_utc

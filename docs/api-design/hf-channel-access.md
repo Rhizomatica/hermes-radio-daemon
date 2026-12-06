@@ -235,7 +235,10 @@ the bench and in the field; each becomes a named constant with its reason when b
 1. **The data hand-off** of ALE-DESIGN §5.2, driven by the transport layer (§4), and the
    automatic answer list (§5). Built (ALE-DESIGN §18).
 2. **The gateway calls through it:** the transport layer replaces `caller.sh` and NNCP's call
-   schedule for calls over the air; the gateway calls remotes it holds traffic for.
+   schedule for calls over the air; the gateway calls remotes it holds traffic for. Built:
+   `api/internal/caller` (`main:caller_*`), over the windows of `/schedules`, with the retries
+   of §7 and the central server's TCP calls; polling (`caller_poll_s`) stays for remotes that
+   don't call by themselves until step 3 reaches them.
 3. **Remotes call the gateway** with `^Q`, `^P` and `^SOS`, with the busy rule and the
    retries.
 4. **Jitter** for the beacon and the soundings; soundings and LQA for channel choice.

@@ -958,6 +958,25 @@ Mercury frame within `data_start_timeout_s` ends, and so does one quiet for
 call over TCP goes straight out. `GET /ale` shows `handoff: data` while a
 data link is up.
 
+**The caller.** With `caller_enable = 1` in `[main]`, radiod places the
+station's calls itself, in place of a gateway's `caller.sh`:
+- **Who:** only the stations it holds traffic for, the oldest job first, one
+  call at a time, over ALE when ALE owns the radio.
+- **When:** inside the windows of `/api/v2/schedules`, or any time when no
+  schedule is enabled.
+- **Retries:** a call that leaves its jobs queued failed. The station is
+  tried again after `caller_retry_interval_s` (60), each wait twice the one
+  before give or take half, for `caller_retries` (5) attempts; then it waits
+  for new traffic for it.
+- **Central server:** the `uucico_tcp_systems` are called every
+  `caller_central_interval_s` (315), as `caller.sh` did.
+- **Polling:** `caller_poll_s` (0, off) calls a station of an open window not
+  called for that long even with nothing for it, for remotes that don't call
+  by themselves.
+
+On a remote, the same caller calls its gateway when it has traffic for it.
+Stop `caller.service` on a station where radiod calls.
+
 The station API (`/api/v2`, operator role to act): `GET /ale` and the
 `ale.state` topic, `GET /ale/events` and the `ale.events` stream, and
 `POST /ale/start`, `stop`, `call` (`{"to": "ABCH", "amd": "QSY 7102"}`),
