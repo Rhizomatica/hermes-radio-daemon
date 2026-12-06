@@ -51,6 +51,7 @@ type Stub struct {
 	ale             AleState // off (Running false) until SetAle
 	aleEvents       []AleEvent
 	aleSounds       []bool // AleSound's: true for TWAS
+	aleLastAmd      string // AleCall's
 	wfall           bool
 	logs            []string
 	Sent            map[int64][][]byte // frames by connection; 0 = broadcast
@@ -532,8 +533,16 @@ func (s *Stub) AleCall(to, amd string) error {
 			return ErrBusy
 		}
 		a.State, a.Peer, a.Transmitting = "CALLING", to, true
+		s.aleLastAmd = amd
 		return nil
 	})
+}
+
+// AleLastAmd is the AMD text of the last call placed.
+func (s *Stub) AleLastAmd() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.aleLastAmd
 }
 
 func (s *Stub) aleFrom(want, to string) error {

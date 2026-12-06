@@ -430,9 +430,11 @@ ALELite public domain; all compatible with the combined binary. Keep PC-ALE's li
 7. Whether to expose PC-ALE's AQC/FS-1052 later (compiled out now).
 8. ALE demodulator policy during RADEv2 sessions: decided by the Phase-0 false-alarm test.
 9. Source of "voice is active" for the idle timeout: carrier/squelch, RADE sync, or RX level; and
-   whether radiod can say it on all backends.
+   whether radiod can say it on all backends. Settled (section 20): the RX level against a
+   tracked noise floor, on the audio ALE already gets, so every backend; plus local keying.
 10. Voice-mode signalling: the `^V:` AMD token is a private convention. Check it does not clash
-    with ALE AMD usage in the networks we care about, and decide the downgrade rules.
+    with ALE AMD usage in the networks we care about, and decide the downgrade rules. Built
+    (section 20): `^V:SSB`, `^V:RADE`; a mode the station called lacks is SSB.
 11. Where `modem_audio_push_rx` taps the RX audio: ALE must see audio before NR/AGC/DV, and
     in FM mode it must see the discriminator audio. The sBitx and Hamlib paths may differ.
 
@@ -784,3 +786,24 @@ votes, in every mode, monitor included. `ale.html` has a Sound TWAS button and l
 
 A sounding is one conclusion, a word or two: a station scanning a long channel list may miss
 it. The redundant sounding of 141B (the conclusion repeated over a scan cycle) is not built.
+
+## 20. Voice links
+
+A voice link kept PC-ALE's link idle (Twa, 30 s without an ALE word), which ended it in the
+middle of a conversation: nothing else sends ALE words on it. Now, as for data (section 18), the
+link idle is lifted while it is handed to voice, and radiod ends it itself:
+
+- **Activity:** keying by anyone but ALE here (`radio:ptt_other_*`), or speech heard. Speech is
+  the RX audio's power, 128 ms at a time, at least 6 dB over a noise floor that follows the
+  quietest blocks down at once and creeps up over about a minute (`ale_rx_activity_block`,
+  `modem/ale_handoff.c`). It runs on the audio ALE already gets, so on every backend: in SSB
+  that is the received audio, in RADE the decoded speech. It is not measured while this station
+  transmits.
+- **The end:** `ale:voice_idle_timeout_s` (120 s) with neither; or either side's
+  `ale.terminate`, whose termination the other hears.
+
+What a call is for travels as a token at the front of its AMD (section 5.1): `^D` for data,
+`^V:SSB` or `^V:RADE` for voice. `ale.call` takes `handoff` (`data`, `voice`) and `voice_mode`
+(`ssb`, `rade`) and adds it. The station called hands the link over the same way. A call with no
+token goes where the called station's `ale:handoff` says, or to data when the caller is in its
+`ale:answer`; a voice token keeps such a call voice.

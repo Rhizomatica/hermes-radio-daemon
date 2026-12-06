@@ -404,6 +404,7 @@ channel_file = /etc/hermes/ale-channels.ale   ; the scan list
 scan_dwell_ms = 784             ; two word periods on each channel
 handoff = voice                 ; a link gives the channel to voice
 voice_mode = ssb                ; or rade
+voice_idle_timeout_s = 120      ; a voice link with no keying and nothing heard ends
 answer =                        ; addresses answered without ale.accept
 sounding = tis                  ; automatic soundings: tis, or twas (not taking calls)
 data_start_timeout_s = 120      ; a data link with no Mercury frame by then ends
@@ -940,7 +941,12 @@ the station's whole address, TIS or TWAS, and the votes; heard TWAS
 soundings count in the channel-quality table like TIS ones.
 Once a link is up, `handoff = voice` lets others key on the channel, in SSB
 or RADEv2 (`voice_mode`), until the link ends; ALE still holds the
-frequency.
+frequency. A call says what it is for with `handoff` (`data` or `voice`, and
+`voice_mode` `ssb` or `rade`) on `ale.call`, sent as a token at the front of
+its AMD (`^D`, `^V:SSB`, `^V:RADE`): the station called hands the link the
+same way. A voice link stays up while anyone keys here or speech is heard,
+and ends after `voice_idle_timeout_s` (120) of neither, or with either
+side's `ale.terminate`.
 
 **Data over ALE.** While ALE listens or scans, a UUCP or NNCP call over the
 air (`POST /api/v2/queue/call`, an SOS) first links with the station by ALE.

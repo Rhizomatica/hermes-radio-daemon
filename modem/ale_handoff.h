@@ -22,10 +22,22 @@
 #define ALE_HANDOFF_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define ALE_TOKEN_PREFIX '^'
 #define ALE_TOKEN_DATA   "^D"     /* a data call: hand the link to Mercury */
+#define ALE_TOKEN_VOICE  "^V:"    /* a voice call, then its mode: ^V:SSB, ^V:RADE */
+#define ALE_TOKEN_VOICE_SSB  "^V:SSB"
+#define ALE_TOKEN_VOICE_RADE "^V:RADE"
+
+/* The voice mode an AMD text asks for: ALE_AMD_VOICE_* (none when it has no
+ * ^V: word; a ^V: word with another mode asks for SSB, which every radio
+ * has). */
+#define ALE_AMD_VOICE_NONE 0
+#define ALE_AMD_VOICE_SSB  1
+#define ALE_AMD_VOICE_RADE 2
+int ale_amd_voice(const char *amd);
 
 /* Whether the AMD text holds token as one of its words (space separated). */
 bool ale_amd_has_token(const char *amd, const char *token);
@@ -50,6 +62,21 @@ bool ale_address_same(const char *a, const char *b);
  *    takes it (on the bench, a scanning station missed it).
  * Otherwise the link goes where ale:handoff says. */
 bool ale_handoff_is_data(bool we_asked, bool they_asked, bool peer_listed);
+
+/* Received speech, for a voice link: the RX audio's power a block at a
+ * time against the noise floor, which follows the quietest blocks down at
+ * once and creeps up slowly. A block this far over it is speech (or any
+ * signal: a voice link's channel carries only the call). */
+#define ALE_RX_ACTIVE_OVER_FLOOR   4.0     /* 6 dB */
+#define ALE_RX_FLOOR_RISE          0.002   /* a block's share of the way up: ~50 s at 100 ms blocks */
+#define ALE_RX_FLOOR_MIN           1.0     /* mean square, of 16-bit samples: a floor never below it */
+typedef struct
+{
+    double floor;               /* mean square; 0 until the first block */
+} ale_rx_activity;
+
+/* One block of RX audio (n samples); true when it is above the floor. */
+bool ale_rx_activity_block(ale_rx_activity *a, const int16_t *pcm, size_t n);
 
 typedef struct
 {

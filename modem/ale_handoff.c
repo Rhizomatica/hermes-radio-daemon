@@ -69,6 +69,51 @@ bool ale_address_in_list(const char *list, const char *addr)
     return addr && *addr && any_word(list, ", ", same_n, addr);
 }
 
+static bool word_starts(const char *word, size_t n, const char *prefix)
+{
+    size_t k = strlen(prefix);
+    if (n < k)
+        return false;
+    for (size_t i = 0; i < k; i++)
+        if (toupper((unsigned char) word[i]) != toupper((unsigned char) prefix[i]))
+            return false;
+    return true;
+}
+
+int ale_amd_voice(const char *amd)
+{
+    const char *p = amd ? amd : "";
+    while (*p)
+    {
+        while (*p == ' ')
+            p++;
+        const char *w = p;
+        while (*p && *p != ' ')
+            p++;
+        size_t n = (size_t) (p - w);
+        if (n && word_starts(w, n, ALE_TOKEN_VOICE))
+            return word_is(w, n, ALE_TOKEN_VOICE_RADE) ? ALE_AMD_VOICE_RADE : ALE_AMD_VOICE_SSB;
+    }
+    return ALE_AMD_VOICE_NONE;
+}
+
+bool ale_rx_activity_block(ale_rx_activity *a, const int16_t *pcm, size_t n)
+{
+    if (!n)
+        return false;
+    double p = 0;
+    for (size_t i = 0; i < n; i++)
+        p += (double) pcm[i] * pcm[i];
+    p /= (double) n;
+    if (a->floor <= 0 || p < a->floor)
+        a->floor = p;
+    else
+        a->floor += (p - a->floor) * ALE_RX_FLOOR_RISE;
+    if (a->floor < ALE_RX_FLOOR_MIN)
+        a->floor = ALE_RX_FLOOR_MIN;
+    return p > a->floor * ALE_RX_ACTIVE_OVER_FLOOR;
+}
+
 bool ale_handoff_is_data(bool we_asked, bool they_asked, bool peer_listed)
 {
     return we_asked || they_asked || peer_listed;
