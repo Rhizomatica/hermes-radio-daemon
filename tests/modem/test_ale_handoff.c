@@ -100,6 +100,16 @@ static void test_keying_before_the_link_is_not_the_session(void)
                           ale_data_check(&s, &LIM, UP_MS + START_MS, false, UP_MS - 1));
 }
 
+/* A link is data when either side asked, or when the peer is one
+ * ale:answer answers: its ^D may be lost (one word, sent once). */
+static void test_handoff_is_data(void)
+{
+    TEST_ASSERT_TRUE(ale_handoff_is_data(true, false, false));
+    TEST_ASSERT_TRUE(ale_handoff_is_data(false, true, false));
+    TEST_ASSERT_TRUE(ale_handoff_is_data(false, false, true));
+    TEST_ASSERT_FALSE(ale_handoff_is_data(false, false, false));
+}
+
 static void test_reasons(void)
 {
     TEST_ASSERT_EQUAL_STRING("no data session started", ale_data_end_reason(ALE_DATA_END_NO_START));
@@ -117,6 +127,7 @@ int main(void)
     RUN_TEST(test_asked_end_waits_for_quiet);
     RUN_TEST(test_asked_end_before_any_frame);
     RUN_TEST(test_keying_before_the_link_is_not_the_session);
+    RUN_TEST(test_handoff_is_data);
     RUN_TEST(test_reasons);
     return UNITY_END();
 }

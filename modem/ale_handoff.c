@@ -69,6 +69,11 @@ bool ale_address_in_list(const char *list, const char *addr)
     return addr && *addr && any_word(list, ", ", same_n, addr);
 }
 
+bool ale_handoff_is_data(bool we_asked, bool they_asked, bool peer_listed)
+{
+    return we_asked || they_asked || peer_listed;
+}
+
 void ale_data_begin(ale_data_session *s, int64_t now_ms)
 {
     s->up_ms = now_ms;

@@ -89,6 +89,7 @@ static uint32_t        s_listen_hz;
 /* The link and what it was handed to (on the worker). */
 static bool             s_link_up;           /* LINKED, and handed over */
 static uint8_t          s_handoff;           /* ALE_HANDOFF_*, while s_link_up */
+static bool             s_we_called;         /* the link in the making is our call */
 static bool             s_call_data;         /* our call asked for data */
 static char             s_data_from[ALE_ADDRESS_MAX + 1];   /* a caller that asked for data */
 static int64_t          s_data_from_ms;
@@ -193,6 +194,13 @@ static void report_sounding(const ale_sounding *s)
 {
     if (!strcmp(s->addr, s_radio->ale_self))
         return;                                 /* our own, heard back */
+    if (ale_engine_link_running(s_engine))
+    {
+        ale_link_state ls;
+        ale_engine_link_get_state(s_engine, &ls);
+        if (strcmp(ls.state, "IDLE") && strcmp(ls.state, "SCANNING"))
+            return;                             /* a call's conclusion: we are in it */
+    }
     ale_link_event_rec r;
     memset(&r, 0, sizeof(r));
     r.kind = ALE_LINK_EV_SOUNDING;
@@ -252,7 +260,7 @@ static void on_link_event(const ale_link_event *ev, void *user)
     case ALE_EV_STATE:      HLOGI(LOG_C, "state %s", ev->text); break;
     case ALE_EV_CALL:
     {
-        s_call_data = false;                /* a call to us: ours, if any, is over */
+        s_we_called = s_call_data = false;  /* a call to us: ours, if any, is over */
         bool listed = !s_radio->ale_auto_respond && ale_address_in_list(s_radio->ale_answer, ev->peer);
         HLOGI(LOG_C, "call from %s%s", ev->peer, s_radio->ale_auto_respond ? ""
               : listed ? " (in ale:answer: answering it)" : " (ale.accept answers it)");
@@ -416,7 +424,7 @@ static void release_radio(const char *why)
     if (s_saved_dv)
         radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx);
     ale_engine_set_stock(s_engine, s_radio->ale_stock_receiver);
-    s_link_up = s_call_data = s_data_ending = s_answer_pending = false;
+    s_link_up = s_we_called = s_call_data = s_data_ending = s_answer_pending = false;
     s_handoff = ALE_HANDOFF_NONE;
     s_data_from[0] = '\0';
     s_mode = ALE_START_MONITOR;
@@ -444,10 +452,12 @@ static void keep_listening(void)
 static void hand_over(const ale_link_state *ls)
 {
     s_link_up = true;
-    bool data = s_call_data
-        || (s_data_from[0] && ale_address_same(s_data_from, ls->peer)
-            && mono_ms64() - s_data_from_ms < ALE_DATA_ASK_FRESH_MS);
-    s_handoff = data ? ALE_HANDOFF_DATA : s_radio->ale_handoff;
+    const bool they_asked = s_data_from[0] && ale_address_same(s_data_from, ls->peer)
+                            && mono_ms64() - s_data_from_ms < ALE_DATA_ASK_FRESH_MS;
+    /* ale:answer says whom we answer: it says nothing of the calls we place */
+    const bool listed = !s_we_called && ale_address_in_list(s_radio->ale_answer, ls->peer);
+    s_handoff = ale_handoff_is_data(s_call_data, they_asked, listed) ? ALE_HANDOFF_DATA
+                                                                      : s_radio->ale_handoff;
     if (s_handoff == ALE_HANDOFF_NONE)
         return;
     s_radio->owner = RADIO_OWNER_ALE_CHANNEL;
@@ -458,7 +468,8 @@ static void hand_over(const ale_link_state *ls)
         s_data_ending = false;
         s_data_end_tried_ms = 0;
         HLOGI(LOG_C, "data on %u Hz with %s (%s): the channel is Mercury's until the session ends",
-              ls->hz, ls->peer, s_call_data ? "we called" : "they called");
+              ls->hz, ls->peer, s_call_data ? "we called" : they_asked ? "they called, asking for data"
+              : "they called, from ale:answer");
         return;
     }
     if (s_radio->ale_voice_mode == ALE_VOICE_RADE
@@ -510,7 +521,7 @@ static void take_back(void)
     }
     if (s_handoff != ALE_HANDOFF_NONE)
         s_radio->owner = RADIO_OWNER_ALE_FULL;
-    s_link_up = s_call_data = s_data_ending = false;
+    s_link_up = s_we_called = s_call_data = s_data_ending = false;
     s_handoff = ALE_HANDOFF_NONE;
     s_data_from[0] = '\0';
 }
@@ -600,6 +611,7 @@ static int run_command(void)
     }
     if (ok && s_cmd.op == CMD_CALL)
     {
+        s_we_called = true;
         s_call_data = ale_amd_has_token(s_cmd.amd, ALE_TOKEN_DATA);
         HLOGI(LOG_C, "calling %s%s%s", s_cmd.to, s_cmd.amd[0] ? " with AMD: " : "", s_cmd.amd);
     }

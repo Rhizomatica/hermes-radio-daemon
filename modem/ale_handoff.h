@@ -40,6 +40,17 @@ bool ale_address_in_list(const char *list, const char *addr);
 /* Whether two ALE addresses name the same station (as in the list above). */
 bool ale_address_same(const char *a, const char *b);
 
+/* Whether a link just up goes to data:
+ *  - when our call asked for it (we_asked) or the caller's AMD did
+ *    (they_asked);
+ *  - when the peer called us and is one ale:answer answers (peer_listed;
+ *    never on a call we placed): a network
+ *    station calling for data (docs/api-design/hf-channel-access.md §5),
+ *    whose ^D may be lost, as AMD travels once in a call and a word missed
+ *    takes it (on the bench, a scanning station missed it).
+ * Otherwise the link goes where ale:handoff says. */
+bool ale_handoff_is_data(bool we_asked, bool they_asked, bool peer_listed);
+
 typedef struct
 {
     uint32_t start_timeout_ms;   /* from the link until the first frame */

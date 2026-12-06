@@ -919,7 +919,9 @@ three modes (`start`, and the station API's `ale.start`/`ale.stop`):
 - **listen**: PC-ALE's link layer, idle on the radio's channel (in USB): it
   answers calls for `self_address` and places calls.
 - **scan**: the same, scanning the channels of `channel_file` (PC-ALE's
-  format: one channel a line, `rx_hz[:tx_hz] [USB|LSB] [label]`).
+  format: one channel a line, `rx_hz[:tx_hz] [USB|LSB] [label]`;
+  [config/ale-channels.ale](config/ale-channels.ale) is an example with three
+  40 m channels).
 
 In listen and scan ALE owns the radio: other clients' frequency, mode,
 filter, profile and PTT changes are refused (`busy` on the station API,
@@ -947,7 +949,9 @@ which asks for data. Once linked, the channel is Mercury's on both stations:
 the caller runs its `uucico` or `hermes-nncp-call` on it as always, and the
 station called, its Mercury listening as always, takes the session. When the
 call ends the caller ends the link, once the channel has been quiet for
-10 s, so the termination cuts no frame. ALE hears none of its own words
+10 s, so the termination cuts no frame. A link from a station in `answer`
+is data too, even when its `^D` was lost: AMD is sent once in a call, and a
+station scanning may miss that word. ALE hears none of its own words
 meanwhile, so radiod follows the session by its keying. A data link with no
 Mercury frame within `data_start_timeout_s` ends, and so does one quiet for
 `data_idle_timeout_s`. Calls to several stations go one after another, and a
