@@ -135,6 +135,9 @@ static uint32_t tx_over_blocks;
 /* The TX filter's peak gain, for the full scale: set where the filter is
  * tuned (dsp_set_filters), not per block. */
 static _Atomic double tx_filter_peak_gain;
+/* The FM carrier's amplitude: the full-scale tone's peak, which a real
+ * tone puts half into the complex half the filter keeps (see the FM TX). */
+#define FM_TX_CARRIER_SCALE (TX_AUDIO_LIMIT / 2.0f)
 static double   tx_over_peak_fs;
 static double   tx_over_peak_codec;
 static uint32_t tx_over_clipped;
@@ -2973,6 +2976,16 @@ void dsp_process_tx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
 
         static complexf fm_tx_iq[1024];
         fm_last_phase = fmmod_fc(tx_float_out, fm_tx_iq, block_size, fm_last_phase);
+        /* fmmod_fc's carrier has amplitude 1, all of it in one complex
+         * half; the power set is the full-scale tone's (TX_AUDIO_LIMIT, a
+         * real tone, half of it in the half the filter keeps). Without
+         * this the carrier peaked at 2.11 of full scale, 6.5 dB over the
+         * power set (on the bench, 3.5 W from 5 %). */
+        for (i = 0; i < block_size; i++)
+        {
+            fm_tx_iq[i].i *= FM_TX_CARRIER_SCALE;
+            fm_tx_iq[i].q *= FM_TX_CARRIER_SCALE;
+        }
 
         for (i = MAX_BINS/2; i < MAX_BINS; i++)
         {
@@ -3408,10 +3421,16 @@ void dsp_set_filters()
     }
     else if (mode == MODE_FM || mode == MODE_AM)
     {
-        double lo = (1.0 * bpf_low) / 96000.0;
-        double hi = (1.0 * bpf_high) / 96000.0;
-        filter_tune(rx_filter, lo, hi, 5);
-        filter_tune(tx_filter, lo, hi, 5);
+        /* FM and AM have their carrier at the dial (0 Hz here) and their
+         * modulation on both sides of it, both of which STEP 5 keeps: the
+         * channel is +-bpf_high, the same both ways (bpf_low is not used).
+         * It was bpf_low..bpf_high, and bpf_low is unsigned, so the filter
+         * kept the upper half only: FM lost half its spectrum on receive and
+         * on transmit, AM a sideband. For narrow FM data (+-2.5 kHz
+         * deviation, audio to 3 kHz) Carson's rule gives +-5.5 kHz. */
+        double edge = bpf_high / 96000.0;
+        filter_tune(rx_filter, -edge, edge, 5);
+        filter_tune(tx_filter, -edge, edge, 5);
     }
     else if (mode == MODE_DSTAR)
     {
