@@ -48,6 +48,16 @@ _Static_assert(ALE_MODE_USB == MODE_USB && ALE_MODE_LSB == MODE_LSB, "ALE's side
  * long, longer than the gap between a Mercury frame and the other side's
  * answer, so ALE's terminate cuts neither. */
 #define ALE_DATA_SETTLE_MS        10000
+/* ALE's TX level on the sBitx. PC-ALE's tones peak at 0.30 of full scale
+ * (ale_tool gen: 9759 of 32767), which the sBitx's TX chain reports as 0.34
+ * of its full-scale tone: ALE sent 9.4 dB under the power set. 2.9 brings
+ * the peak to the full-scale tone (0.87 of full scale here), so the power
+ * set is ALE's too, as for every other mode. A Hamlib rig keeps PC-ALE's
+ * level: there the audio drives the rig's own ALC, and the IC-7100 was
+ * tested at it. */
+#define ALE_TX_GAIN_SBITX         2.9
+#define ALE_TX_CHUNK              256       /* samples scaled at a time */
+#define PCM_MAX                   32767
 /* PC-ALE's link idle (ALE_LINK_IDLE_S) while a link is Mercury's: ALE hears
  * no words of its own then, and radiod ends the link itself. */
 #define ALE_DATA_LINK_IDLE_S      86400
@@ -306,7 +316,24 @@ static bool op_key(bool on, void *user)
 static void op_tx_audio(const int16_t *pcm, size_t n, void *user)
 {
     (void) user;
-    modem_audio_tx_feed(pcm, n);
+    if (s_radio->backend_kind == RADIO_BACKEND_HAMLIB)
+    {
+        modem_audio_tx_feed(pcm, n);
+        return;
+    }
+    int16_t buf[ALE_TX_CHUNK];
+    while (n)
+    {
+        size_t k = n < ALE_TX_CHUNK ? n : ALE_TX_CHUNK;
+        for (size_t i = 0; i < k; i++)
+        {
+            double v = pcm[i] * ALE_TX_GAIN_SBITX;
+            buf[i] = (int16_t) (v > PCM_MAX ? PCM_MAX : v < -PCM_MAX ? -PCM_MAX : v);
+        }
+        modem_audio_tx_feed(buf, k);
+        pcm += k;
+        n -= k;
+    }
 }
 
 static uint64_t op_tx_played(void *user)
