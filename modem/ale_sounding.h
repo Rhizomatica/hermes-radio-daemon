@@ -32,12 +32,12 @@
  * the next word period, with room for the receiver's timing. */
 #define ALE_SOUNDING_NEXT_SAMPLES   (ALE_SOUNDING_WORD_SAMPLES * 3 / 2)
 /* A conclusion this soon after a TO word (or its address's DATA/REP words)
- * is a call's or a response's, not a sounding. A call sends the TO address
- * twice, and a receiver reports a word repeated within a few seconds once
- * (ale_engine.cpp), so the second copy goes unseen: up to five words (a
- * 15-character address) between the last TO word seen and the conclusion.
- * On the bench a response's TIS came 3 word periods after it. */
-#define ALE_SOUNDING_AFTER_TO_SAMPLES (ALE_SOUNDING_WORD_SAMPLES * 8)
+ * is a call's or a response's, not a sounding. A receiver reports a word
+ * repeated within 5 s once (ale_engine.cpp REPORT_HOLD_MS, 12.8 word
+ * periods), so the TO words of a scanning call, its leading call and its
+ * AMD can all go unseen before the conclusion: on the bench a scanning
+ * call's TIS came 10 word periods after the last TO word seen. */
+#define ALE_SOUNDING_AFTER_TO_SAMPLES (ALE_SOUNDING_WORD_SAMPLES * 20)
 /* The same station's sounding again within this is one sounding (a
  * redundant sounding repeats its words). */
 #define ALE_SOUNDING_REPEAT_SAMPLES (ALE_SOUNDING_WORD_SAMPLES * 25)

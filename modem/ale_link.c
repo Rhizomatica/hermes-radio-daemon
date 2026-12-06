@@ -193,6 +193,13 @@ static void report_sounding(const ale_sounding *s)
 {
     if (!strcmp(s->addr, s_radio->ale_self))
         return;                                 /* our own, heard back */
+    if (ale_engine_link_running(s_engine))
+    {
+        ale_link_state ls;
+        ale_engine_link_get_state(s_engine, &ls);
+        if (strcmp(ls.state, "IDLE") && strcmp(ls.state, "SCANNING"))
+            return;                             /* a call's conclusion: we are in it */
+    }
     ale_link_event_rec r;
     memset(&r, 0, sizeof(r));
     r.kind = ALE_LINK_EV_SOUNDING;
@@ -444,10 +451,11 @@ static void keep_listening(void)
 static void hand_over(const ale_link_state *ls)
 {
     s_link_up = true;
-    bool data = s_call_data
-        || (s_data_from[0] && ale_address_same(s_data_from, ls->peer)
-            && mono_ms64() - s_data_from_ms < ALE_DATA_ASK_FRESH_MS);
-    s_handoff = data ? ALE_HANDOFF_DATA : s_radio->ale_handoff;
+    const bool they_asked = s_data_from[0] && ale_address_same(s_data_from, ls->peer)
+                            && mono_ms64() - s_data_from_ms < ALE_DATA_ASK_FRESH_MS;
+    const bool listed = !s_call_data && ale_address_in_list(s_radio->ale_answer, ls->peer);
+    s_handoff = ale_handoff_is_data(s_call_data, they_asked, listed) ? ALE_HANDOFF_DATA
+                                                                      : s_radio->ale_handoff;
     if (s_handoff == ALE_HANDOFF_NONE)
         return;
     s_radio->owner = RADIO_OWNER_ALE_CHANNEL;
@@ -458,7 +466,8 @@ static void hand_over(const ale_link_state *ls)
         s_data_ending = false;
         s_data_end_tried_ms = 0;
         HLOGI(LOG_C, "data on %u Hz with %s (%s): the channel is Mercury's until the session ends",
-              ls->hz, ls->peer, s_call_data ? "we called" : "they called");
+              ls->hz, ls->peer, s_call_data ? "we called" : they_asked ? "they called, asking for data"
+              : "they called, from ale:answer");
         return;
     }
     if (s_radio->ale_voice_mode == ALE_VOICE_RADE
