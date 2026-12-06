@@ -158,3 +158,37 @@ func TestSoundingTisAndTwas(t *testing.T) {
 		t.Fatalf("sounding event = %v", ev)
 	}
 }
+
+// A call's handoff becomes a token at the front of its AMD.
+func TestCallHandoffTokens(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	for _, c := range []struct{ body, amd string }{
+		{`{"to":"SAM","handoff":"data"}`, "^D"},
+		{`{"to":"SAM","handoff":"voice"}`, "^V:SSB"},
+		{`{"to":"SAM","handoff":"voice","voice_mode":"rade","amd":"QSY 7102"}`, "^V:RADE QSY 7102"},
+		{`{"to":"SAM","amd":"HELLO"}`, "HELLO"},
+	} {
+		if r := e.Do("POST", "/ale/start", `{"mode":"listen"}`); r.Status != 200 {
+			t.Fatalf("start = %d %s", r.Status, r.Body)
+		}
+		if r := e.Do("POST", "/ale/call", c.body); r.Status != 200 {
+			t.Fatalf("call %s = %d %s", c.body, r.Status, r.Body)
+		}
+		if got := e.Radio.AleLastAmd(); got != c.amd {
+			t.Errorf("call %s sent AMD %q, want %q", c.body, got, c.amd)
+		}
+		if r := e.Do("POST", "/ale/stop", ""); r.Status != 200 {
+			t.Fatalf("stop = %d %s", r.Status, r.Body)
+		}
+	}
+	for _, body := range []string{
+		`{"to":"SAM","handoff":"fax"}`,
+		`{"to":"SAM","handoff":"voice","voice_mode":"am"}`,
+		`{"to":"SAM","voice_mode":"rade"}`,
+	} {
+		if r := e.Do("POST", "/ale/call", body); r.Status != 422 {
+			t.Errorf("call %s = %d, want 422", body, r.Status)
+		}
+	}
+}

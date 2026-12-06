@@ -3732,6 +3732,8 @@ when ALE owns the radio, see `callNow`).
 | --- | --- | --- | --- |
 | `to` | string | yes | min length 1; max length 15; pattern `^[A-Z0-9@?]+$` |
 | `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link; max length 90 |
+| `handoff` | one of `data`, `voice` |  | What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer` |
+| `voice_mode` | one of `ssb`, `rade` |  | With handoff voice: SSB (the default) or RADEv2 |
 
 **Responses**
 
@@ -3884,6 +3886,8 @@ Every object the API sends or accepts. Field types link to other schemas.
 | --- | --- | --- | --- |
 | `to` | string | yes | min length 1; max length 15; pattern `^[A-Z0-9@?]+$` |
 | `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link; max length 90 |
+| `handoff` | one of `data`, `voice` |  | What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer` |
+| `voice_mode` | one of `ssb`, `rade` |  | With handoff voice: SSB (the default) or RADEv2 |
 
 <a id="schema-aleevent"></a>
 ### AleEvent

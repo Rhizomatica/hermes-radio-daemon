@@ -4353,6 +4353,11 @@ components:
       properties:
         to: {type: string, minLength: 1, maxLength: 15, pattern: "^[A-Z0-9@?]+$"}
         amd: {type: string, maxLength: 90, description: "The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link."}
+        handoff:
+          type: string
+          enum: [data, voice]
+          description: "What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer`."
+        voice_mode: {type: string, enum: [ssb, rade], description: "With handoff voice: SSB (the default) or RADEv2."}
     DigiEntry:
       type: object
       required: [id, at, mode, dir, frequency_hz]

@@ -110,6 +110,42 @@ static void test_handoff_is_data(void)
     TEST_ASSERT_FALSE(ale_handoff_is_data(false, false, false));
 }
 
+static void test_voice_token(void)
+{
+    TEST_ASSERT_EQUAL_INT(ALE_AMD_VOICE_SSB, ale_amd_voice("^V:SSB"));
+    TEST_ASSERT_EQUAL_INT(ALE_AMD_VOICE_RADE, ale_amd_voice("HELLO ^V:RADE"));
+    TEST_ASSERT_EQUAL_INT(ALE_AMD_VOICE_SSB, ale_amd_voice("^V:FM"));     /* a mode we lack: SSB */
+    TEST_ASSERT_EQUAL_INT(ALE_AMD_VOICE_NONE, ale_amd_voice("^D"));
+    TEST_ASSERT_EQUAL_INT(ALE_AMD_VOICE_NONE, ale_amd_voice("V:SSB"));
+    TEST_ASSERT_EQUAL_INT(ALE_AMD_VOICE_NONE, ale_amd_voice(""));
+    TEST_ASSERT_EQUAL_INT(ALE_AMD_VOICE_NONE, ale_amd_voice(NULL));
+}
+
+#define BLOCK 1024                  /* the worker's feed block: 128 ms */
+#define NOISE_AMPL 30               /* the radio's noise, peak */
+#define SPEECH_AMPL 3000
+
+static void fill(int16_t *pcm, int ampl)
+{
+    for (int i = 0; i < BLOCK; i++)
+        pcm[i] = (int16_t) ((i % 2 ? 1 : -1) * ampl * ((i * 37) % 11) / 10);
+}
+
+/* Speech stands out of the noise; steady noise doesn't, however long. */
+static void test_rx_activity(void)
+{
+    ale_rx_activity a = { 0 };
+    int16_t noise[BLOCK], speech[BLOCK];
+    fill(noise, NOISE_AMPL);
+    fill(speech, SPEECH_AMPL);
+    for (int i = 0; i < 500; i++)
+        TEST_ASSERT_FALSE(ale_rx_activity_block(&a, noise, BLOCK));
+    TEST_ASSERT_TRUE(ale_rx_activity_block(&a, speech, BLOCK));
+    TEST_ASSERT_TRUE(ale_rx_activity_block(&a, speech, BLOCK));    /* the floor creeps up slowly */
+    TEST_ASSERT_FALSE(ale_rx_activity_block(&a, noise, BLOCK));    /* and comes down at once */
+    TEST_ASSERT_FALSE(ale_rx_activity_block(&a, speech, 0));
+}
+
 static void test_reasons(void)
 {
     TEST_ASSERT_EQUAL_STRING("no data session started", ale_data_end_reason(ALE_DATA_END_NO_START));
@@ -128,6 +164,8 @@ int main(void)
     RUN_TEST(test_asked_end_before_any_frame);
     RUN_TEST(test_keying_before_the_link_is_not_the_session);
     RUN_TEST(test_handoff_is_data);
+    RUN_TEST(test_voice_token);
+    RUN_TEST(test_rx_activity);
     RUN_TEST(test_reasons);
     return UNITY_END();
 }

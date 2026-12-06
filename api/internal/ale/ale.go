@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	rad "github.com/Rhizomatica/hermes-radio-daemon/api/cgo/radio"
@@ -174,8 +175,10 @@ func (h handlers) start(args jsontext.Value) error {
 
 func (h handlers) call(args jsontext.Value) error {
 	var a struct {
-		To  *string `json:"to"`
-		Amd *string `json:"amd"`
+		To        *string `json:"to"`
+		Amd       *string `json:"amd"`
+		Handoff   *string `json:"handoff"`
+		VoiceMode *string `json:"voice_mode"`
 	}
 	if err := decode(args, &a); err != nil {
 		return err
@@ -189,6 +192,17 @@ func (h handlers) call(args jsontext.Value) error {
 	amd := ""
 	if a.Amd != nil {
 		amd = *a.Amd
+	}
+	// What the link is for travels as a token at the front of the AMD
+	// (modem/ale_handoff.h): the station called reads it.
+	token, err := handoffToken(a.Handoff, a.VoiceMode)
+	if err != nil {
+		return err
+	}
+	if token != "" {
+		amd = strings.TrimSpace(token + " " + amd)
+	}
+	if amd != "" {
 		if len(amd) > amdMax {
 			return fieldError{"amd", "at most 90 characters"}
 		}
@@ -210,6 +224,37 @@ func (h handlers) sound(args jsontext.Value) error {
 		return err
 	}
 	return h.r.AleSound(a.Twas)
+}
+
+// The tokens a call's AMD carries for its hand-off (modem/ale_handoff.h).
+const (
+	tokenData      = "^D"
+	tokenVoiceSSB  = "^V:SSB"
+	tokenVoiceRADE = "^V:RADE"
+)
+
+// handoffToken is the token for a call's handoff and voice_mode ("" for
+// neither).
+func handoffToken(handoff, voiceMode *string) (string, error) {
+	if voiceMode != nil && (handoff == nil || *handoff != "voice") {
+		return "", fieldError{"voice_mode", "only with handoff voice"}
+	}
+	if handoff == nil {
+		return "", nil
+	}
+	switch *handoff {
+	case "data":
+		return tokenData, nil
+	case "voice":
+		if voiceMode == nil || *voiceMode == "ssb" {
+			return tokenVoiceSSB, nil
+		}
+		if *voiceMode == "rade" {
+			return tokenVoiceRADE, nil
+		}
+		return "", fieldError{"voice_mode", "ssb or rade"}
+	}
+	return "", fieldError{"handoff", "data or voice"}
 }
 
 // errDecode wraps a body that is not the arguments' shape.
