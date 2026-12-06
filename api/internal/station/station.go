@@ -14,6 +14,7 @@ import (
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/modem"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/queue"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/radio"
+	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/schedule"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/setup"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/store"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/users"
@@ -48,6 +49,7 @@ func newRouter(r rad.Radio, st *store.Store, cfg setup.Config) *api.Router {
 	if st != nil {
 		auth.Register(rt, st, auth.Config{})
 		users.Register(rt, st)
+		schedule.Register(rt, st)
 		setup.Register(rt, st, cfg)
 	}
 	return rt

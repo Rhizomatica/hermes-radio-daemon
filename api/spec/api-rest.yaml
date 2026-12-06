@@ -1240,6 +1240,9 @@ paths:
       tags: [schedules]
       operationId: createSchedule
       summary: Create a connection schedule.
+      description: |
+        `title`, `start_time` and `end_time` are required; a new schedule is enabled, every day,
+        over UUCP, unless the body says otherwise. Times are the station's local time.
       x-hermes-role: admin
       requestBody:
         required: true
@@ -1252,7 +1255,11 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Schedule"}
-        "409": {$ref: "#/components/responses/Conflict"}
+        "409":
+          description: Another schedule has that title (`code` = `title_taken`).
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
         "422": {$ref: "#/components/responses/Invalid"}
   /schedules/next:
     get:
@@ -1290,6 +1297,7 @@ paths:
       tags: [schedules]
       operationId: updateSchedule
       summary: Change a schedule.
+      description: Only the fields given change; an empty `recurrence.byday` is every day.
       x-hermes-role: admin
       requestBody:
         required: true
@@ -1302,6 +1310,12 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Schedule"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Another schedule has that title (`code` = `title_taken`).
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
         "422": {$ref: "#/components/responses/Invalid"}
     delete:
       tags: [schedules]
@@ -1309,7 +1323,7 @@ paths:
       summary: Delete a schedule.
       x-hermes-role: admin
       responses:
-        "204": {description: Deleted.}
+        "204": {description: "Deleted, or there was none."}
         '401': {$ref: '#/components/responses/Unauthorized'}
 
   /queue:
