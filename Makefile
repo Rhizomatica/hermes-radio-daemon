@@ -144,6 +144,7 @@ SBITX_OBJS = sbitx/sbitx_alsa.o \
              dsp/js8_station.o \
              dsp/pskreporter_ipfix.o \
              dsp/mic_filter.o \
+             dsp/fm_audio.o \
              dsp/cessb.o \
              dsp/capture_levels.o \
              dsp/rx_denoise.o \

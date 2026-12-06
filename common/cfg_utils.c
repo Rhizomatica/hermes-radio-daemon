@@ -1180,6 +1180,15 @@ bool init_config_user(radio *radio_h, const char *ini_name)
         radio_h->profiles[k].tx_preemphasis =
             !strcasecmp(s, "ON") ? TX_PREEMPHASIS_ON : TX_PREEMPHASIS_OFF;
 
+        snprintf(key, sizeof(key), "profile%d:fm_deviation", k);
+        radio_h->profiles[k].fm_deviation = (uint32_t) iniparser_getint(ini, key, 0);
+
+        snprintf(key, sizeof(key), "profile%d:fm_emphasis", k);
+        s = iniparser_getstring(ini, key, "");
+        radio_h->profiles[k].fm_emphasis =
+            (!strcasecmp(s, "ON") || !strcmp(s, "1")) ? FM_EMPHASIS_ON :
+            (!strcasecmp(s, "OFF") || !strcmp(s, "0")) ? FM_EMPHASIS_OFF : FM_EMPHASIS_DEFAULT;
+
         snprintf(key, sizeof(key), "profile%d:noise_reduction", k);
         s = iniparser_getstring(ini, key, "OFF");
         radio_h->profiles[k].noise_reduction =

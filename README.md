@@ -559,6 +559,10 @@ compressor = OFF
 tx_preemphasis = OFF
 noise_reduction = OFF
 digital_voice = 0
+; 5 kHz deviation and 750 us emphasis are a voice profile's defaults; a
+; data profile (operating_mode = 1) is flat at 2.5 kHz unless set here
+;fm_deviation = 5000
+;fm_emphasis = ON
 enable_knob_volume = 1
 enable_knob_frequency = 1
 enable_ptt = 1
@@ -629,6 +633,8 @@ enable_ptt = 1
 | `agc` | `OFF`, `SLOW`, `MEDIUM`, `FAST` | RX automatic gain control |
 | `compressor` | `OFF`, `ON` | TX wideband speech compressor |
 | `tx_preemphasis` | `OFF`, `ON` | +6 dB/octave treble boost above 2 kHz |
+| `fm_deviation` | Hz, 500-8000 | FM peak deviation at full scale; unset: 5000 for voice, 2500 for data (sBitx) |
+| `fm_emphasis` | `ON`, `OFF` | FM 750 µs pre/de-emphasis; unset: on for voice, off for data (sBitx) |
 | `noise_reduction` | `OFF`, `ON` | libspecbleach adaptive spectral denoiser on the received audio, on every backend: what the browser, the websocket stream and the speaker play, on a voice profile (`operating_mode = 0`) in USB, LSB, AM, FM and CW (the modem's profile is never denoised, and the digital-mode decoders get the audio as it is); `core.ini`'s `rx_noise_reduction_db` and `rx_noise_reduction_strength` set how much |
 | `digital_voice` | `0`, `1` | Digital voice, in the codec `main:digital_voice_codec` selects |
 | `dv_restore_mode` | a `mode` | Mode D-STAR digital voice returns to when switched off (kept by the daemon) |
@@ -701,10 +707,29 @@ no CW filter and no tuning onto a station.
 
 ### NBFM (Narrow Band FM)
 
-Uses csdr `fmdemod_quadri_cf` and `fmmod_fc`:
-- **RX**: IFFT IQ → quadri-correlator demod → 50µs IIR de-emphasis → AGC → limiter → output
-- **TX**: Mic → DC block → IIR pre-emphasis → gain (5 kHz deviation) → fmmod → FFT → rotate → IFFT → DAC
-- Deviation defaults to 5 kHz (configurable via `bpf_high` in the profile)
+Uses csdr `fmdemod_quadri_cf` and `fmmod_fc`, with the audio chains of
+`dsp/fm_audio.c` around them. The profile's kind decides the audio:
+
+- **Data** (`operating_mode = 1` or `3`: Mercury and other modems): flat from
+  20 Hz to 3.5 kHz within 0.5 dB end to end, with no limiter and no gain that
+  moves. A modem's full-scale sample is the profile's peak deviation, at every
+  tone of its band, and never more. Peak deviation 2.5 kHz by default, so a
+  12.5 kHz channel holds it; `fm_deviation = 5000` for a 25 kHz one.
+- **Voice** (`operating_mode = 0`, the mic): 300 Hz to 3 kHz, 750 µs
+  pre-emphasis normalised at 1 kHz, a deviation limiter after it, then the
+  3 kHz low-pass. Peak deviation 5 kHz by default.
+- **Emphasis** (`fm_emphasis`): the standard 750 µs, TX pre and RX de exact
+  inverses, so two sBitx are flat either way. On by default for voice, off for
+  data; turn it on in a data profile when the other end's FM-D applies
+  emphasis. In a data profile it is normalised at 3.5 kHz, so a modem's full
+  scale still never deviates past the peak.
+- **RX**: IFFT IQ → discriminator → de-emphasis (if on) → band filters → the
+  profile's deviation read at half of full scale → AGC (if on) → limiter
+  (voice only) → output. No squelch: a modem needs the noise.
+- **TX**: input → pre-emphasis (if on) → band filters → limiter (voice only)
+  → deviation → fmmod → FFT → rotate → IFFT → DAC.
+- The RF channel is ±`bpf_high`; keep it at or above deviation + 3.5 kHz
+  (6000 for 2.5 kHz data, 8500 for 5 kHz).
 
 ### Broadcast AM
 

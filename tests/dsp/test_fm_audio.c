@@ -1,0 +1,157 @@
+/* fm_audio_test - the sBitx FM audio path, end to end through csdr's FM
+ * modulator and discriminator: deviation at a modem's full scale, the data
+ * path's flatness, emphasis, and the voice limiter. */
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "unity.h"
+#include "fm_audio.h"
+#include <complex.h>
+#include <fftw3.h>
+
+#define USE_FFTW
+#include <fft_fftw.h>
+#include <libcsdr.h>
+
+#define FS    96000
+#define BLOCK 1024
+#define N     (47 * BLOCK)        /* half a second a tone, in whole blocks */
+#define SETTLE (FS / 10)          /* the filters' start, not measured */
+
+/* A modem's full-scale sample on the loopback (sbitx_dsp.c TX_AUDIO_LIMIT). */
+#define DATA_FULL_SCALE 0.95
+#define MIC_FULL_SCALE  1.0
+
+typedef struct {
+    double peak_dev_hz;   /* the modulator's peak deviation */
+    double rx_rms;        /* the RX audio's RMS */
+} result;
+
+/* A tone of amplitude amp at f through TX, the FM modulator, the
+ * discriminator and RX, both set up alike. */
+static result run(bool voice, bool emph, unsigned dev, double full_scale, double f, double amp)
+{
+    static float in[N], tx[N], audio[N], rx[N], temp[4 * BLOCK];
+    static complexf iq[N];
+    fm_audio t = { 0 }, r = { 0 };
+    fm_audio_tx_setup(&t, voice, emph, dev, FS, full_scale);
+    fm_audio_rx_setup(&r, voice, emph, dev, FS);
+    for (int i = 0; i < N; i++)
+        in[i] = (float) (amp * sin(2 * M_PI * f * i / FS));
+
+    float phase = 0;
+    complexf last = { 1, 0 };
+    for (int i = 0; i < N; i += BLOCK)
+    {
+        fm_audio_tx(&t, in + i, tx + i, BLOCK);
+        phase = fmmod_fc(tx + i, iq + i, BLOCK, phase);
+        last = fmdemod_quadri_cf(iq + i, audio + i, BLOCK, temp, last);
+        fm_audio_rx(&r, audio + i, rx + i, BLOCK);
+    }
+    result res = { 0 };
+    double e = 0;
+    for (int i = SETTLE; i < N; i++)
+    {
+        double d = fabs(tx[i]) * FS / 2.0;
+        if (d > res.peak_dev_hz)
+            res.peak_dev_hz = d;
+        e += (double) rx[i] * rx[i];
+    }
+    res.rx_rms = sqrt(e / (N - SETTLE));
+    return res;
+}
+
+static double db(double x) { return 20 * log10(x); }
+
+void setUp(void) {}
+void tearDown(void) {}
+
+/* A modem's full scale is the peak deviation, at any tone of its band. */
+static void test_data_full_scale_is_the_deviation(void)
+{
+    static const double f[] = { 375, 1000, 2844, 3500 };
+    for (size_t k = 0; k < sizeof f / sizeof f[0]; k++)
+    {
+        result r = run(false, false, 2500, DATA_FULL_SCALE, f[k], DATA_FULL_SCALE);
+        printf("data %4.0f Hz full scale: peak deviation %.0f Hz, RX rms %.3f\n", f[k], r.peak_dev_hz, r.rx_rms);
+        TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(2500 * 0.03, 2500.0, r.peak_dev_hz, "peak deviation");
+        /* RX: the deviation reads FM_RX_LEVEL_AT_DEVIATION peak */
+        TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.03, FM_RX_LEVEL_AT_DEVIATION / sqrt(2), r.rx_rms, "RX level");
+    }
+    result r = run(false, false, 5000, DATA_FULL_SCALE, 1000, DATA_FULL_SCALE);
+    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(5000 * 0.03, 5000.0, r.peak_dev_hz, "the 25 kHz option");
+}
+
+/* Data end to end: flat within 0.5 dB from 100 Hz to 3.5 kHz, with
+ * emphasis off and on (on: TX pre and RX de are inverses). */
+static void test_data_flat(void)
+{
+    for (int e = 0; e <= 1; e++)
+    {
+        double ref = run(false, e, 2500, DATA_FULL_SCALE, 1000, 0.5).rx_rms;
+        static const double f[] = { 100, 300, 2000, 3000, 3500 };
+        printf("data, emphasis %s:", e ? "on " : "off");
+        for (size_t k = 0; k < sizeof f / sizeof f[0]; k++)
+        {
+            double g = db(run(false, e, 2500, DATA_FULL_SCALE, f[k], 0.5).rx_rms / ref);
+            printf(" %.0f Hz %+.2f dB", f[k], g);
+            TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.5, 0.0, g, "data response");
+        }
+        printf("\n");
+    }
+}
+
+/* Emphasis: +6 dB/octave on TX (3 kHz is 9.4 dB over 1 kHz), and with it a
+ * modem's full scale still never deviates past the peak. */
+static void test_emphasis(void)
+{
+    fm_audio t = { 0 };
+    fm_audio_tx_setup(&t, true, true, 5000, FS, MIC_FULL_SCALE);
+    double slope = db(fm_audio_response(&t, 3000) / fm_audio_response(&t, 1000));
+    double ideal = db(hypot(1, 2 * M_PI * 3000 * FM_EMPHASIS_TAU_S) / hypot(1, 2 * M_PI * 1000 * FM_EMPHASIS_TAU_S));
+    printf("pre-emphasis 3 kHz over 1 kHz: %+.2f dB (750 us: %+.2f dB, before the 3 kHz low-pass)\n", slope, ideal);
+    /* the voice low-pass is -3 dB at 3 kHz */
+    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.3, ideal - 3.01, slope, "pre-emphasis slope");
+
+    static const double f[] = { 375, 1000, 2844, 3500 };
+    for (size_t k = 0; k < sizeof f / sizeof f[0]; k++)
+    {
+        result r = run(false, true, 2500, DATA_FULL_SCALE, f[k], DATA_FULL_SCALE);
+        printf("data with emphasis, %4.0f Hz full scale: peak deviation %.0f Hz\n", f[k], r.peak_dev_hz);
+        TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(2500 * 1.01, r.peak_dev_hz, "over the deviation");
+    }
+}
+
+/* Voice: 1 kHz at full scale is the peak deviation; a loud 3 kHz, boosted
+ * by the pre-emphasis, is held by the limiter (the low-pass after it may
+ * ring a little over). */
+static void test_voice_limiter(void)
+{
+    result r1 = run(true, true, 5000, MIC_FULL_SCALE, 1000, MIC_FULL_SCALE);
+    result r3 = run(true, true, 5000, MIC_FULL_SCALE, 2500, MIC_FULL_SCALE);
+    printf("voice: 1 kHz full scale %.0f Hz, 2.5 kHz full scale %.0f Hz (limited)\n", r1.peak_dev_hz, r3.peak_dev_hz);
+    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(5000 * 0.05, 5000.0, r1.peak_dev_hz, "1 kHz");
+    TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(5000 * 1.15, r3.peak_dev_hz, "the limiter");
+}
+
+static void test_deviation_defaults(void)
+{
+    TEST_ASSERT_EQUAL_UINT(FM_DEVIATION_VOICE_DEFAULT_HZ, fm_audio_deviation(true, 0));
+    TEST_ASSERT_EQUAL_UINT(FM_DEVIATION_DATA_DEFAULT_HZ, fm_audio_deviation(false, 0));
+    TEST_ASSERT_EQUAL_UINT(3000, fm_audio_deviation(false, 3000));
+    TEST_ASSERT_EQUAL_UINT(FM_DEVIATION_MIN_HZ, fm_audio_deviation(true, 1));
+    TEST_ASSERT_EQUAL_UINT(FM_DEVIATION_MAX_HZ, fm_audio_deviation(true, 100000));
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_data_full_scale_is_the_deviation);
+    RUN_TEST(test_data_flat);
+    RUN_TEST(test_emphasis);
+    RUN_TEST(test_voice_limiter);
+    RUN_TEST(test_deviation_defaults);
+    return UNITY_END();
+}
