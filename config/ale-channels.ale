@@ -1,0 +1,15 @@
+# ALE channel list (core.ini [ale] channel_file; PC-ALE's format)
+#
+# One channel a line: rx_hz[:tx_hz] [USB|LSB] [label]. A station scanning
+# (ale:start = scan, ale.start "scan") listens on each in turn for
+# ale:scan_dwell_ms, and a call tries each in turn until the station called
+# answers. Every station of a network scans the same short list
+# (docs/api-design/hf-channel-access.md §7): the shorter it is, the shorter
+# a call, which must cover a whole scan cycle.
+#
+# These three are 10 kHz apart in the 40 m band, all under the sBitx's
+# LPF_C and one TX power band (6.8-8 MHz, core.ini [tx_band4]). A network
+# puts its own channels here.
+7050000 USB 40m-a
+7060000 USB 40m-b
+7070000 USB 40m-c

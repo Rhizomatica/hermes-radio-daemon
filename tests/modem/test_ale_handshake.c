@@ -8,9 +8,11 @@
  * modem_audio TX and RX paths would carry it. */
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "ale_engine.h"
 #include "unity.h"
@@ -94,7 +96,20 @@ static void st_event(const ale_link_event *ev, void *user)
         s->ev[s->nev++] = *ev;
 }
 
+/* A channel list both stations scan (config/ale-channels.ale's three). */
+#define CHANNEL_LIST "7050000 USB a\n7060000 USB b\n7070000 USB c\n"
+static char channel_file[64];
+/* As stations scan (radio.h ALE_SCAN_DWELL_MS_DEFAULT): two word periods. */
+#define SCAN_DWELL_MS 784
+
+static void start_on(station *s, const char *name, bool manual_accept, const char *channels);
+
 static void start(station *s, const char *name, bool manual_accept)
+{
+    start_on(s, name, manual_accept, NULL);
+}
+
+static void start_on(station *s, const char *name, bool manual_accept, const char *channels)
 {
     memset(s, 0, sizeof(*s));
     s->name = name;
@@ -105,6 +120,9 @@ static void start(station *s, const char *name, bool manual_accept)
     memset(&cfg, 0, sizeof(cfg));
     strcpy(cfg.self, name);
     cfg.manual_accept = manual_accept;
+    cfg.channel_file = channels;
+    if (channels)
+        cfg.scan_dwell_ms = SCAN_DWELL_MS;
     cfg.accept_timeout_ms = 20000;
     cfg.start_hz = CHANNEL_HZ;
     cfg.tx_tail_ms = 120;
@@ -359,6 +377,35 @@ static void test_amd_call_links_with_radio_latency(void)
     TEST_ASSERT_EQUAL_STRING("LINKED", state(&bob));
 }
 
+/* Both stations scan a channel list: the call tries each channel in turn,
+ * the scan finds it, and the call's AMD reaches the station called. */
+static void test_amd_reaches_a_scanning_station(void)
+{
+    snprintf(channel_file, sizeof(channel_file), "/tmp/test_ale_channels_%d", (int) getpid());
+    FILE *f = fopen(channel_file, "w");
+    TEST_ASSERT_NOT_NULL(f);
+    fputs(CHANNEL_LIST, f);
+    fclose(f);
+    start_on(&sam, "SAM", false, channel_file);
+    start_on(&bob, "BOB", true, channel_file);
+    TEST_ASSERT_TRUE(ale_engine_scan(bob.e));
+    run(1000);
+    TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", "^D"));
+    bool accepted = false;
+    for (unsigned t = 0; t < 3 * CALL_SECONDS * 1000 && !accepted; t += STEP_MS)
+    {
+        run(STEP_MS);
+        if (find(&bob, ALE_EV_CALL))
+            accepted = ale_engine_accept(bob.e);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(accepted, "BOB heard no call");
+    TEST_ASSERT_TRUE_MESSAGE(run_until_both("LINKED", CALL_SECONDS * 1000), "no link");
+    unlink(channel_file);
+    const ale_link_event *amd = find(&bob, ALE_EV_AMD);
+    TEST_ASSERT_NOT_NULL_MESSAGE(amd, "the scanning station got no AMD");
+    TEST_ASSERT_EQUAL_STRING("^D", amd->text);
+}
+
 static void link_sam_bob(void)
 {
     start(&sam, "SAM", false);
@@ -463,6 +510,7 @@ int main(void)
     RUN_TEST(test_amd_reaches_the_called_station);
     RUN_TEST(test_data_token_reaches_the_called_station);
     RUN_TEST(test_amd_call_links_with_radio_latency);
+    RUN_TEST(test_amd_reaches_a_scanning_station);
     RUN_TEST(test_quiet_link_ends_at_the_link_idle);
     RUN_TEST(test_link_held_while_handed_over);
     RUN_TEST(test_manual_accept_waits_then_links);

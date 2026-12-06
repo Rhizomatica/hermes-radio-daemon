@@ -210,8 +210,11 @@ Caller side:
    been quiet for 10 s (no keying by anyone but ALE), so the termination cuts neither Mercury's
    last frame nor its answer, then sends it.
 
-Callee side: a call from an address in `ale:answer` is answered without the operator. The `^D`
-in its AMD makes the link a data link, handed over as on the caller. Mercury, already listening
+Callee side: a call from an address in `ale:answer` is answered without the operator, and its
+link is a data link, handed over as on the caller. The `^D` in a call's AMD also makes it one,
+from anyone. A link from `ale:answer` doesn't wait for the `^D`: AMD is sent once in a call, and a
+word missed takes it. On the bench a scanning station decoded every word of a call on its second
+channel but the AMD's, linked, and kept Mercury off the channel. Mercury, already listening
 through `uucpd` or NNCP's daemon, takes the caller's connect. The link ends with the caller's
 termination.
 
