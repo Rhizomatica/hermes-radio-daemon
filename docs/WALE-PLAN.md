@@ -1,0 +1,186 @@
+# 4G ALE (WALE) in radiod: a plan
+
+2026-12-06 · plan for review · builds on [ALE-DESIGN.md](ALE-DESIGN.md) §13 and §14
+
+MIL-STD-188-141D Appendix G specifies fourth-generation ALE, "Wideband ALE" (WALE). This note
+plans implementing both its waveforms, the robust Deep WALE and the quick Fast WALE, and its
+asynchronous link setup in radiod, beside the 2G ALE we have. It records what the standard says, what we would build, how we would
+know it works without a peer radio, and in which order.
+
+## 1. Why, and why not
+
+**For it:**
+- **It's a standard, and it's current.** WALE is fielded in L3Harris Falcon III and Collins
+  HF-9500M radios. A HERMES station that speaks it can link with those radios, as a 2G station
+  links with 2G radios today.
+- **It needs no common clock.** WALE scans asynchronously as well as synchronously (G.4.1.2). An
+  asynchronous call is a capture probe of short known blocks, then the request. 3G is best only
+  in its synchronous mode, and many of our stations have no GPS fix.
+- **It links fast.** With 200 ms dwells, a 10-channel asynchronous network links in about 3.5 s
+  (Johnson, *Wideband ALE*, HF'16), against 10 s or more for a 2G scanning call.
+- **It includes 2G.** A WALE station must accept 2G calls (G.4.1.7); we have those (PC-ALE).
+- **We have the specification.** Appendix G is complete in MIL-STD-188-141D (§8). 3G is not:
+  141D only points to STANAG 4538, which we don't have.
+
+**Against it, or at least not for this reason:**
+- **It is not more sensitive than what we can build on Mercury.** Table G-III requires Deep WALE
+  to link 50 % of the time at −8 dB SNR (3 kHz) on AWGN, −5 dB on the "good" channel and −2 dB
+  on the "poor" one; 95 % at −6, +2 and +4 dB. Our combining 2G receiver detects calls at
+  −14 dB (ALE-DESIGN §16), and Mercury's MFSK500 decodes 90 % of frames at −14 dB (§14.1). So
+  for links between our own stations, the robust call layer on Mercury (ALE-DESIGN §14) is
+  still the deeper one. WALE's value is the standard and the fast asynchronous linking.
+- **There is no open implementation to compare against** (searched 2026-12-06: none for 3G or
+  4G; open 2G ones exist). Proving it right needs the standard's own performance table and,
+  in the end, a real WALE radio (§6).
+
+## 2. What WALE is (from 141D Appendix G)
+
+### 2.1 Deep WALE
+
+| Part | Specification | Section |
+|---|---|---|
+| Modulation | 8PSK on an 1800 Hz subcarrier, 2400 symbols/s, both to 10 ppm | G.5.1.3 |
+| PDU | 96 bits: 10 octets and a CRC-16 (polynomial 0x9299 in STANAG 5066's reflected form, initial 0xFFFF, final XOR 0xFFFF) | G.5.2 |
+| Coding | convolutional, K=9, rate ½, tail-biting (preloaded with the first 8 bits, flushed with them): 192 coded bits | G.5.1.1 |
+| Interleaving | the 192 bits loaded at (n × 25) mod 192, read out in order | G.5.1.2 |
+| Data symbols | 4 coded bits pick one of 16 Walsh sequences of 16 elements, repeated 4 times: 64 symbols per 4 bits, scrambled by a 159-bit shift register with a tap after bit 31 | G.5.1.7.2 |
+| Preamble | 240 ms: 18 Walsh symbols of 32 chips; 14 fixed di-bits, then the waveform (Deep = 0), more-PDUs bit and a 4-bit countdown | G.5.1.7.1 |
+| Capture probe | blocks of 96 known symbols (40 ms), repeated, ahead of an asynchronous call or termination | G.5.1.5 |
+| TLC blocks | 32 known symbols (13.3 ms) each, optional, for the transmitter's level control and the receiver's AGC | G.5.1.4 |
+| Air time | 576 preamble + 48 × 64 data = 3648 symbols: 1.52 s a one-PDU transmission (Johnson: about 1.55 s), plus any capture probe | |
+| Linking (Table G-III) | 50 %: −8 dB AWGN, −5 dB good, −2 dB poor; 95 %: −6, +2, +4 dB | G.4.3.3 |
+
+Deep WALE thus carries 192 coded bits as 48 groups of 64 symbols: 75 bps of PDU data.
+
+### 2.2 Fast WALE
+
+Fast WALE (G.5.1.8) is for "relatively benign channels (voice quality or better)". It shares the
+modulation, the PDU, CRC, code, interleaver, capture probe and TLC blocks with Deep WALE; only the
+preamble and the data symbols differ.
+
+| Part | Specification | Section |
+|---|---|---|
+| Frame | TLC blocks or capture probe, preamble (288 symbols), then K32 U96 K32 U96 K32: known blocks (K) around two blocks of 96 data symbols (U) | G.5.1.8.1, Figure G-9 |
+| Preamble | 120 ms: 9 Walsh symbols of 32 chips; 5 fixed di-bits {3, 3, 1, 2, 0}, then the waveform (Fast = 1), more-PDUs bit and two unused di-bits (0) | G.5.1.8.2 |
+| Data symbols | BPSK: each coded bit is 8PSK symbol 0 or 4, scrambled by modulo-8 addition with a 9-bit register (OCR reads x⁹ + x⁴ + 1), set to 1 at each data frame and shifted 3 times a symbol | G.5.1.8.3.2 |
+| Known blocks | {0, 0, 0, 0, 0, 2, 4, 6, 0, 4, 0, 4, 0, 6, 4, 2}, sent twice, not scrambled | G.5.1.8.3.1 |
+| Air time | 288 + 3 × 32 + 2 × 96 = 576 symbols: 0.24 s a one-PDU transmission, plus any capture probe | |
+| Linking (Table G-IV) | 25 %: 0 dB AWGN, +3 dB good, +3 dB poor; 50 %: +1, +5, +5; 95 %: +2, +10, +10 | G.4.3.3 |
+
+### 2.3 Both at once
+
+- **One detector catches either preamble.** Fast's 5 fixed di-bits are Deep's last 5
+  ({…, 3, 3, 1, 2, 0}). A correlator on those 5 and the 4 final di-bits finds either preamble, and
+  the first final di-bit (0 Deep, 1 Fast) says which. This holds on air: G.5.1.6 scrambles every
+  32-chip preamble symbol with the same fixed 32-symbol sequence, so equal di-bits are equal
+  symbols in either preamble.
+- **What Fast adds is an equaliser.** Deep's long Walsh symbols are decoded by correlation; Fast's
+  data symbols are single 8PSK symbols (0.42 ms), so multipath of a millisecond or two spreads each
+  over several. The known blocks give the channel estimate, and an equaliser (as in MIL-STD-188-110
+  serial-tone modems) undoes it. That is the one new block; the rest is a second framing of shared
+  parts.
+- **Why both.** Fast needs about 9 dB more signal than Deep, but Mercury's data modes need more
+  than Fast anyway. On a channel good enough for the transfer that follows, Fast sets the link up in
+  a sixth of the air time a PDU: request and confirm in about 0.5 s of PDUs, against about 3 s. Deep
+  is for the channels where only a link, voice or a short message gets through.
+
+## 3. The link setup we would build
+
+The asynchronous two-way point-to-point link setup (G.5.5.5), on our channel lists:
+
+1. **Listen before transmitting** on the calling channel.
+2. **Capture probe** for at least *d*min × (*C* + 2): *d*min the asynchronous dwell, *C* the
+   channels scanned. With our three channels and a 200 ms dwell, 1 s.
+3. **Preamble and LSU_Req** (Figure G-13): caller and called addresses, traffic type,
+   sub-channels. Sent in the channel's waveform (§4).
+4. **LSU_Conf** from the station called, after *T*Confirm, in the waveform it was called in. Other scanning stations that heard the
+   probe go back to scanning once the request isn't for them.
+5. **Traffic**, handed to voice or Mercury as today (ALE-DESIGN §5, §18, §20); a termination
+   PDU, preceded by a capture probe, ends the link.
+6. **Timeouts:** the caller sends LSU_Term(NO_RESPONSE) and returns to scanning without a confirm
+   in *t*response + *t*tune; the called station does the same if no traffic starts in *t*traffic
+   (G.5.5.4.1, timing in G.5.5.11).
+
+**Addresses** (G.5.3) are 16-bit numbers; the 3–15 character names are for people. A network
+assigns them: radiod would take a table from the channel-list file or `core.ini` (callsign to
+number), as the hand-off already maps callsigns to stations.
+
+**Left out of the first version:** synchronous scanning and its time distribution (G.5.7), the
+wideband sub-channel negotiation (G.5.5.3: we use 3 kHz channels), point-to-multipoint and
+one-way setup, the message protocols (G.5.6), and linking protection (G.5.8, NATO HALFLOOP).
+The PDU fields they use are sent as the standard says for "none".
+
+## 4. How it fits radiod
+
+- **A second engine.** ALE-DESIGN §13 already keeps a generation-agnostic boundary: start, call,
+  terminate, state, events. A `wale_engine` sits beside `ale_engine` (PC-ALE) behind it, chosen
+  by the channel's or the call's `generation` (`2g`, `4g`). Both receivers listen at once while
+  scanning: a 2G call and a WALE capture probe are both caught.
+- **The waveform.** A setting per channel in the channel list, defaulting to `core.ini`'s
+  `wale_waveform = deep | fast` (default `deep`), says which waveform our calls use. Answers use the
+  waveform of the call; a station receives both always. Choosing by the channel's last measured SNR
+  (`auto`) waits for LQA (§5, phase 5).
+- **The modem, in C, from scratch.** Nothing we have does serial-tone 8PSK: Mercury's PSK is OFDM.
+  - **Sample rate:** 2400 symbols/s doesn't divide 8 kHz, so the modem runs at 9600 Hz (4 samples
+    a symbol) behind a 6:5 resampler to `modem_audio`'s 8 kHz.
+  - **TX:** PDU → CRC → convolutional code → interleave → (Deep) Walsh → 159-bit scrambler, or
+    (Fast) BPSK → 9-bit scrambler between known blocks → 8PSK → RRC-shaped (G.5.1.9) → 1800 Hz.
+  - **RX:** capture-probe and preamble correlators, one for both waveforms (§2.3), with a frequency
+    search for the radios' offset and Doppler → timing → (Deep) descramble and Walsh correlation per
+    64-symbol group, or (Fast) channel estimate from the known blocks, equaliser, descramble → soft
+    bits → deinterleave → Viterbi (K=9, tail-biting: wrap-around decoding) → CRC.
+  - **Size:** a few thousand lines. The heavy parts are the Viterbi decoder (256 states, 192 bits
+    a PDU: light for a Pi) and Fast's equaliser (192 data symbols a PDU: also light).
+- **The link layer** follows §3's state machine; the hand-off to voice and data, the answer list,
+  the busy rule and the tokens' meaning carry over. WALE has no AMD in its link setup; the
+  traffic type field of LSU_Req says voice or data instead.
+- **The API:** `generation` on `ale.call` and in the channel list; WALE events in `ale.events`
+  (`call`, `linked`, as today, with `generation: 4g`).
+
+## 5. Phases
+
+Each phase is measured before the next.
+
+| Phase | Work | Done when |
+|---|---|---|
+| 0 | **The specification, clean.** Our 141D PDF has scanned pages: the tables (TLC, capture probe, Walsh, the Deep scrambler's start, Fast's known block and scrambler polynomial) come only through OCR, which garbles them. Type them in by hand from the page images, cross-check against Johnson's book, and write them as C tables with their sources. | every table checked twice, by two different readings |
+| 1 | **TX and blocks, both waveforms:** CRC, encoder, interleaver, Walsh, both scramblers, modulator, both preambles, Fast's framing, capture probe. Unit tests per block (CRC against STANAG 5066's code; encoder against the polynomials). | a PDU on air at the right length and spectrum, checked on the Airspy |
+| 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5) |
+| 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it |
+| 4 | **A peer.** A WALE-capable radio (Falcon III, Collins) to call and be called by, or recordings of real WALE calls to decode. | linked with a radio we didn't write |
+| 5 | Later, as needed: LQA (G.5.5.10) and with it `wale_waveform = auto`, synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
+
+Phases 0–2 need no radio and settle whether our reading of the standard is right; phase 4 is
+the only real proof of interoperability.
+
+## 6. Risks
+
+- **Misreading the standard** with nobody to compare against: a bit order, a scrambler start,
+  a Walsh table entry. Phase 0's double reading and phase 2's performance target catch much of
+  it; only phase 4 catches all of it.
+- **No peer.** Without one, WALE between our own stations works but isn't known to interoperate,
+  and between our own stations the Mercury-based robust layer is deeper (§1). Worth finding a
+  peer (a partner organisation's Falcon III, an HFIA test event) before phase 3.
+- **The equaliser.** Fast WALE's "poor" channel spreads each symbol over about 5 more (2 ms at
+  2400 symbols/s). The equaliser has to settle on the known blocks alone; phase 2's Table G-IV
+  target says whether it does.
+- **CPU.** A second receiver beside PC-ALE's and the combining one, on a Pi 4 that runs Mercury
+  too. The correlators run only while scanning or calling; to measure in phase 2.
+
+## 7. Open questions
+
+1. ~~**Scope of the first version:** Deep WALE only, or Fast WALE too?~~ Both (2026-12-06): Fast
+   shares nearly every part and the detector (§2.3); it adds the equaliser.
+2. **Addresses:** a per-network table of 16-bit numbers, or a rule from the callsign (a hash
+   collides; a table doesn't)?
+3. **A peer:** is there a WALE radio we can get time on?
+
+## 8. Sources
+
+- MIL-STD-188-141D, Appendix G (and Appendix A for 2G, Appendix C pointing to STANAG 4538):
+  `uucp-hf/ale/standards/MIL-STD-188-141D.pdf` in the project's files; pages 305–316 are images.
+- MIL-STD-188-110D (serial-tone equalisation, as for Fast WALE; Appendix E for the channel
+  simulator).
+- E. E. Johnson, *Wideband ALE — the next generation of HF*, HF'16, 2016; and *Third-generation
+  and wideband HF radio communications* (book).
+- STANAG 5066 Ed. 3 (the CRC).
