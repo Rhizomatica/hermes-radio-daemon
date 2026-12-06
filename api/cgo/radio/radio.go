@@ -296,8 +296,10 @@ type AleEvent struct {
 	Unanimous   int
 }
 
-// AleKinds are radiod's event kinds by number (ale_engine.h ALE_EV_*, ALE_LINK_EV_WORD).
-var AleKinds = map[int]string{1: "state", 2: "call", 3: "linked", 4: "terminated", 5: "amd", 6: "channel", 100: "word"}
+// AleKinds are radiod's event kinds by number (ale_engine.h ALE_EV_*,
+// ale_link.h ALE_LINK_EV_WORD and ALE_LINK_EV_SOUNDING).
+var AleKinds = map[int]string{1: "state", 2: "call", 3: "linked", 4: "terminated", 5: "amd", 6: "channel", 100: "word",
+	101: "sounding"}
 
 // AlePreambles are the ALE word preambles by number.
 var AlePreambles = []string{"DATA", "THRU", "TO", "TWAS", "FROM", "TIS", "CMD", "REP"}
@@ -368,7 +370,7 @@ type Radio interface {
 	AleAccept() error
 	AleReject() error
 	AleTerminate() error
-	AleSound() error
+	AleSound(twas bool) error // TWAS: "here, but not taking calls"
 
 	DigiSettings() DigiSettings
 	// SetDigi takes radiod's keys: cw_wpm, cw_pitch, rtty_baud, rtty_mark,

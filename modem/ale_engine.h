@@ -107,6 +107,7 @@ typedef struct
     bool     manual_accept;       /* a call waits for ale_engine_accept (else answered at once) */
     uint32_t accept_timeout_ms;   /* unanswered for this long: dropped, no reply sent */
     bool     auto_sounding;
+    bool     auto_sounding_twas;  /* automatic soundings are TWAS ("here, not taking calls") */
     /* A transmission ends with this much silence, and its last word counts as
      * sent only once that has left for the radio: the audio still in the
      * rig's sound card, USB codec and TX chain, which no count sees (a
@@ -165,7 +166,9 @@ bool ale_engine_call(ale_engine *e, const char *to, const char *amd);   /* amd m
 bool ale_engine_accept(ale_engine *e);
 bool ale_engine_reject(ale_engine *e);
 bool ale_engine_terminate(ale_engine *e);
-bool ale_engine_sound(ale_engine *e);
+/* A sounding: this station's address as TIS ("here, calls welcome"), or with
+ * twas as TWAS ("here, but not taking calls": a beacon). */
+bool ale_engine_sound(ale_engine *e, bool twas);
 
 /* Tune the link layer's radio to a channel (through ale_radio_ops.retune):
  * false while it is not idle or scanning, or the radio cannot. */

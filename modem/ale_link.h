@@ -18,6 +18,11 @@
  *    While a link is up and ale:handoff is voice, others may key on the
  *    channel (RADIO_OWNER_ALE_CHANNEL), in SSB or RADEv2 (ale:voice_mode).
  *    Calls from the addresses in ale:answer are answered as if accepted.
+ *    Soundings (ale_link_sound) are TIS, or TWAS ("here, but not taking
+ *    calls", a beacon); ale:sounding says which the automatic ones are.
+ *
+ * In every mode, other stations' soundings are put together from the words
+ * heard (modem/ale_sounding.h) and reported as ALE_LINK_EV_SOUNDING.
  *
  * Data (docs/ALE-DESIGN.md 5.2): a call whose AMD carries ALE_TOKEN_DATA
  * (modem/ale_handoff.h), ours or the caller's, hands the link to Mercury:
@@ -65,7 +70,7 @@ int ale_link_call(const char *to, const char *amd);   /* amd may be NULL or empt
 int ale_link_accept(void);
 int ale_link_reject(void);
 int ale_link_terminate(void);       /* a data link: once its channel is quiet */
-int ale_link_sound(void);
+int ale_link_sound(bool twas);     /* TIS, or TWAS: "here, but not taking calls" */
 
 typedef struct
 {
@@ -90,6 +95,7 @@ void ale_link_get_status(ale_link_status *out);
 /* Events, oldest first, in a ring of ALE_LINK_EVENTS_MAX. */
 #define ALE_LINK_EVENTS_MAX   256
 #define ALE_LINK_EV_WORD      100   /* a word a receiver decoded (besides ale_engine.h's ALE_EV_*) */
+#define ALE_LINK_EV_SOUNDING  101   /* another station's sounding: peer, text TIS or TWAS, unanimous */
 
 typedef struct
 {

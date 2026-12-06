@@ -719,6 +719,7 @@ extern "C" int ale_engine_link_start(ale_engine *e, const ale_link_config *cfg,
         c.set_scan_dwell_ms(cfg->scan_dwell_ms);
     c.set_manual_accept_mode(cfg->manual_accept, cfg->accept_timeout_ms);
     c.enable_automatic_sounding(cfg->auto_sounding);
+    c.set_automatic_sounding_twas(cfg->auto_sounding_twas);
     c.set_radio(h);
     c.set_audio_device(h);
 
@@ -847,9 +848,9 @@ extern "C" bool ale_engine_tune(ale_engine *e, uint32_t hz, uint8_t mode)
     return e->link->set_channel(ch);
 }
 
-extern "C" bool ale_engine_sound(ale_engine *e)
+extern "C" bool ale_engine_sound(ale_engine *e, bool twas)
 {
-    return e->link && e->link->ctrl.send_sounding();
+    return e->link && e->link->ctrl.send_sounding(twas);
 }
 
 extern "C" void ale_engine_set_link_idle_s(ale_engine *e, uint32_t seconds)

@@ -50,6 +50,7 @@ type Stub struct {
 	gainDB          float64
 	ale             AleState // off (Running false) until SetAle
 	aleEvents       []AleEvent
+	aleSounds       []bool // AleSound's: true for TWAS
 	wfall           bool
 	logs            []string
 	Sent            map[int64][][]byte // frames by connection; 0 = broadcast
@@ -554,7 +555,7 @@ func (s *Stub) aleFrom(want, to string) error {
 func (s *Stub) AleAccept() error    { return s.aleFrom("HANDSHAKE", "LINKED") }
 func (s *Stub) AleReject() error    { return s.aleFrom("HANDSHAKE", "IDLE") }
 func (s *Stub) AleTerminate() error { return s.aleFrom("LINKED", "IDLE") }
-func (s *Stub) AleSound() error {
+func (s *Stub) AleSound(twas bool) error {
 	return s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
@@ -562,8 +563,16 @@ func (s *Stub) AleSound() error {
 		if a.State != "IDLE" && a.State != "SCANNING" {
 			return ErrBusy
 		}
+		s.aleSounds = append(s.aleSounds, twas)
 		return nil
 	})
+}
+
+// AleSounds are the soundings sent, oldest first: true for TWAS.
+func (s *Stub) AleSounds() []bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]bool(nil), s.aleSounds...)
 }
 
 func (s *Stub) DigiSettings() DigiSettings { s.mu.Lock(); defer s.mu.Unlock(); return s.digi }

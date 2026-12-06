@@ -650,12 +650,13 @@ components:
             - $ref: "#/components/schemas/ChatSendArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleStartArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleCallArgs"
+            - $ref: "api-rest.yaml#/components/schemas/AleSoundArgs"
             - type: object
               maxProperties: 0
               description: |
                 For `radio.reset_protection`, `rtc.close`, and `ale.stop`, `ale.accept`,
-                `ale.reject`, `ale.terminate`, `ale.sound` (operator; each as its `/ale` REST
-                operation, replying with ALE's state).
+                `ale.reject`, `ale.terminate` (operator; each as its `/ale` REST operation,
+                replying with ALE's state). `ale.sound` takes this too, or `AleSoundArgs`.
     RadioSetArgs:
       type: object
       title: radio.set (operator)

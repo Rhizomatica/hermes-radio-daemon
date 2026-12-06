@@ -171,7 +171,9 @@ func (binding) AleStop() error      { return codeErr(int(C.radiod_api_ale_stop()
 func (binding) AleAccept() error    { return codeErr(int(C.radiod_api_ale_accept())) }
 func (binding) AleReject() error    { return codeErr(int(C.radiod_api_ale_reject())) }
 func (binding) AleTerminate() error { return codeErr(int(C.radiod_api_ale_terminate())) }
-func (binding) AleSound() error     { return codeErr(int(C.radiod_api_ale_sound())) }
+func (binding) AleSound(twas bool) error {
+	return codeErr(int(C.radiod_api_ale_sound(C.bool(twas))))
+}
 func (binding) AleCall(to, amd string) error {
 	ct := C.CString(to)
 	defer C.free(unsafe.Pointer(ct))

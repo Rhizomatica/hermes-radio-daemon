@@ -212,7 +212,7 @@ ALE_CXXFLAGS_INC = -I$(PCALE_DIR)/include -Imodem
 ALE_CXXFLAGS = -O2 -std=c++17 -Wall -MMD -MP $(ALE_CXXFLAGS_INC)
 ifeq ($(HAVE_ALE),1)
 CFLAGS          += -DHAVE_ALE=1
-DAEMON_TOP_OBJS += modem/ale_link.o modem/ale_handoff.o $(ALE_OBJS)
+DAEMON_TOP_OBJS += modem/ale_link.o modem/ale_handoff.o modem/ale_sounding.o $(ALE_OBJS)
 LDFLAGS         += -lstdc++
 $(ALE_OBJS): %.o: %.cpp
 	$(CXX) $(ALE_CXXFLAGS) $(ALE_WARN) -c $< -o $@

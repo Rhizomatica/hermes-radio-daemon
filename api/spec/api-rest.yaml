@@ -2837,8 +2837,16 @@ paths:
       operationId: soundAle
       summary: Send a sounding on the current channel.
       description: |
-        The radio transmits this station's address, for the other stations' LQA.
+        The radio transmits this station's address, for the other stations' LQA: as TIS
+        ("here, calls welcome"), or with `twas` as TWAS ("here, but not taking calls", a
+        station that only sounds to be heard, as a beacon). `ale:sounding` says which the
+        automatic soundings are. Other stations' soundings arrive as `sounding` events.
       x-hermes-role: operator
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AleSoundArgs"}
       responses:
         "200":
           description: Done; ALE's state after it.
@@ -4302,14 +4310,22 @@ components:
       properties:
         id: {type: integer, format: int64}
         at: {$ref: "#/components/schemas/Timestamp"}
-        kind: {type: string, enum: [word, state, call, linked, terminated, amd, channel]}
+        kind:
+          type: string
+          enum: [word, state, call, linked, terminated, amd, channel, sounding]
+          description: "`sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes."
         peer: {type: [string, "null"], maxLength: 15, description: "An address; a word's 3 characters."}
-        text: {type: [string, "null"], maxLength: 90, description: "AMD text, the new state, or why a link ended."}
+        text: {type: [string, "null"], maxLength: 90, description: "AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls)."}
         frequency_hz: {type: [integer, "null"], format: int64}
         receiver: {type: [string, "null"], enum: [stock, combining, null], description: A word's receiver.}
         combined: {type: [integer, "null"], description: Words the combining receiver summed.}
         preamble: {type: [string, "null"], enum: [DATA, THRU, TO, TWAS, FROM, TIS, CMD, REP, null]}
-        unanimous: {type: [integer, "null"], minimum: 0, maximum: 48}
+        unanimous: {type: [integer, "null"], minimum: 0, maximum: 48, description: "A word's or a sounding's unanimous votes."}
+    AleSoundArgs:
+      type: object
+      additionalProperties: false
+      properties:
+        twas: {type: boolean, default: false, description: "A TWAS sounding: here, but not taking calls."}
     AleStartArgs:
       type: object
       required: [mode]

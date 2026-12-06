@@ -405,6 +405,7 @@ scan_dwell_ms = 784             ; two word periods on each channel
 handoff = voice                 ; a link gives the channel to voice
 voice_mode = ssb                ; or rade
 answer =                        ; addresses answered without ale.accept
+sounding = tis                  ; automatic soundings: tis, or twas (not taking calls)
 data_start_timeout_s = 120      ; a data link with no Mercury frame by then ends
 data_idle_timeout_s = 60        ; and one quiet this long
 stock_receiver = 1              ; PC-ALE's per-word receiver
@@ -929,6 +930,12 @@ from any client stops ALE too. A call for this station waits for `ale.accept`
 (addresses separated by commas: on a remote its gateway, on the gateway its
 remotes); one not answered in `accept_timeout_s` (20) is dropped with
 nothing sent. Sounding is manual (`ale.sound`) unless `auto_sounding = 1`.
+A sounding is TIS ("here, calls welcome"), or TWAS ("here, but not taking
+calls", for a station that only sounds to be heard, as a beacon):
+`ale.sound` with `{"twas": true}`, and `sounding = twas` for the automatic
+ones. Other stations' soundings, in every mode, are `sounding` events with
+the station's whole address, TIS or TWAS, and the votes; heard TWAS
+soundings count in the channel-quality table like TIS ones.
 Once a link is up, `handoff = voice` lets others key on the channel, in SSB
 or RADEv2 (`voice_mode`), until the link ends; ALE still holds the
 frequency.

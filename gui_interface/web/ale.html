@@ -108,6 +108,7 @@
     <button id="scan" type="button" title="Scan ale:channel_file, answering calls">Scan</button>
     <span class="grow"></span>
     <button id="sound" type="button" title="A sounding: this station's address, on the air">Sound</button>
+    <button id="soundtwas" type="button" title="A TWAS sounding: here, but not taking calls (a beacon)">Sound TWAS</button>
     <button id="terminate" type="button" class="danger">Terminate link</button>
   </div>
 
@@ -302,6 +303,7 @@ function showState() {
   var idle = linking && (a.state === 'IDLE' || a.state === 'SCANNING');
   $('call').disabled = !may('ale.call') || !idle;
   $('sound').disabled = !may('ale.sound') || !idle;
+  $('soundtwas').disabled = $('sound').disabled;
   $('terminate').disabled = !may('ale.terminate') || a.state !== 'LINKED';
   $('accept').disabled = !may('ale.accept');
   $('reject').disabled = !may('ale.reject');
@@ -321,6 +323,7 @@ $('monitor').addEventListener('click', function () { act('ale.stop'); });
 $('listen').addEventListener('click', function () { act('ale.start', {mode: 'listen'}); });
 $('scan').addEventListener('click', function () { act('ale.start', {mode: 'scan'}); });
 $('sound').addEventListener('click', function () { act('ale.sound'); });
+$('soundtwas').addEventListener('click', function () { act('ale.sound', {twas: true}); });
 $('terminate').addEventListener('click', function () { act('ale.terminate'); });
 $('accept').addEventListener('click', function () { $('incoming').hidden = true; act('ale.accept'); });
 $('reject').addEventListener('click', function () { $('incoming').hidden = true; act('ale.reject'); });
@@ -358,6 +361,7 @@ function describe(e) {
   case 'linked': return 'linked with ' + peer;
   case 'terminated': return 'link with ' + peer + ' ended' + (e.text ? ': ' + e.text : '');
   case 'amd': return 'AMD from ' + peer + ': ' + (e.text || '');
+  case 'sounding': return 'sounding from ' + peer + ' (' + (e.text === 'TWAS' ? 'TWAS: not taking calls' : 'TIS: calls welcome') + ')' + (e.unanimous != null ? ', ' + e.unanimous + '/48' : '');
   case 'channel': return 'tuned to ' + (e.frequency_hz ? (e.frequency_hz / 1000) + ' kHz' : '?');
   default: return e.kind;
   }

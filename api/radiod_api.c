@@ -1205,7 +1205,7 @@ int radiod_api_ale_stop(void)      { ALE_OR_ENOTSUP(ale_link_set_mode(ALE_START_
 int radiod_api_ale_accept(void)    { ALE_OR_ENOTSUP(ale_link_accept()); }
 int radiod_api_ale_reject(void)    { ALE_OR_ENOTSUP(ale_link_reject()); }
 int radiod_api_ale_terminate(void) { ALE_OR_ENOTSUP(ale_link_terminate()); }
-int radiod_api_ale_sound(void)     { ALE_OR_ENOTSUP(ale_link_sound()); }
+int radiod_api_ale_sound(bool twas) { ALE_OR_ENOTSUP(ale_link_sound(twas)); }
 
 int radiod_api_ale_call(const char *to, const char *amd)
 {
