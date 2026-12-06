@@ -178,7 +178,8 @@ channel, `digital_voice` off), `fm` (MODE_FM). Sequence, both sides, after `link
 
 Which mode a call uses (**open item 10**): ALE 2G has no field for it. v1 proposal: each channel
 in the channel file carries its default `voice_mode`, and the caller may name another in `ale.call`;
-it travels in the AMD text at link-up as a private token (`~V:RADE`, `~V:SSB`, `~V:FM`) that a
+it travels in the AMD text at link-up as a private token (`^V:RADE`, `^V:SSB`, `^V:FM`; AMD is
+sent in ALE's 64-character set, 0x20-0x5F, which has `^` but no `~`) that a
 HERMES callee parses and a stock ALE radio simply displays. The callee may downgrade (RADE to SSB
 when its dv codec is `DSTAR` or RADE is unavailable, or the rig is a Hamlib rig without the
 audio path); the downgrade is sent back in AMD and shown in `ale.state.handoff`. A callee that
@@ -191,30 +192,43 @@ experience after hand-off; `radio.state` already reports it.
 
 ### 5.2 Data: Mercury
 
-Mercury is driven in-process with its own TNC commands (`mercury_host_tnc_command`, one line at
-a time, as `docs/TNC.md` defines them). Sequence, caller side:
+Built (section 18) as decided in [api-design/hf-channel-access.md](api-design/hf-channel-access.md)
+§4: the ALE caller is also the Mercury caller, and the transport layer drives both. ALE places and
+releases the link; the UUCP or NNCP call runs on it as it always does. This settles open item 3:
+the uucp side (`uucpd`, NNCP's daemon) keeps Mercury's control slot, and ALE never drives Mercury.
 
-1. ALE handshake completes: `link_established(peer, channel)`.
-2. ALE pauses its demodulator (`Demodulator::set_enabled(false)`) so Mercury's waveform cannot
-   produce ALE words or burn CPU, and suspends its link idle timer.
-3. `MYCALL <self>`, `BW <channel.bw>`, `CONNECT <self> <peer>` through `mercury_host_tnc_command`.
-4. Mercury `CONNECTED` leads to state `handoff` (`type: mercury`). Mercury's own status
-   (`modem.status`) carries the session; ALE only reports "handed over".
-5. Mercury `DISCONNECTED` or error: ALE re-enables its demodulator, sends the ALE terminate
-   (`terminate_link`) and returns to `scan`/`listen` per config.
+Caller side:
+1. The transport layer (`api/internal/transport`, `Call`) sees that ALE owns the radio (listen or
+   scan) and the call goes over the air. It calls the station's ALE address, its base callsign,
+   with the AMD token `^D` (`ale.call`).
+2. ALE handshake completes. Because the call asked for data, radiod hands the link over: others
+   may key on the channel (`RADIO_OWNER_ALE_CHANNEL`), the channel stays ALE's, and PC-ALE's
+   link idle (Twa, 30 s with no ALE word) is lifted for the session.
+3. The transport layer runs `uucico -S` or `hermes-nncp-call` and waits for it to end. Mercury
+   connects and carries the session as today.
+4. When it ends, the transport layer asks ALE to terminate. radiod waits until the channel has
+   been quiet for 10 s (no keying by anyone but ALE), so the termination cuts neither Mercury's
+   last frame nor its answer, then sends it.
 
-Callee side: on `call_received` (after accept, 6.1), `LISTEN ON`, `MYCALL <self>`, same BW, then
-wait for the caller's `CONNECT`; a timeout returns to ALE and terminates the link.
+Callee side: a call from an address in `ale:answer` is answered without the operator. The `^D`
+in its AMD makes the link a data link, handed over as on the caller. Mercury, already listening
+through `uucpd` or NNCP's daemon, takes the caller's connect. The link ends with the caller's
+termination.
+
+ALE hears none of its own words during the session, so radiod follows it by the radio's keying
+(`radio:ptt_other_*`): Mercury keys one station or the other every few seconds (frames and
+acknowledgements). The link also ends:
+- if no frame goes out within `ale:data_start_timeout_s` (120 s): the session never started;
+- if nothing has gone out for `ale:data_idle_timeout_s` (60 s): it is over, and the caller's
+  termination didn't arrive.
+
+The ALE demodulator keeps running, so a peer's termination is heard; during a link only the
+stock receiver's words reach the controller.
 
 Rules and risks:
-- The TNC control slot is `MERCURY_HOST_BUSY` while a TCP control client (JNOS, uucpd) holds it.
-  Then hand-off cannot start: the call stays an ALE link (AMD only), the event says
-  `handoff: "busy"`. **Open item 3:** who owns the slot in a station that runs uucp over Mercury
-  (the common HERMES case)? Probably the uucp caller should ask ALE to place the call
-  (`ale.call` with `handoff`) and be handed the session, which needs the API in 6.1 and a small
-  change on the uucp side.
-- Mercury's listen mode / broadcast carousel: `mercury_host_busy_reason()` non-NULL means
-  `busy` for the hand-off, and ALE must not start a call while a carousel is transmitting.
+- Mercury's broadcast carousel and beacon are refused PTT while ALE owns the radio, as before;
+  during a data link they may key like anyone (the operator's `radio.ptt` too), which the
+  session would see as activity.
 - The Mercury start rung comes from the SNR measured on its own connect frame, so ALE's LQA is
   used only to choose *which* channel, not the rung.
 
@@ -405,6 +419,7 @@ ALELite public domain; all compatible with the combined binary. Keep PC-ALE's li
 1. Playout-position hook in `modem_audio` for word-accurate timing (4.3).
 2. Non-persistent retune call in `radio_backend` and what it does to the DSP filters (4.4).
 3. Who owns the Mercury TNC slot when uucp/JNOS is running; whether uucp asks ALE to place calls (5).
+   Settled: the uucp side keeps it, and the transport layer asks ALE for the link (5.2).
 4. Channel-list format: reuse PC-ALE's, or radiod's INI style; and net/contact storage location.
 5. Half-duplex rigs (`audio_half_duplex`): capture stops during TX, so the ALE listen window and
    turn-around timing need a policy; likely fine for ALE (it is half-duplex by design) but check.
@@ -413,7 +428,7 @@ ALELite public domain; all compatible with the combined binary. Keep PC-ALE's li
 8. ALE demodulator policy during RADEv2 sessions: decided by the Phase-0 false-alarm test.
 9. Source of "voice is active" for the idle timeout: carrier/squelch, RADE sync, or RX level; and
    whether radiod can say it on all backends.
-10. Voice-mode signalling: the `~V:` AMD token is a private convention. Check it does not clash
+10. Voice-mode signalling: the `^V:` AMD token is a private convention. Check it does not clash
     with ALE AMD usage in the networks we care about, and decide the downgrade rules.
 11. Where `modem_audio_push_rx` taps the RX audio: ALE must see audio before NR/AGC/DV, and
     in FM mode it must see the discriminator audio. The sBitx and Hamlib paths may differ.
@@ -721,5 +736,31 @@ IC-7100 in both directions, with AMD text; reject; terminate on both sides; a sc
 (7050/7060 kHz) caught a call and linked; rigctld's PTT was refused while ALE listened and keyed
 in the voice hand-off without breaking the link. Retune: 11 ms on the sBitx.
 
-**Not yet:** the data hand-off to Mercury (5.2), LQA from sounding (Phase 5), the robust call
-layer (14), and the 24 h false-event soak.
+**Not yet:** LQA from sounding (Phase 5), the robust call layer (14), and the 24 h false-event
+soak. The data hand-off is section 18.
+
+## 18. Implemented: the data hand-off
+
+Section 5.2's design, in four places:
+- `modem/ale_handoff.c`: the AMD tokens and the `ale:answer` list, and when a data link ends
+  (no session started, a quiet channel, or the caller's end once quiet). Unit-tested
+  (`tests/modem/test_ale_handoff`).
+- `modem/ale_link.c`: a call whose AMD carries `^D`, ours or the caller's, hands the link to
+  data; the link idle is lifted (`ale_engine_set_link_idle_s`) and put back when it ends;
+  `ale.terminate` on a data link waits for quiet. The API's ALE state has `handoff`.
+- `radio/radio_backend.c`: `ptt_apply` records when anyone but ALE keys or unkeys the radio.
+- `api/internal/transport/ale.go`: the caller's side (5.2, steps 1, 3, 4).
+
+**Fixed in PC-ALE on the way** (PC-ALE #4): an AMD message's first word is a CMD word with
+three of its characters, and PC-ALE's decoder checked CMD words against the address set (Basic
+38). A first word with a space or punctuation was refused before the controller saw it: "^D
+HERMES" arrived as "HERMES", and a one-word message ("HI", "^D") not at all. CMD words now use
+the 64-character set, of which Basic 38 is a subset.
+
+**Tested** in `test_ale_handshake`, two engines on one simulated channel: `^D` reaches the
+station called; a link with no ALE words ends at PC-ALE's link idle; one handed over stays up
+past it and ends by its terminate, and the next link has the usual idle again. The transport
+layer's calls over ALE are tested against a fake ALE (`ale_test.go`): link, call, end; no
+answer; over TCP or with ALE only monitoring, straight out; a station without a callsign;
+every station with work, one after another; and stop.
+

@@ -57,7 +57,7 @@ TEST_BINS = tests/radio/test_backend_selection tests/radio/test_compat_surface \
             tests/dsp/test_rade_voice tests/dsp/test_dstar_clock_cal tests/dsp/test_pskreporter tests/dsp/test_js8_frame tests/dsp/test_js8_rx tests/dsp/test_js8_msg tests/dsp/test_js8_decode tests/dsp/test_js8_recordings tests/dsp/test_js8_worker tests/dsp/test_js8_tx tests/dsp/test_radae_vocoder tests/dsp/test_drm \
             tests/sbitx/test_sbitx_buffer tests/sbitx/test_txcal tests/sbitx/test_sbitx_codec \
             tests/common/test_radiod_log tests/common/test_async_file \
-            tests/gps/test_gps_track tests/utils/test_hf_channel
+            tests/gps/test_gps_track tests/utils/test_hf_channel tests/modem/test_ale_handoff
 # The broadcast plane uses Mercury's codec (libmercury_host.a), so its tests
 # need the submodule.  Added here: the test rule reads TEST_BINS as it is
 # parsed.
@@ -258,6 +258,9 @@ tests/dsp/test_stream_resampler: tests/dsp/test_stream_resampler.c dsp/stream_re
 
 tests/dsp/test_band_clock: tests/dsp/test_band_clock.c dsp/band_clock.c dsp/band_clock.h
 	$(CC) $(TEST_CFLAGS) -Idsp $< dsp/band_clock.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
+
+tests/modem/test_ale_handoff: tests/modem/test_ale_handoff.c modem/ale_handoff.c modem/ale_handoff.h
+	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_handoff.c $(UNITY_SRC) -o $@
 
 tests/utils/test_hf_channel: tests/utils/test_hf_channel.c utils/hf_channel.c utils/hf_channel.h
 	$(CC) $(TEST_CFLAGS) -Iutils $< utils/hf_channel.c $(UNITY_SRC) -o $@ -lm

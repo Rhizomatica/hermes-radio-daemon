@@ -17,6 +17,15 @@
  *    operator's frequency and mode.  A PTT off from anyone also does that.
  *    While a link is up and ale:handoff is voice, others may key on the
  *    channel (RADIO_OWNER_ALE_CHANNEL), in SSB or RADEv2 (ale:voice_mode).
+ *    Calls from the addresses in ale:answer are answered as if accepted.
+ *
+ * Data (docs/ALE-DESIGN.md 5.2): a call whose AMD carries ALE_TOKEN_DATA
+ * (modem/ale_handoff.h), ours or the caller's, hands the link to Mercury:
+ * others may key on the channel, and the caller's transport layer runs its
+ * UUCP or NNCP call over it.  ALE hears none of its own words meanwhile, so
+ * the link ends on Mercury's keying instead: when no frame goes out within
+ * ale:data_start_timeout_s, when nothing has for ale:data_idle_timeout_s,
+ * or after ale_link_terminate, once the channel has gone quiet.
  *
  * Copyright (C) 2026 Rhizomatica
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -55,7 +64,7 @@ int ale_link_set_mode(uint8_t mode);                  /* ALE_START_*; monitor re
 int ale_link_call(const char *to, const char *amd);   /* amd may be NULL or empty */
 int ale_link_accept(void);
 int ale_link_reject(void);
-int ale_link_terminate(void);
+int ale_link_terminate(void);       /* a data link: once its channel is quiet */
 int ale_link_sound(void);
 
 typedef struct
@@ -71,6 +80,7 @@ typedef struct
     uint8_t  votes;                 /* the last word heard: unanimous votes, 0..48 */
     uint16_t channels;
     uint8_t  owner;                 /* RADIO_OWNER_* */
+    uint8_t  handoff;               /* ALE_HANDOFF_*: what the link up now went to */
     uint64_t samples_heard;
     uint64_t samples_dropped;
 } ale_link_status;

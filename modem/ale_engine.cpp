@@ -852,6 +852,12 @@ extern "C" bool ale_engine_sound(ale_engine *e)
     return e->link && e->link->ctrl.send_sounding();
 }
 
+extern "C" void ale_engine_set_link_idle_s(ale_engine *e, uint32_t seconds)
+{
+    if (e->link)
+        e->link->ctrl.set_link_idle_timeout_sec(seconds);
+}
+
 extern "C" void ale_engine_tick(ale_engine *e, uint32_t now_ms)
 {
     if (!e->link)

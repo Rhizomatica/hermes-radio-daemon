@@ -114,6 +114,32 @@ static void test_ale_channel_owner_frees_ptt_only(void)
     TEST_ASSERT_EQUAL_INT(1, freq_sets);
 }
 
+/* radio:ptt_other_*, which a data link reads Mercury's session from: keying
+ * and unkeying by anyone but ALE, each with its time; ALE's own keying
+ * leaves them alone. */
+static void test_keying_by_others_is_recorded(void)
+{
+    radio_h.owner = RADIO_OWNER_ALE_CHANNEL;
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_MODEM, ALE_LINK_PTT_ID);
+    radio_backend_end_ptt(&radio_h, PTT_SRC_MODEM, ALE_LINK_PTT_ID);
+    TEST_ASSERT_FALSE(atomic_load(&radio_h.ptt_other_keyed));
+    TEST_ASSERT_EQUAL_INT64(0, atomic_load(&radio_h.ptt_other_ms));
+
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_MODEM, MERCURY_PTT_ID_FOR_TEST);
+    TEST_ASSERT_TRUE(atomic_load(&radio_h.ptt_other_keyed));
+    int64_t keyed_at = atomic_load(&radio_h.ptt_other_ms);
+    TEST_ASSERT_NOT_EQUAL(0, keyed_at);
+    radio_backend_end_ptt(&radio_h, PTT_SRC_MODEM, MERCURY_PTT_ID_FOR_TEST);
+    TEST_ASSERT_FALSE(atomic_load(&radio_h.ptt_other_keyed));
+    TEST_ASSERT_GREATER_OR_EQUAL_INT64(keyed_at, atomic_load(&radio_h.ptt_other_ms));
+
+    /* a claim (the websocket, rigctld) counts too */
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    TEST_ASSERT_TRUE(atomic_load(&radio_h.ptt_other_keyed));
+    TEST_ASSERT_TRUE(radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    TEST_ASSERT_FALSE(atomic_load(&radio_h.ptt_other_keyed));
+}
+
 static void test_claim_keys_once_and_refuses_others(void)
 {
     TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
@@ -183,5 +209,6 @@ int main(void)
     RUN_TEST(test_holds_only_while_keyed);
     RUN_TEST(test_ale_owner_refuses_others);
     RUN_TEST(test_ale_channel_owner_frees_ptt_only);
+    RUN_TEST(test_keying_by_others_is_recorded);
     return UNITY_END();
 }

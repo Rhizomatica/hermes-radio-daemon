@@ -78,6 +78,10 @@ type Runner interface {
 	// Start starts name with args and returns at once (a call, which takes
 	// minutes); it is reaped when it ends.
 	Start(name string, args ...string) error
+	// Call runs name with args to its end (a call over an ALE link, which
+	// ends the link when it returns): no timeout, a session takes as long
+	// as it takes; cancelling ctx ends it.
+	Call(ctx context.Context, name string, args ...string) error
 }
 
 // backend is one transport.
@@ -90,14 +94,19 @@ type backend interface {
 	exec(ctx context.Context, dest, handler string, args []string, payload []byte) (string, error)
 	queue(ctx context.Context) ([]Job, error)
 	cancel(ctx context.Context, station, id string) error
-	call(dest string) error // "": every station with work queued
-	processes() []string    // the process names of its calls (/proc/<pid>/comm)
+	// callCmd is the program and arguments that call dest ("": every
+	// station with work queued).
+	callCmd(dest string) (string, []string)
+	overAir(dest string) bool // a call to dest goes over the radio
+	processes() []string      // the process names of its calls (/proc/<pid>/comm)
 }
 
 // Layer is the station's transports.
 type Layer struct {
 	s        Settings
 	backends []backend
+	run      Runner
+	ale      Ale // nil: no ALE (calls go straight out)
 	// fixed, when set, is Stations' answer (Snapshot): the configuration
 	// read once for a run of calls.
 	fixed []Station
@@ -117,7 +126,15 @@ func New(s Settings, run Runner) *Layer {
 	if s.Prefer == "" {
 		s.Prefer = DefaultPrefer
 	}
-	return &Layer{s: s, backends: []backend{&uucp{s: s, run: run}, &nncp{run: run}}}
+	return &Layer{s: s, run: run, backends: []backend{&uucp{s: s, run: run}, &nncp{run: run}}}
+}
+
+// WithAle is the layer with the station's ALE: while ALE owns the radio,
+// calls over the air go on ALE links (ale.go).
+func (l *Layer) WithAle(a Ale) *Layer {
+	c := *l
+	c.ale = a
+	return &c
 }
 
 func (l *Layer) backend(k Kind) backend {
@@ -299,15 +316,22 @@ func (l *Layer) Cancel(ctx context.Context, id string) error {
 // Call calls dest now over via ("": the transport that reaches it), or, with
 // dest "", every station with work queued, on every transport; returns the
 // transports that call. ErrBusy while a call is in progress.
+//
+// While ALE owns the radio, a call over the air first links with the
+// station by ALE, and runs on that link (ale.go); calls to several stations
+// then go one after another.
 func (l *Layer) Call(dest string, via Kind) ([]Kind, error) {
 	if l.Calling() {
 		return nil, ErrBusy
+	}
+	if l.aleOwnsRadio() {
+		return l.callOverAle(dest, via)
 	}
 	if dest == "" {
 		called := []Kind{}
 		for _, b := range l.backends {
 			if b.present() && (via == "" || via == b.kind()) {
-				if err := b.call(""); err != nil {
+				if err := l.start(b, ""); err != nil {
 					return called, err
 				}
 				called = append(called, b.kind())
@@ -315,29 +339,44 @@ func (l *Layer) Call(dest string, via Kind) ([]Kind, error) {
 		}
 		return called, nil
 	}
-	k, st, addr, err := l.Route(dest)
+	k, _, addr, err := l.routeVia(dest, via)
 	if err != nil {
 		return nil, err
 	}
-	if via != "" && via != k {
-		if !containsKind(st.Via, via) {
-			return nil, ErrNotSupported
-		}
-		k, addr = via, st.Addr[via]
-	}
-	if err := l.backend(k).call(addr); err != nil {
+	if err := l.start(l.backend(k), addr); err != nil {
 		return nil, err
 	}
 	return []Kind{k}, nil
 }
 
+// routeVia is Route, over via when given.
+func (l *Layer) routeVia(dest string, via Kind) (Kind, Station, string, error) {
+	k, st, addr, err := l.Route(dest)
+	if err != nil {
+		return "", Station{}, "", err
+	}
+	if via != "" && via != k {
+		if !containsKind(st.Via, via) {
+			return "", Station{}, "", ErrNotSupported
+		}
+		k, addr = via, st.Addr[via]
+	}
+	return k, st, addr, nil
+}
+
+func (l *Layer) start(b backend, addr string) error {
+	name, args := b.callCmd(addr)
+	return l.run.Start(name, args...)
+}
+
 // Calling reports whether a call is in progress, on any transport.
 func (l *Layer) Calling() bool {
-	return len(callPIDs(l.allProcesses())) > 0
+	return aleCalling() || len(callPIDs(l.allProcesses())) > 0
 }
 
 // Stop ends the calls in progress; returns how many it stopped.
 func (l *Layer) Stop() int {
+	aleStop()
 	return stopPIDs(callPIDs(l.allProcesses()))
 }
 

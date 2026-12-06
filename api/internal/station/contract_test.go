@@ -38,6 +38,7 @@ type noRunner struct{}
 
 func (noRunner) Run(context.Context, []byte, string, ...string) ([]byte, error) { return nil, nil }
 func (noRunner) Start(string, ...string) error                                  { return nil }
+func (noRunner) Call(context.Context, string, ...string) error                  { return nil }
 
 // noTransports is a station with neither UUCP nor NNCP configured, whose
 // transports run nothing.

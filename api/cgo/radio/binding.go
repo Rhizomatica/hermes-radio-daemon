@@ -117,12 +117,16 @@ func (binding) AleState() AleState {
 		SamplesDropped: uint64(c.samples_dropped),
 		Mode:           "monitor",
 		Owner:          "none",
+		Handoff:        "none",
 	}
 	if int(c.mode) < len(AleModes) {
 		st.Mode = AleModes[c.mode]
 	}
 	if int(c.owner) < len(AleOwners) {
 		st.Owner = AleOwners[c.owner]
+	}
+	if int(c.handoff) < len(AleHandoffs) {
+		st.Handoff = AleHandoffs[c.handoff]
 	}
 	return st
 }

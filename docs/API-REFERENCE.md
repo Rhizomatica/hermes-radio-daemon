@@ -1877,6 +1877,11 @@ Over the transport that reaches the station (NNCP where both do, unless
 `main:transport_prefer` says UUCP), or the one given. Without a station, every
 transport calls every station it has work for.
 
+While ALE owns the radio (`startAle`, listen or scan), a call over the air first links
+with the station by ALE: its callsign is the ALE address, and the call's AMD asks for
+data (`^D`). The UUCP or NNCP call then runs on that link, and the link ends when the
+call does; stations are called one after another. A call over TCP goes straight out.
+
 **Request body** (`application/json`): object
 
 | Field | Type | Required | Notes |
@@ -1891,7 +1896,7 @@ transport calls every station it has work for.
 | 202 | Call started; follow it on the `queue` and `modem.status` topics. | `application/json` object |
 | 401 | Not logged in, or the session ended (`code` = `unauthenticated`). | `application/problem+json` [Problem](#schema-problem) |
 | 404 | No such resource (`code` = `not_found`). | `application/problem+json` [Problem](#schema-problem) |
-| 422 | Validation failed (`code` = `invalid`; `errors` per field). | `application/problem+json` [Problem](#schema-problem) |
+| 422 | Not valid; or not supported (`code` = `not_supported`): the transport does not reach the station, or, with ALE owning the radio, the station has no callsign to call it by. | `application/problem+json` [Problem](#schema-problem) |
 | 409 | A call is already in progress (`code` = `busy`). | `application/problem+json` [Problem](#schema-problem) |
 
 **Example**
@@ -3592,8 +3597,9 @@ curl -sS -X GET "$BASE/ale/events" \
 From then on ALE owns the radio: other clients' frequency, mode, filter, profile and PTT
 changes are refused (`busy`) until `stopAle`, which tunes the radio back to the
 operator's frequency and mode. A PTT off from any client also stops ALE. Calls for this
-station wait for `acceptAle` unless `ale:auto_respond` is on. While a link is up and
-`ale:handoff` is voice, others may key on the channel. Needs `ale:self_address`.
+station wait for `acceptAle` unless `ale:auto_respond` is on or the caller is in
+`ale:answer`. While a link is up and `ale:handoff` is voice, others may key on the
+channel; on a data link (`handoff: data`), Mercury may. Needs `ale:self_address`.
 
 **Request body** (`application/json`, required): [AleStartArgs](#schema-alestartargs)
 
@@ -3659,14 +3665,16 @@ curl -sS -X POST "$BASE/ale/stop" \
 
 The radio transmits a scanning call and, when the station answers, completes the
 three-way handshake. `ale.events` reports `linked`, or the call's failure. Needs listen or
-scan mode.
+scan mode. AMD text with the word `^D` asks for a data link: once linked, the channel is
+Mercury's, for the caller's UUCP or NNCP call (the transport layer places these itself
+when ALE owns the radio, see `callNow`).
 
 **Request body** (`application/json`, required): [AleCallArgs](#schema-alecallargs)
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `to` | string | yes | min length 1; max length 15; pattern `^[A-Z0-9@?]+$` |
-| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case; max length 90 |
+| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link; max length 90 |
 
 **Responses**
 
@@ -3749,7 +3757,9 @@ curl -sS -X POST "$BASE/ale/reject" \
 - Role: **operator**
 - Status: **implemented**
 
-The radio transmits the termination; ALE goes back to listening or scanning.
+The radio transmits the termination; ALE goes back to listening or scanning. A data link
+ends once its channel has been quiet for a few seconds, so the termination cuts no
+Mercury frame.
 
 **Responses**
 
@@ -3803,7 +3813,7 @@ Every object the API sends or accepts. Field types link to other schemas.
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `to` | string | yes | min length 1; max length 15; pattern `^[A-Z0-9@?]+$` |
-| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case; max length 90 |
+| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link; max length 90 |
 
 <a id="schema-aleevent"></a>
 ### AleEvent
@@ -3844,7 +3854,8 @@ Every object the API sends or accepts. Field types link to other schemas.
 | `link_seconds` | integer |  |  |
 | `votes` | integer |  | The last word heard: unanimous votes of the 2/3 majority voter; min 0; max 48 |
 | `channels` | integer |  | In the channel list |
-| `owner` | one of `none`, `ale`, `ale_channel` |  | Who may tune and key: anyone, ALE alone, or anyone may key on ALE's channel (a voice hand-off) |
+| `owner` | one of `none`, `ale`, `ale_channel` |  | Who may tune and key: anyone, ALE alone, or anyone may key on ALE's channel (a voice or data hand-off) |
+| `handoff` | one of `none`, `voice`, `data` |  | What the link up now was handed to: nothing (or no link), voice, or Mercury for data (a call whose AMD carries the data token `^D`). A data link ends when its Mercury session does |
 | `auto_respond` | boolean |  |  |
 | `samples_dropped` | integer (int64) |  | RX audio the receivers fell behind on |
 
