@@ -3785,7 +3785,16 @@ curl -sS -X POST "$BASE/ale/terminate" \
 - Role: **operator**
 - Status: **implemented**
 
-The radio transmits this station's address, for the other stations' LQA.
+The radio transmits this station's address, for the other stations' LQA: as TIS
+("here, calls welcome"), or with `twas` as TWAS ("here, but not taking calls", a
+station that only sounds to be heard, as a beacon). `ale:sounding` says which the
+automatic soundings are. Other stations' soundings arrive as `sounding` events.
+
+**Request body** (`application/json`): [AleSoundArgs](#schema-alesoundargs)
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `twas` | boolean |  | A TWAS sounding: here, but not taking calls; default `False` |
 
 **Responses**
 
@@ -3800,7 +3809,11 @@ The radio transmits this station's address, for the other stations' LQA.
 
 ```bash
 curl -sS -X POST "$BASE/ale/sound" \
-  -H "Authorization: Bearer $TOKEN"
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "twas": false
+}'
 ```
 
 ## Schemas
@@ -3822,14 +3835,21 @@ Every object the API sends or accepts. Field types link to other schemas.
 | --- | --- | --- | --- |
 | `id` | integer (int64) | yes |  |
 | `at` | [Timestamp](#schema-timestamp) | yes | ISO 8601, UTC |
-| `kind` | one of `word`, `state`, `call`, `linked`, `terminated`, `amd`, `channel` | yes |  |
+| `kind` | one of `word`, `state`, `call`, `linked`, `terminated`, `amd`, `channel`, `sounding` | yes | `sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes |
 | `peer` | string or null |  | An address; a word's 3 characters; max length 15 |
-| `text` | string or null |  | AMD text, the new state, or why a link ended; max length 90 |
+| `text` | string or null |  | AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls); max length 90 |
 | `frequency_hz` | integer or null (int64) |  |  |
 | `receiver` | one of `stock`, `combining`, `None` |  | A word's receiver |
 | `combined` | integer or null |  | Words the combining receiver summed |
 | `preamble` | one of `DATA`, `THRU`, `TO`, `TWAS`, `FROM`, `TIS`, `CMD`, `REP`, `None` |  |  |
-| `unanimous` | integer or null |  | min 0; max 48 |
+| `unanimous` | integer or null |  | A word's or a sounding's unanimous votes; min 0; max 48 |
+
+<a id="schema-alesoundargs"></a>
+### AleSoundArgs
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `twas` | boolean |  | A TWAS sounding: here, but not taking calls; default `False` |
 
 <a id="schema-alestartargs"></a>
 ### AleStartArgs

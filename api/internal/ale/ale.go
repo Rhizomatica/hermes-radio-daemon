@@ -112,6 +112,10 @@ func eventOf(e rad.AleEvent) Event {
 		}
 		out.Receiver, out.Unanimous, out.Preamble = &recv, &un, str(e.Preamble)
 	}
+	if e.Kind == "sounding" {
+		un := e.Unanimous
+		out.Unanimous = &un
+	}
 	return out
 }
 
@@ -126,7 +130,7 @@ func Register(rt *api.Router) {
 	rt.Op("acceptAle", h.rest(func(jsontext.Value) error { return h.r.AleAccept() }))
 	rt.Op("rejectAle", h.rest(func(jsontext.Value) error { return h.r.AleReject() }))
 	rt.Op("terminateAle", h.rest(func(jsontext.Value) error { return h.r.AleTerminate() }))
-	rt.Op("soundAle", h.rest(func(jsontext.Value) error { return h.r.AleSound() }))
+	rt.Op("soundAle", h.rest(h.sound))
 
 	rt.Command("ale.start", spec.RoleOperator, h.cmd(h.start))
 	rt.Command("ale.stop", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleStop() }))
@@ -134,7 +138,7 @@ func Register(rt *api.Router) {
 	rt.Command("ale.accept", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleAccept() }))
 	rt.Command("ale.reject", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleReject() }))
 	rt.Command("ale.terminate", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleTerminate() }))
-	rt.Command("ale.sound", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleSound() }))
+	rt.Command("ale.sound", spec.RoleOperator, h.cmd(h.sound))
 
 	rt.Topic("ale.state", spec.RoleReadonly, h.topicState)
 	rt.Stream("ale.events", spec.RoleReadonly, h.stream)
@@ -195,6 +199,17 @@ func (h handlers) call(args jsontext.Value) error {
 		}
 	}
 	return h.r.AleCall(*a.To, amd)
+}
+
+// sound: TIS by default, TWAS ("here, but not taking calls") on request.
+func (h handlers) sound(args jsontext.Value) error {
+	var a struct {
+		Twas bool `json:"twas"`
+	}
+	if err := decode(args, &a); err != nil {
+		return err
+	}
+	return h.r.AleSound(a.Twas)
 }
 
 // errDecode wraps a body that is not the arguments' shape.

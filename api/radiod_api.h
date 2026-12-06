@@ -526,7 +526,8 @@ void radiod_api_ale_state_get(radiod_api_ale_state *out);
 typedef struct {
     uint64_t seq;
     int64_t  time_ms;            /* since the epoch */
-    uint8_t  kind;               /* 1 state, 2 call, 3 linked, 4 terminated, 5 amd, 6 channel, 100 word */
+    uint8_t  kind;               /* 1 state, 2 call, 3 linked, 4 terminated, 5 amd, 6 channel, 100 word,
+                                  * 101 sounding (text TIS or TWAS) */
     char     peer[RADIOD_API_ALE_EVENT_PEER];
     char     text[RADIOD_API_ALE_EVENT_TEXT];
     uint32_t frequency_hz;
@@ -548,7 +549,7 @@ int radiod_api_ale_call(const char *to, const char *amd);   /* amd may be NULL *
 int radiod_api_ale_accept(void);
 int radiod_api_ale_reject(void);
 int radiod_api_ale_terminate(void);
-int radiod_api_ale_sound(void);
+int radiod_api_ale_sound(bool twas);                 /* TWAS: "here, not taking calls" */
 
 /* ── station ── */
 

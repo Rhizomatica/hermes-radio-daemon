@@ -228,7 +228,7 @@ static void test_sounding_ends(void)
     start(&sam, "SAM", false);
     start(&bob, "BOB", false);
     run(1000);
-    TEST_ASSERT_TRUE(ale_engine_sound(sam.e));
+    TEST_ASSERT_TRUE(ale_engine_sound(sam.e, false));
     run(10000);
     /* PC-ALE goes on to SCANNING after a sounding (ale_link puts a station
      * that only listens back) */

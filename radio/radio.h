@@ -563,7 +563,7 @@ typedef struct {
      * (answer calls without ale.accept; off by default),
      * ale:accept_timeout_s, ale:auto_sounding (off by default), ale:start,
      * ale:handoff, ale:voice_mode, ale:answer, ale:data_start_timeout_s,
-     * ale:data_idle_timeout_s. */
+     * ale:data_idle_timeout_s, ale:sounding (tis or twas). */
     char     ale_self[16];
     char     ale_channel_file[ALE_PATH_MAX];
     char     ale_lqa_file[ALE_PATH_MAX];
@@ -577,6 +577,7 @@ typedef struct {
     char     ale_answer[ALE_ANSWER_LEN];
     uint32_t ale_data_start_timeout_s;
     uint32_t ale_data_idle_timeout_s;
+    bool     ale_sounding_twas;  /* ale:sounding = twas: automatic soundings are TWAS */
     uint32_t ale_tx_tail_ms;
     /* The /api/v2 REST API and the hermes.v1 websocket (api,
      * Go), on the websocket_url listener.  With sessions they answer any

@@ -121,3 +121,40 @@ func TestEventsAndTopics(t *testing.T) {
 		t.Fatalf("live event = %v", ev)
 	}
 }
+
+// A sounding is TIS unless asked for TWAS ("here, but not taking calls");
+// another station's sounding is an event with its votes.
+func TestSoundingTisAndTwas(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	if r := e.Do("POST", "/ale/start", `{"mode":"listen"}`); r.Status != 200 {
+		t.Fatalf("start = %d %s", r.Status, r.Body)
+	}
+	if r := e.Do("POST", "/ale/sound", ""); r.Status != 200 {
+		t.Fatalf("sound = %d %s", r.Status, r.Body)
+	}
+	if r := e.Do("POST", "/ale/sound", `{"twas":true}`); r.Status != 200 {
+		t.Fatalf("sound twas = %d %s", r.Status, r.Body)
+	}
+	if r := e.Cmd("ale.sound", `{"twas":true}`); r["ok"] != true {
+		t.Fatalf("ale.sound = %v", r)
+	}
+	if r := e.Do("POST", "/ale/sound", `{"twas":"yes"}`); r.Status != 422 {
+		t.Fatalf("sound with a bad twas = %d, want 422", r.Status)
+	}
+	if got := e.Radio.AleSounds(); len(got) != 3 || got[0] || !got[1] || !got[2] {
+		t.Fatalf("soundings = %v, want TIS, TWAS, TWAS", got)
+	}
+
+	e.Radio.AddAleEvent(rad.AleEvent{Kind: "sounding", Peer: "B0AH", Text: "TWAS", FrequencyHz: 7050000, Unanimous: 47})
+	r := e.Do("GET", "/ale/events", "")
+	data, _ := r.JSON(t)["data"].([]any)
+	if len(data) != 1 {
+		t.Fatalf("events = %s", r.Body)
+	}
+	ev := data[0].(map[string]any)
+	if ev["kind"] != "sounding" || ev["peer"] != "B0AH" || ev["text"] != "TWAS" || ev["unanimous"] != 47.0 ||
+		ev["frequency_hz"] != 7050000.0 || ev["receiver"] != nil {
+		t.Fatalf("sounding event = %v", ev)
+	}
+}

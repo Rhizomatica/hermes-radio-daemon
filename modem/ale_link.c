@@ -15,6 +15,7 @@
 
 #include "ale_engine.h"
 #include "ale_handoff.h"
+#include "ale_sounding.h"
 #include "modem_audio.h"
 #include "radio_backend.h"
 #include "radiod_log.h"
@@ -85,6 +86,7 @@ static ale_data_session s_data;
 static bool             s_data_ending;       /* ALE's terminate is on its way */
 static int64_t          s_data_end_tried_ms; /* when a refused terminate was tried */
 static bool             s_answer_pending;    /* a call from ale:answer, to accept */
+static ale_sounding_rx  s_soundings;         /* other stations' soundings, from the words */
 static char             s_answer_peer[ALE_ADDRESS_MAX + 1];
 
 /* ── events ── */
@@ -171,6 +173,32 @@ static void update_status(void)
 
 /* ── the engine's callbacks (on the worker) ── */
 
+static const char *sounding_name(uint8_t preamble)
+{
+    return preamble == ALE_PREAMBLE_TWAS ? "TWAS" : "TIS";
+}
+
+/* Another station's sounding: an event, and the log. */
+static void report_sounding(const ale_sounding *s)
+{
+    if (!strcmp(s->addr, s_radio->ale_self))
+        return;                                 /* our own, heard back */
+    ale_link_event_rec r;
+    memset(&r, 0, sizeof(r));
+    r.kind = ALE_LINK_EV_SOUNDING;
+    snprintf(r.peer, sizeof(r.peer), "%s", s->addr);
+    snprintf(r.text, sizeof(r.text), "%s", sounding_name(s->preamble));
+    r.unanimous = s->unanimous;
+    pthread_mutex_lock(&s_st_mutex);
+    r.hz = s_st.hz;
+    pthread_mutex_unlock(&s_st_mutex);
+    push_event(&r);
+    HLOGI(LOG_C, "sounding from %s on %u Hz (%s: %s), %u/48 unanimous votes", s->addr, r.hz,
+          sounding_name(s->preamble),
+          s->preamble == ALE_PREAMBLE_TWAS ? "here, not taking calls" : "here, calls welcome",
+          s->unanimous);
+}
+
 static void on_word(const ale_word_event *ev, void *user)
 {
     (void) user;
@@ -182,6 +210,10 @@ static void on_word(const ale_word_event *ev, void *user)
     r.preamble = ev->preamble;
     r.unanimous = ev->unanimous;
     push_event(&r);
+    ale_sounding s;
+    if (!ev->combined   /* the combining receivers repeat the stock one's words */
+        && ale_sounding_word(&s_soundings, ev->preamble, ev->text, ev->unanimous, ev->end_sample, &s))
+        report_sounding(&s);
     if (ev->combined)
         HLOGI(LOG_C, "%s %s: combining %u words, %u/48 unanimous votes, tone %.1f dB over the others",
               ale_preamble_name(ev->preamble), ev->text, ev->combined, ev->unanimous, ev->tone_snr_db);
@@ -311,6 +343,7 @@ static int take_radio(uint8_t mode)
     cfg.manual_accept = !s_radio->ale_auto_respond;
     cfg.accept_timeout_ms = s_radio->ale_accept_timeout_s * MS_PER_S;
     cfg.auto_sounding = s_radio->ale_auto_sounding;
+    cfg.auto_sounding_twas = s_radio->ale_sounding_twas;
     cfg.tx_tail_ms = s_radio->ale_tx_tail_ms;
     cfg.start_hz = p->freq;
     cfg.start_mode = side;
@@ -492,7 +525,7 @@ static pthread_cond_t  s_cmd_cond = PTHREAD_COND_INITIALIZER;
 static struct
 {
     int     op;
-    uint8_t mode;
+    uint8_t mode;                       /* CMD_MODE: ALE_START_*; CMD_SOUND: 1 for TWAS */
     char    to[ALE_ADDRESS_MAX + 1];
     char    amd[ALE_AMD_MAX + 1];
     int     result;
@@ -535,7 +568,7 @@ static int run_command(void)
         else
             ok = ale_engine_terminate(s_engine);
         break;
-    case CMD_SOUND:     ok = ale_engine_sound(s_engine); break;
+    case CMD_SOUND:     ok = ale_engine_sound(s_engine, s_cmd.mode != 0); break;
     default: break;
     }
     if (ok && s_cmd.op == CMD_CALL)
@@ -599,7 +632,7 @@ int ale_link_call(const char *to, const char *amd)
 int ale_link_accept(void)    { return post(CMD_ACCEPT, 0, NULL, NULL); }
 int ale_link_reject(void)    { return post(CMD_REJECT, 0, NULL, NULL); }
 int ale_link_terminate(void) { return post(CMD_TERMINATE, 0, NULL, NULL); }
-int ale_link_sound(void)     { return post(CMD_SOUND, 0, NULL, NULL); }
+int ale_link_sound(bool twas) { return post(CMD_SOUND, twas, NULL, NULL); }
 
 /* ── RX audio and the worker ── */
 
@@ -644,6 +677,9 @@ static void *worker(void *arg)
             ale_engine_feed(s_engine, block, n);
         }
 
+        ale_sounding snd;
+        if (ale_sounding_flush(&s_soundings, ale_engine_position(s_engine), &snd))
+            report_sounding(&snd);
         uint32_t now = mono_ms();
         ale_engine_tick(s_engine, now);
         answer_listed();
@@ -690,6 +726,7 @@ bool ale_link_start(radio *radio_h, const cpu_set_t *cpus)
     radio_h->owner = RADIO_OWNER_NONE;
     atomic_store(&radio_h->ale_stop_asked, false);
 
+    ale_sounding_reset(&s_soundings);
     atomic_store(&s_head, 0);
     atomic_store(&s_tail, 0);
     atomic_store(&s_dropped, 0);
