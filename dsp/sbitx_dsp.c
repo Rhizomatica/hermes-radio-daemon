@@ -3408,10 +3408,16 @@ void dsp_set_filters()
     }
     else if (mode == MODE_FM || mode == MODE_AM)
     {
-        double lo = (1.0 * bpf_low) / 96000.0;
-        double hi = (1.0 * bpf_high) / 96000.0;
-        filter_tune(rx_filter, lo, hi, 5);
-        filter_tune(tx_filter, lo, hi, 5);
+        /* FM and AM have their carrier at the dial (0 Hz here) and their
+         * modulation on both sides of it, both of which STEP 5 keeps: the
+         * channel is +-bpf_high, the same both ways (bpf_low is not used).
+         * It was bpf_low..bpf_high, and bpf_low is unsigned, so the filter
+         * kept the upper half only: FM lost half its spectrum on receive and
+         * on transmit, AM a sideband. For narrow FM data (+-2.5 kHz
+         * deviation, audio to 3 kHz) Carson's rule gives +-5.5 kHz. */
+        double edge = bpf_high / 96000.0;
+        filter_tune(rx_filter, -edge, edge, 5);
+        filter_tune(tx_filter, -edge, edge, 5);
     }
     else if (mode == MODE_DSTAR)
     {
