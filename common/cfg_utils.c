@@ -776,6 +776,9 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     i = iniparser_getint(ini, "ale:data_idle_timeout_s", ALE_DATA_IDLE_TIMEOUT_S_DEFAULT);
     radio_h->ale_data_idle_timeout_s = (uint32_t) (i >= ALE_DATA_TIMEOUT_S_MIN && i <= ALE_DATA_TIMEOUT_S_MAX
                                                    ? i : ALE_DATA_IDLE_TIMEOUT_S_DEFAULT);
+    i = iniparser_getint(ini, "ale:voice_idle_timeout_s", ALE_VOICE_IDLE_TIMEOUT_S_DEFAULT);
+    radio_h->ale_voice_idle_timeout_s = (uint32_t) (i >= ALE_DATA_TIMEOUT_S_MIN && i <= ALE_DATA_TIMEOUT_S_MAX
+                                                    ? i : ALE_VOICE_IDLE_TIMEOUT_S_DEFAULT);
     s = iniparser_getstring(ini, "main:mercury_config", "/etc/mercury/mercury.ini");
     snprintf(radio_h->mercury_config, sizeof(radio_h->mercury_config), "%s", s);
     s = iniparser_getstring(ini, "main:mercury_args", "");

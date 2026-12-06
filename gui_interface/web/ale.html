@@ -115,6 +115,12 @@
   <form class="row" id="callform">
     <input id="to" placeholder="address" maxlength="15" autocomplete="off" spellcheck="false" required>
     <input id="amd" placeholder="AMD message (optional)" maxlength="90" autocomplete="off" spellcheck="false">
+    <select id="handoff" title="What the link is for: the station called reads it from the call">
+      <option value="">link only</option>
+      <option value="voice/ssb">voice, SSB</option>
+      <option value="voice/rade">voice, RADEv2</option>
+      <option value="data">data (Mercury)</option>
+    </select>
     <button type="submit" id="call">Call</button>
   </form>
   <div id="msg"></div>
@@ -339,8 +345,10 @@ $('callform').addEventListener('submit', function (ev) {
   var to = $('to').value.trim(), amd = $('amd').value;
   if (!ADDRESS_RE.test(to)) { $('msg').textContent = 'an address is 1 to 15 of A-Z 0-9 @ ?'; return; }
   if (!AMD_RE.test(amd)) { $('msg').textContent = 'AMD: at most 90 of A-Z 0-9, space and  ! " # $ % & \' ( ) * + , - . / : ; < = > ? @ [ \\ ] ^ _'; return; }
-  var args = {to: to};
+  var args = {to: to}, h = $('handoff').value.split('/');
   if (amd) args.amd = amd;
+  if (h[0]) args.handoff = h[0];
+  if (h[1]) args.voice_mode = h[1];
   act('ale.call', args);
 });
 
