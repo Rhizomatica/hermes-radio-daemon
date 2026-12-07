@@ -449,10 +449,14 @@ static int rig_handle_line(radio *radio_h, int fd, const char *line)
      * here. Hamlib 4.6's rig_set_mode asks for it first, and an "RPRT -11"
      * stalled the client 20 s and then dropped the set_mode, so a mode
      * change from WSJT-X or "rigctl -m 2" sometimes never reached the
-     * radio. Turning it on is not available. */
+     * radio. The answer is rigctld's: the value, then "RPRT 0" (the
+     * command has no output flag there). Hamlib 4.6's client reads both
+     * lines, and with the value alone it waited 20 s for the second before
+     * every mode change; 4.5's reads one, and drops the other with the
+     * flush before its next command. Turning it on is not available. */
     if (!strcmp(cmd, "\\get_lock_mode"))
     {
-        rig_respond(fd, "0\n");
+        rig_respond(fd, "0\nRPRT 0\n");
         return 0;
     }
     if (!strcmp(cmd, "\\set_lock_mode"))

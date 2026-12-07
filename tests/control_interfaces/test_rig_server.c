@@ -14,7 +14,9 @@
  *      netrigctl_transaction=9" -- 9 being the length of that string.
  *
  *   3. "\get_lock_mode" answered "RPRT -11". rig_set_mode asks for it
- *      first; the client then stalled 20 s and dropped the set_mode.
+ *      first; the client then stalled 20 s and dropped the set_mode. Then
+ *      it answered "0" alone, and the client, which reads rigctld's
+ *      "RPRT 0" after the value, still waited 20 s before every mode change.
  *
  * Copyright (C) 2026 Rhizomatica
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -137,8 +139,8 @@ static void test_quit_replies_and_closes(void)
 }
 
 /* "\chk_vfo" must answer a bare value, not the extended "CHKVFO n" form. */
-/* "\get_lock_mode" answers a bare 0 (never locked); turning it off is
- * accepted, on is not available. */
+/* "\get_lock_mode" answers as rigctld does, 0 (never locked) and then
+ * "RPRT 0"; turning it off is accepted, on is not available. */
 static void test_lock_mode_is_off(void)
 {
     int fd = connect_server();
@@ -147,6 +149,8 @@ static void test_lock_mode_is_off(void)
     send_line(fd, "\\get_lock_mode\n");
     TEST_ASSERT_GREATER_THAN_INT64(0, read_line(fd, buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_STRING_MESSAGE("0\n", buf, "hamlib's rig_set_mode stalls 20 s and drops the mode without it");
+    TEST_ASSERT_GREATER_THAN_INT64(0, read_line(fd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("RPRT 0\n", buf, "hamlib 4.6's client waits 20 s for this line before every set_mode");
     send_line(fd, "\\set_lock_mode 0\n");
     TEST_ASSERT_GREATER_THAN_INT64(0, read_line(fd, buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_STRING("RPRT 0\n", buf);
