@@ -731,8 +731,9 @@ Uses csdr `fmdemod_quadri_cf` and `fmmod_fc`, with the audio chains of
 - **RX**: IFFT IQ → discriminator → de-emphasis (if on) → band filters → the
   profile's deviation read at half of full scale → AGC (if on) → limiter
   (voice only) → output. No squelch: a modem needs the noise. The output
-  clips at full scale, twice the profile's deviation; when it does, the log
-  says so (at most every 5 s), with the far end's peak deviation.
+  clips at full scale, twice the profile's deviation. When it does on a
+  carrier (noise alone always clips), the log says so at most every 5 s,
+  with the far end's peak deviation.
 - **TX**: input → pre-emphasis (if on) → band filters → limiter (voice only)
   → deviation → fmmod → FFT → rotate → IFFT → DAC.
 - The RF channel is ±`bpf_high`; keep it at or above deviation + 3.5 kHz

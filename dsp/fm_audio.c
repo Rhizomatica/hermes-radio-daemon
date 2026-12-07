@@ -149,29 +149,49 @@ void fm_audio_tx(fm_audio *f, const float *in, float *out, size_t n)
     }
 }
 
-void fm_audio_rx(fm_audio *f, const float *in, float *out, size_t n)
+void fm_audio_rx(fm_audio *f, const float *in, float *out, size_t n, bool carrier)
 {
     for (size_t i = 0; i < n; i++)
     {
         double x = bq_run(&f->lp[1], bq_run(&f->lp[0], bq_run(&f->hp, bq_run(&f->emph, in[i]))));
         float y = (float) (x * f->gain), a = fabsf(y);
-        if (a > f->peak)
+        if (carrier && a > f->peak)
             f->peak = a;
         if (a > FM_RX_CLIP)
         {
-            f->clipped++;
+            if (carrier)
+                f->clipped++;
             y = y > 0 ? FM_RX_CLIP : -FM_RX_CLIP;
         }
         out[i] = y;
     }
+    if (carrier)
+        f->counted += n;
 }
 
-void fm_audio_rx_stats(fm_audio *f, unsigned *clipped, float *peak)
+void fm_audio_rx_stats(fm_audio *f, size_t *counted, unsigned *clipped, float *peak)
 {
+    *counted = f->counted;
     *clipped = f->clipped;
     *peak = f->peak;
+    f->counted = 0;
     f->clipped = 0;
     f->peak = 0.0f;
+}
+
+bool fm_audio_carrier(const float *iq, size_t n)
+{
+    double sum = 0.0, sum2 = 0.0;
+    for (size_t i = 0; i < n; i++)
+    {
+        double p = (double) iq[2 * i] * iq[2 * i] + (double) iq[2 * i + 1] * iq[2 * i + 1];
+        sum += p;
+        sum2 += p * p;
+    }
+    if (n == 0 || sum <= 0.0)
+        return false;
+    double mean = sum / n, var = sum2 / n - mean * mean;
+    return var < FM_CARRIER_ENVELOPE_VAR * mean * mean;
 }
 
 double fm_audio_response(const fm_audio *f, double freq_hz)

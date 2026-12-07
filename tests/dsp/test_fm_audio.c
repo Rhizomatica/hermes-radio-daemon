@@ -3,6 +3,7 @@
  * path's flatness, emphasis, and the voice limiter. */
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -57,7 +58,7 @@ static result run_link(end te, end re, double full_scale, double f, double amp)
         fm_audio_tx(&t, in + i, tx + i, BLOCK);
         phase = fmmod_fc(tx + i, iq + i, BLOCK, phase);
         last = fmdemod_quadri_cf(iq + i, audio + i, BLOCK, temp, last);
-        fm_audio_rx(&r, audio + i, rx + i, BLOCK);
+        fm_audio_rx(&r, audio + i, rx + i, BLOCK, true);
     }
     result res = { 0 };
     double e = 0;
@@ -69,7 +70,8 @@ static result run_link(end te, end re, double full_scale, double f, double amp)
         e += (double) rx[i] * rx[i];
     }
     res.rx_rms = sqrt(e / (N - SETTLE));
-    fm_audio_rx_stats(&r, &res.rx_clipped, &res.rx_peak);
+    size_t counted;
+    fm_audio_rx_stats(&r, &counted, &res.rx_clipped, &res.rx_peak);
     return res;
 }
 
@@ -191,6 +193,71 @@ static void test_rx_clip_stats(void)
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0, r.rx_clipped, "at the deviation");
 }
 
+/* A Gaussian sample (Box-Muller, a fixed LCG so the test repeats). */
+static double gauss(void)
+{
+    static uint64_t x = 12345;
+    x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+    double u1 = ((x >> 11) + 1.0) / 9007199254740993.0;
+    x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+    double u2 = (x >> 11) / 9007199254740992.0;
+    return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
+}
+
+/* A block of an FM carrier (a 1 kHz tone at 2.5 kHz deviation) at snr_db
+ * over complex noise; snr_db < -100 is noise alone. */
+static void carrier_block(complexf *iq, double snr_db)
+{
+    double a = snr_db < -100 ? 0.0 : pow(10.0, snr_db / 20.0), sigma = sqrt(0.5);
+    double ph = 0.0;
+    for (int i = 0; i < BLOCK; i++)
+    {
+        ph += 2 * M_PI * 2500.0 * sin(2 * M_PI * 1000.0 * i / FS) / FS;
+        iq[i].i = (float) (a * cos(ph) + sigma * gauss());
+        iq[i].q = (float) (a * sin(ph) + sigma * gauss());
+    }
+}
+
+/* Noise alone or a weak carrier is no carrier; one 10 dB over the noise
+ * and more is. And with noise alone the discriminator spikes past full
+ * scale, but none of it counts. */
+static void test_carrier(void)
+{
+    static complexf iq[BLOCK];
+    static const struct { double snr_db; bool carrier; } c[] = {
+        { -200, false }, { 0, false }, { 3, false }, { 12, true }, { 20, true }, { 40, true },
+    };
+    for (size_t k = 0; k < sizeof c / sizeof c[0]; k++)
+        for (int rep = 0; rep < 20; rep++)
+        {
+            carrier_block(iq, c[k].snr_db);
+            TEST_ASSERT_EQUAL_MESSAGE(c[k].carrier, fm_audio_carrier((const float *) iq, BLOCK),
+                                      c[k].snr_db < -100 ? "noise" : "carrier");
+        }
+
+    static float audio[BLOCK], temp[4 * BLOCK];
+    fm_audio r = { 0 };
+    fm_audio_rx_setup(&r, false, false, 2500, FS);
+    complexf last = { 1, 0 };
+    unsigned spikes = 0;
+    for (int b = 0; b < 20; b++)
+    {
+        carrier_block(iq, -200);
+        last = fmdemod_quadri_cf(iq, audio, BLOCK, temp, last);
+        fm_audio_rx(&r, audio, audio, BLOCK, fm_audio_carrier((const float *) iq, BLOCK));
+        for (int i = 0; i < BLOCK; i++)
+            spikes += fabsf(audio[i]) >= FM_RX_CLIP;
+    }
+    size_t counted;
+    unsigned clipped;
+    float peak;
+    fm_audio_rx_stats(&r, &counted, &clipped, &peak);
+    printf("noise alone: %u samples at full scale, %zu counted\n", spikes, counted);
+    TEST_ASSERT_TRUE_MESSAGE(spikes > 0, "noise clips");
+    TEST_ASSERT_EQUAL_MESSAGE(0, counted, "counted");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0, clipped, "clipped");
+}
+
 static void test_deviation_defaults(void)
 {
     TEST_ASSERT_EQUAL_UINT(FM_DEVIATION_VOICE_DEFAULT_HZ, fm_audio_deviation(true, 0));
@@ -210,6 +277,7 @@ int main(void)
     RUN_TEST(test_rx_deemphasis_reference);
     RUN_TEST(test_data_emphasis_loss);
     RUN_TEST(test_rx_clip_stats);
+    RUN_TEST(test_carrier);
     RUN_TEST(test_deviation_defaults);
     return UNITY_END();
 }

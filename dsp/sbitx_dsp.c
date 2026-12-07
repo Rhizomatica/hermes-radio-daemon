@@ -150,9 +150,9 @@ static bool fm_emphasis_on(uint16_t e, bool voice)
     return e == FM_EMPHASIS_DEFAULT ? voice : e == FM_EMPHASIS_ON;
 }
 
-/* FM RX clipping is logged at most this often, and only when it happened:
- * the far end deviates past 1 / FM_RX_LEVEL_AT_DEVIATION of the profile's
- * fm_deviation (or the RX de-emphasis lifts its lows that far). */
+/* FM RX clipping on a carrier (noise alone always clips) is logged at most
+ * this often, and only when it happened: the far end deviates past
+ * 1 / FM_RX_LEVEL_AT_DEVIATION of the profile's fm_deviation. */
 #define FM_RX_CLIP_REPORT_S 5
 #define FM_RX_CLIP_REPORT_BLOCKS (FM_RX_CLIP_REPORT_S * FM_AUDIO_RATE_HZ / (MAX_BINS / 2))
 static double   tx_over_peak_fs;
@@ -1724,19 +1724,21 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
         bool fm_voice = fp->operating_mode == OPERATING_MODE_FULL_VOICE;
         fm_audio_rx_setup(&fm_rx_audio, fm_voice, fm_emphasis_on(fp->fm_rx_emphasis, fm_voice),
                           fp->fm_deviation, FM_AUDIO_RATE_HZ);
-        fm_audio_rx(&fm_rx_audio, fm_audio_buf, fm_audio_buf, MAX_BINS / 2);
+        fm_audio_rx(&fm_rx_audio, fm_audio_buf, fm_audio_buf, MAX_BINS / 2,
+                    fm_audio_carrier((const float *) fm_iq_buf, MAX_BINS / 2));
 
         static unsigned fm_rx_clip_blocks;
         if (++fm_rx_clip_blocks >= FM_RX_CLIP_REPORT_BLOCKS)
         {
+            size_t counted;
             unsigned clipped;
             float peak;
             fm_rx_clip_blocks = 0;
-            fm_audio_rx_stats(&fm_rx_audio, &clipped, &peak);
+            fm_audio_rx_stats(&fm_rx_audio, &counted, &clipped, &peak);
             if (clipped)
-                HLOGW(LOG_C, "FM RX: %u samples clipped in %d s, peak %.2f of full scale "
-                      "(%.0f Hz deviation against fm_deviation %u%s)",
-                      clipped, FM_RX_CLIP_REPORT_S, peak,
+                HLOGW(LOG_C, "FM RX: %u of %zu samples with a carrier clipped in %d s, peak %.2f of "
+                      "full scale (%.0f Hz deviation against fm_deviation %u%s)",
+                      clipped, counted, FM_RX_CLIP_REPORT_S, peak,
                       peak / FM_RX_LEVEL_AT_DEVIATION * fm_rx_audio.deviation_hz,
                       fm_rx_audio.deviation_hz, fm_rx_audio.emphasis ? ", de-emphasis on" : "");
         }

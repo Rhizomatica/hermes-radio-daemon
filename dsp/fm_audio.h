@@ -85,6 +85,13 @@
 /* The RX audio is clipped here only so it fits the codec's integers. */
 #define FM_RX_CLIP 1.0f
 
+/* A carrier is in the channel when |iq|^2 hardly moves: FM's envelope is
+ * constant, noise's is not. Over a block, the variance of |iq|^2 over its
+ * mean squared is 1 for noise alone, and (2 snr + 1) / (snr + 1)^2 for a
+ * carrier at snr (linear): 0.17 at 10 dB, under this. Below 10 dB the
+ * discriminator clicks anyway. */
+#define FM_CARRIER_ENVELOPE_VAR 0.2
+
 typedef struct {
     double b0, b1, b2, a1, a2;
     double z1, z2;
@@ -103,10 +110,12 @@ typedef struct {
     fm_biquad lp[2];
     double    gain;        /* full-scale input to the output's scale */
     double    limit;       /* TX voice: the limiter's level, 0 = none */
-    /* RX, since the last fm_audio_rx_stats(): samples clipped at
-     * FM_RX_CLIP, and the largest before the clip */
+    /* RX, since the last fm_audio_rx_stats(), over the blocks run with a
+     * carrier: samples clipped at FM_RX_CLIP, the largest before the clip,
+     * and how many samples were counted */
     unsigned  clipped;
     float     peak;
+    size_t    counted;
 } fm_audio;
 
 /* Set f up for the TX (modulator input) or RX (discriminator output) of a
@@ -120,15 +129,22 @@ void fm_audio_tx_setup(fm_audio *f, bool voice, bool emphasis, unsigned deviatio
 void fm_audio_rx_setup(fm_audio *f, bool voice, bool emphasis, unsigned deviation_hz,
                        unsigned rate);
 
-/* Run n samples through, in place allowed. */
+/* Run n samples through, in place allowed. RX counts its clipping and
+ * peak only when carrier is set (fm_audio_carrier()): with noise alone the
+ * discriminator spikes past any level. */
 void fm_audio_tx(fm_audio *f, const float *in, float *out, size_t n);
-void fm_audio_rx(fm_audio *f, const float *in, float *out, size_t n);
+void fm_audio_rx(fm_audio *f, const float *in, float *out, size_t n, bool carrier);
 
-/* RX: the samples clipped and the peak (before the clip, in units of the
- * output) since the last call, then both cleared. With no de-emphasis the
- * peak over FM_RX_LEVEL_AT_DEVIATION is the far end's peak deviation over
- * the profile's: past 1 / FM_RX_LEVEL_AT_DEVIATION it clips. */
-void fm_audio_rx_stats(fm_audio *f, unsigned *clipped, float *peak);
+/* Whether n IQ samples (interleaved I, Q: the discriminator's input) hold a
+ * carrier at least 10 dB over the noise (FM_CARRIER_ENVELOPE_VAR). */
+bool fm_audio_carrier(const float *iq, size_t n);
+
+/* RX, over the samples with a carrier since the last call: how many were
+ * counted, how many clipped, and the peak (before the clip, in units of
+ * the output); then all cleared. With no de-emphasis the peak over
+ * FM_RX_LEVEL_AT_DEVIATION is the far end's peak deviation over the
+ * profile's: past 1 / FM_RX_LEVEL_AT_DEVIATION it clips. */
+void fm_audio_rx_stats(fm_audio *f, size_t *counted, unsigned *clipped, float *peak);
 
 /* The deviation a profile asks for, or the default for its kind when it
  * asks for none (0). */
