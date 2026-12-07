@@ -853,7 +853,14 @@ static bool cat_open(radio *radio_h)
         return radio_h->trxv1 != NULL;
     }
 
-    rig_set_debug(RIG_DEBUG_WARN);
+    _Static_assert(HAMLIB_LOG_LEVEL_DEFAULT == RIG_DEBUG_WARN &&
+                   HAMLIB_LOG_LEVEL_TIMESTAMP == RIG_DEBUG_VERBOSE &&
+                   HAMLIB_LOG_LEVEL_MAX == RIG_DEBUG_CACHE,
+                   "radio.h's HAMLIB_LOG_LEVEL_* follow rig_debug_level_e");
+    rig_set_debug((enum rig_debug_level_e) radio_h->hamlib_log_level);
+    rig_set_debug_time_stamp(radio_h->hamlib_log_level >= HAMLIB_LOG_LEVEL_TIMESTAMP);
+    if (radio_h->hamlib_log_level != HAMLIB_LOG_LEVEL_DEFAULT)
+        HLOGI(LOG_C, "Hamlib log level %d", radio_h->hamlib_log_level);
 
     RIG *rig = rig_init(radio_h->hamlib_model);
     if (!rig)
