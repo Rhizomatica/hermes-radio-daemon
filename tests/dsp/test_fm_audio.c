@@ -25,19 +25,28 @@
 #define MIC_FULL_SCALE  1.0
 
 typedef struct {
-    double peak_dev_hz;   /* the modulator's peak deviation */
-    double rx_rms;        /* the RX audio's RMS */
+    double   peak_dev_hz;   /* the modulator's peak deviation */
+    double   rx_rms;        /* the RX audio's RMS */
+    unsigned rx_clipped;    /* fm_audio_rx_stats() at the end */
+    float    rx_peak;
 } result;
 
-/* A tone of amplitude amp at f through TX, the FM modulator, the
- * discriminator and RX, both set up alike. */
-static result run(bool voice, bool emph, unsigned dev, double full_scale, double f, double amp)
+/* One end of the link. */
+typedef struct {
+    bool     voice;
+    bool     emph;
+    unsigned dev;
+} end;
+
+/* A tone of amplitude amp at f through TX (set up as tx_end), the FM
+ * modulator, the discriminator and RX (as rx_end). */
+static result run_link(end te, end re, double full_scale, double f, double amp)
 {
     static float in[N], tx[N], audio[N], rx[N], temp[4 * BLOCK];
     static complexf iq[N];
     fm_audio t = { 0 }, r = { 0 };
-    fm_audio_tx_setup(&t, voice, emph, dev, FS, full_scale);
-    fm_audio_rx_setup(&r, voice, emph, dev, FS);
+    fm_audio_tx_setup(&t, te.voice, te.emph, te.dev, FS, full_scale);
+    fm_audio_rx_setup(&r, re.voice, re.emph, re.dev, FS);
     for (int i = 0; i < N; i++)
         in[i] = (float) (amp * sin(2 * M_PI * f * i / FS));
 
@@ -60,7 +69,15 @@ static result run(bool voice, bool emph, unsigned dev, double full_scale, double
         e += (double) rx[i] * rx[i];
     }
     res.rx_rms = sqrt(e / (N - SETTLE));
+    fm_audio_rx_stats(&r, &res.rx_clipped, &res.rx_peak);
     return res;
+}
+
+/* Both ends set up alike. */
+static result run(bool voice, bool emph, unsigned dev, double full_scale, double f, double amp)
+{
+    end e = { voice, emph, dev };
+    return run_link(e, e, full_scale, f, amp);
 }
 
 static double db(double x) { return 20 * log10(x); }
@@ -136,6 +153,44 @@ static void test_voice_limiter(void)
     TEST_ASSERT_LESS_OR_EQUAL_DOUBLE_MESSAGE(5000 * 1.15, r3.peak_dev_hz, "the limiter");
 }
 
+/* A rig's emphasis gives its deviation at 1 kHz: its 1 kHz at the peak
+ * deviation reads FM_RX_LEVEL_AT_DEVIATION through the RX de-emphasis, as
+ * with none, and nothing clips. (A rig: the voice TX chain at 2.5 kHz.) */
+static void test_rx_deemphasis_reference(void)
+{
+    end rig = { true, true, 2500 }, rx = { false, true, 2500 };
+    result r = run_link(rig, rx, MIC_FULL_SCALE, 1000, MIC_FULL_SCALE);
+    printf("rig with emphasis, 1 kHz at the deviation, into de-emphasis: RX rms %.3f, %u clipped\n",
+           r.rx_rms, r.rx_clipped);
+    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.03, FM_RX_LEVEL_AT_DEVIATION / sqrt(2), r.rx_rms, "RX level");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0, r.rx_clipped, "clipped");
+}
+
+/* Two sBitx with both emphases on, data: flat (test_data_flat), and this
+ * much down. */
+static void test_data_emphasis_loss(void)
+{
+    double off = run(false, false, 2500, DATA_FULL_SCALE, 1000, 0.5).rx_rms;
+    double on = run(false, true, 2500, DATA_FULL_SCALE, 1000, 0.5).rx_rms;
+    printf("data, both emphases on: %+.2f dB against off\n", db(on / off));
+    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(0.2, -FM_DATA_EMPHASIS_LOSS_DB, db(on / off), "loss");
+}
+
+/* A far end deviating past twice the profile's deviation clips, and the
+ * stats give its deviation; at the deviation nothing clips. */
+static void test_rx_clip_stats(void)
+{
+    end loud = { false, false, 6000 }, rx = { false, false, 2500 };
+    result r = run_link(loud, rx, DATA_FULL_SCALE, 1000, DATA_FULL_SCALE);
+    double dev = r.rx_peak / FM_RX_LEVEL_AT_DEVIATION * 2500;
+    printf("6 kHz into a 2.5 kHz RX: %u clipped, peak %.2f (%.0f Hz)\n", r.rx_clipped, r.rx_peak, dev);
+    TEST_ASSERT_TRUE_MESSAGE(r.rx_clipped > 0, "clipped");
+    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(6000 * 0.05, 6000.0, dev, "the far end's deviation");
+
+    r = run(false, false, 2500, DATA_FULL_SCALE, 1000, DATA_FULL_SCALE);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0, r.rx_clipped, "at the deviation");
+}
+
 static void test_deviation_defaults(void)
 {
     TEST_ASSERT_EQUAL_UINT(FM_DEVIATION_VOICE_DEFAULT_HZ, fm_audio_deviation(true, 0));
@@ -152,6 +207,9 @@ int main(void)
     RUN_TEST(test_data_flat);
     RUN_TEST(test_emphasis);
     RUN_TEST(test_voice_limiter);
+    RUN_TEST(test_rx_deemphasis_reference);
+    RUN_TEST(test_data_emphasis_loss);
+    RUN_TEST(test_rx_clip_stats);
     RUN_TEST(test_deviation_defaults);
     return UNITY_END();
 }

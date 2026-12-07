@@ -89,7 +89,8 @@ static void setup_chain(fm_audio *f, bool voice, bool emphasis, unsigned rate, b
             bq_shelf1(&f->emph, FM_EMPHASIS_TAU_S, tp, rate);
         else
             bq_shelf1(&f->emph, tp, FM_EMPHASIS_TAU_S, rate);
-        double ref = voice ? FM_EMPHASIS_VOICE_REF_HZ : FM_DATA_TOP_HZ;
+        /* data TX at the band's top, so full scale is the peak deviation */
+        double ref = (pre && !voice) ? FM_DATA_TOP_HZ : FM_EMPHASIS_REF_HZ;
         bq_scale(&f->emph, 1.0 / bq_mag(&f->emph, ref, rate));
     }
     else
@@ -153,9 +154,24 @@ void fm_audio_rx(fm_audio *f, const float *in, float *out, size_t n)
     for (size_t i = 0; i < n; i++)
     {
         double x = bq_run(&f->lp[1], bq_run(&f->lp[0], bq_run(&f->hp, bq_run(&f->emph, in[i]))));
-        float y = (float) (x * f->gain);
-        out[i] = y > FM_RX_CLIP ? FM_RX_CLIP : (y < -FM_RX_CLIP ? -FM_RX_CLIP : y);
+        float y = (float) (x * f->gain), a = fabsf(y);
+        if (a > f->peak)
+            f->peak = a;
+        if (a > FM_RX_CLIP)
+        {
+            f->clipped++;
+            y = y > 0 ? FM_RX_CLIP : -FM_RX_CLIP;
+        }
+        out[i] = y;
     }
+}
+
+void fm_audio_rx_stats(fm_audio *f, unsigned *clipped, float *peak)
+{
+    *clipped = f->clipped;
+    *peak = f->peak;
+    f->clipped = 0;
+    f->peak = 0.0f;
 }
 
 double fm_audio_response(const fm_audio *f, double freq_hz)

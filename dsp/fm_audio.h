@@ -12,11 +12,18 @@
  *
  * Emphasis is the standard 750 us (+6 dB/octave from 212 Hz), the TX
  * pre-emphasis and the RX de-emphasis exact inverses, so two sBitx are flat
- * end to end either way. It is per profile (fm_emphasis), on by default for
- * voice and off for data. Voice normalises it at 1 kHz, the reference the
- * deviation of FM rigs is given at; data normalises it at the top of the
- * data band, so that a modem's full scale still never goes past the peak
- * deviation.
+ * end to end either way. TX and RX are set apart, per profile
+ * (fm_tx_emphasis, fm_rx_emphasis), because rigs differ: some FM-D modes
+ * de-emphasise on RX but send flat. Both are on by default for voice and
+ * off for data.
+ *  - The RX de-emphasis is normalised at 1 kHz, the reference FM rigs give
+ *    their deviation at, so a rig's 1 kHz at the peak deviation reads
+ *    FM_RX_LEVEL_AT_DEVIATION, as it does with no emphasis.
+ *  - The TX pre-emphasis is normalised at 1 kHz for voice too (its limiter
+ *    holds the boosted highs). Data normalises it at the top of the data
+ *    band instead, so a modem's full scale never goes past the peak
+ *    deviation; two sBitx with both on are then flat end to end, but
+ *    FM_DATA_EMPHASIS_LOSS_DB down.
  *
  * Units: the TX output is fmmod_fc()'s input (phase step / pi: a sample of
  * x deviates x * fs / 2 Hz); the RX input is fmdemod_quadri_cf()'s output
@@ -46,8 +53,12 @@
 /* Where the pre-emphasis stops rising (its pole), far above the audio so
  * the band sees a plain +6 dB/octave; the de-emphasis has its zero here. */
 #define FM_EMPHASIS_SHELF_HZ 20000.0
-/* Voice normalises the emphasis here: deviation is given at 1 kHz. */
-#define FM_EMPHASIS_VOICE_REF_HZ 1000.0
+/* Voice TX and every RX normalise the emphasis here: rigs give their
+ * deviation at 1 kHz. */
+#define FM_EMPHASIS_REF_HZ 1000.0
+/* Data TX normalises it at FM_DATA_TOP_HZ instead, this much under the
+ * 1 kHz reference: 20 log10(|1 + j 2 pi 3500 tau| / |1 + j 2 pi 1000 tau|). */
+#define FM_DATA_EMPHASIS_LOSS_DB 10.7
 
 /* Data: flat from a DC block at 20 Hz (the discriminator reads a frequency
  * offset as DC) to a 4th-order Butterworth low-pass at 5 kHz, which is
@@ -92,6 +103,10 @@ typedef struct {
     fm_biquad lp[2];
     double    gain;        /* full-scale input to the output's scale */
     double    limit;       /* TX voice: the limiter's level, 0 = none */
+    /* RX, since the last fm_audio_rx_stats(): samples clipped at
+     * FM_RX_CLIP, and the largest before the clip */
+    unsigned  clipped;
+    float     peak;
 } fm_audio;
 
 /* Set f up for the TX (modulator input) or RX (discriminator output) of a
@@ -108,6 +123,12 @@ void fm_audio_rx_setup(fm_audio *f, bool voice, bool emphasis, unsigned deviatio
 /* Run n samples through, in place allowed. */
 void fm_audio_tx(fm_audio *f, const float *in, float *out, size_t n);
 void fm_audio_rx(fm_audio *f, const float *in, float *out, size_t n);
+
+/* RX: the samples clipped and the peak (before the clip, in units of the
+ * output) since the last call, then both cleared. With no de-emphasis the
+ * peak over FM_RX_LEVEL_AT_DEVIATION is the far end's peak deviation over
+ * the profile's: past 1 / FM_RX_LEVEL_AT_DEVIATION it clips. */
+void fm_audio_rx_stats(fm_audio *f, unsigned *clipped, float *peak);
 
 /* The deviation a profile asks for, or the default for its kind when it
  * asks for none (0). */

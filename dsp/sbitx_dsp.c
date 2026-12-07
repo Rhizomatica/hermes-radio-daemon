@@ -143,12 +143,18 @@ static _Atomic double tx_filter_peak_gain;
 /* The FM audio chains run at the DSP's rate. */
 #define FM_AUDIO_RATE_HZ 96000u
 
-/* The profile's emphasis: as set, or on for voice and off for data. */
-static bool fm_emphasis_on(const radio_profile *p, bool voice)
+/* A profile's TX or RX emphasis (FM_EMPHASIS_*): as set, or on for voice
+ * and off for data. */
+static bool fm_emphasis_on(uint16_t e, bool voice)
 {
-    uint16_t e = p->fm_emphasis;
     return e == FM_EMPHASIS_DEFAULT ? voice : e == FM_EMPHASIS_ON;
 }
+
+/* FM RX clipping is logged at most this often, and only when it happened:
+ * the far end deviates past 1 / FM_RX_LEVEL_AT_DEVIATION of the profile's
+ * fm_deviation (or the RX de-emphasis lifts its lows that far). */
+#define FM_RX_CLIP_REPORT_S 5
+#define FM_RX_CLIP_REPORT_BLOCKS (FM_RX_CLIP_REPORT_S * FM_AUDIO_RATE_HZ / (MAX_BINS / 2))
 static double   tx_over_peak_fs;
 static double   tx_over_peak_codec;
 static uint32_t tx_over_clipped;
@@ -1716,9 +1722,24 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
          * the profile's deviation reads FM_RX_LEVEL_AT_DEVIATION. */
         radio_profile *fp = &radio_h_dsp->profiles[radio_h_dsp->profile_active_idx];
         bool fm_voice = fp->operating_mode == OPERATING_MODE_FULL_VOICE;
-        fm_audio_rx_setup(&fm_rx_audio, fm_voice, fm_emphasis_on(fp, fm_voice), fp->fm_deviation,
-                          FM_AUDIO_RATE_HZ);
+        fm_audio_rx_setup(&fm_rx_audio, fm_voice, fm_emphasis_on(fp->fm_rx_emphasis, fm_voice),
+                          fp->fm_deviation, FM_AUDIO_RATE_HZ);
         fm_audio_rx(&fm_rx_audio, fm_audio_buf, fm_audio_buf, MAX_BINS / 2);
+
+        static unsigned fm_rx_clip_blocks;
+        if (++fm_rx_clip_blocks >= FM_RX_CLIP_REPORT_BLOCKS)
+        {
+            unsigned clipped;
+            float peak;
+            fm_rx_clip_blocks = 0;
+            fm_audio_rx_stats(&fm_rx_audio, &clipped, &peak);
+            if (clipped)
+                HLOGW(LOG_C, "FM RX: %u samples clipped in %d s, peak %.2f of full scale "
+                      "(%.0f Hz deviation against fm_deviation %u%s)",
+                      clipped, FM_RX_CLIP_REPORT_S, peak,
+                      peak / FM_RX_LEVEL_AT_DEVIATION * fm_rx_audio.deviation_hz,
+                      fm_rx_audio.deviation_hz, fm_rx_audio.emphasis ? ", de-emphasis on" : "");
+        }
 
         if (fp->agc != AGC_OFF)
             dsp_process_agc_float(fm_audio_buf);
@@ -2983,8 +3004,8 @@ void dsp_process_tx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
         bool fm_voice = fp->operating_mode == OPERATING_MODE_FULL_VOICE;
         double fm_full_scale = (input_is_48k_stereo || radio_h_dsp->tone_generation)
                                    ? TX_AUDIO_LIMIT : 1.0;
-        fm_audio_tx_setup(&fm_tx_audio, fm_voice, fm_emphasis_on(fp, fm_voice), fp->fm_deviation,
-                          FM_AUDIO_RATE_HZ, fm_full_scale);
+        fm_audio_tx_setup(&fm_tx_audio, fm_voice, fm_emphasis_on(fp->fm_tx_emphasis, fm_voice),
+                          fp->fm_deviation, FM_AUDIO_RATE_HZ, fm_full_scale);
         fm_audio_tx(&fm_tx_audio, tx_float_buf, tx_float_out, block_size);
 
         static complexf fm_tx_iq[1024];
