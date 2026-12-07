@@ -383,7 +383,21 @@ static int cat_set_mode(radio *radio_h, rmode_t mode, pbwidth_t width)
     }
     if (!radio_h->rig)
         return -RIG_EINVAL;
-    return rig_set_mode((RIG *) radio_h->rig, RIG_VFO_CURR, mode, width);
+    RIG *rig = (RIG *) radio_h->rig;
+    /* Icom FM: Hamlib before 4.6.3 (fixed in 12cc40f4f) sends the asked
+     * width as command 0x26's filter number, so RIG_PASSBAND_NORMAL (0)
+     * becomes filter 0, which the rig refuses; it then sets the data mode
+     * alone (1A 06), and FM-D comes out as the SSB mode it was in, LSB-D.
+     * The rig's normal width for the mode, given as a width, is filter 1
+     * in every version. */
+    if (width == RIG_PASSBAND_NORMAL && (mode == RIG_MODE_FM || mode == RIG_MODE_PKTFM) &&
+        RIG_BACKEND_NUM(rig->caps->rig_model) == RIG_ICOM)
+    {
+        pbwidth_t normal = rig_passband_normal(rig, mode);
+        if (normal > 0)
+            width = normal;
+    }
+    return rig_set_mode(rig, RIG_VFO_CURR, mode, width);
 }
 
 static int cat_get_mode(radio *radio_h, rmode_t *mode, pbwidth_t *width)
