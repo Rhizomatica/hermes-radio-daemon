@@ -436,6 +436,9 @@ playback_device = default
 ; anything above, e.g. for an interface powered from DTR or a non-default
 ; CI-V address:
 ; hamlib_conf = dtr_state=ON,civaddr=0x94
+; Hamlib's own log, in the journal: 0 none to 6, 3 (warnings) by default;
+; 5 logs every CAT command and reply in hex, timestamped (as Mercury's key):
+; hamlib_log_level = 5
 ; A rig that stops answering CAT for 5 s (its USB reset or was unplugged,
 ; or it was switched off) has its port closed and opened again, every 2 s
 ; and then up to every 30 s, until it answers; it is unkeyed then. The audio

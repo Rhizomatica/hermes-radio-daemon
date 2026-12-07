@@ -660,6 +660,13 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     s = iniparser_getstring(ini, "main:hamlib_conf", "");
     cfg_copy_string(radio_h->hamlib_conf, sizeof(radio_h->hamlib_conf), s);
 
+    /* Hamlib's own log on stderr (the journal): 0 none, 1 bug, 2 error,
+     * 3 warning (the default), 4 verbose, 5 trace (every CAT command and
+     * reply, in hex), 6 cache; timestamped from 4 up. Mercury's key. */
+    i = iniparser_getint(ini, "main:hamlib_log_level", HAMLIB_LOG_LEVEL_DEFAULT);
+    radio_h->hamlib_log_level = i < HAMLIB_LOG_LEVEL_MIN ? HAMLIB_LOG_LEVEL_MIN
+                              : i > HAMLIB_LOG_LEVEL_MAX ? HAMLIB_LOG_LEVEL_MAX : i;
+
     /* Serial number (informational) */
     i = iniparser_getint(ini, "main:serial_number", 0);
     radio_h->serial_number = (uint32_t) i;

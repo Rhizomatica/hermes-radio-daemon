@@ -317,6 +317,15 @@ typedef enum {
 #define RADIO_MODEL_TRXV1      (-1)
 #define RADIO_MODEL_TRXV1_NAME "trx_v1"
 
+/* main:hamlib_log_level: Hamlib's rig_debug_level_e, RIG_DEBUG_NONE (0) to
+ * RIG_DEBUG_CACHE (6). The default is RIG_DEBUG_WARN, what radiod always
+ * used; RIG_DEBUG_TRACE (5) logs every CAT command and reply. From
+ * RIG_DEBUG_VERBOSE (4) up, Hamlib timestamps its lines. */
+#define HAMLIB_LOG_LEVEL_MIN       0
+#define HAMLIB_LOG_LEVEL_DEFAULT   3
+#define HAMLIB_LOG_LEVEL_TIMESTAMP 4
+#define HAMLIB_LOG_LEVEL_MAX       6
+
 typedef enum {
     RADIO_BACKEND_HAMLIB    = 0,
     RADIO_BACKEND_HFSIGNALS = 1,
@@ -425,6 +434,7 @@ typedef struct {
     int  ptt_type;
     char ptt_pathname[256];
     char hamlib_conf[256];            /* extra Hamlib settings, "key=value,..." (rigctl --set-conf) */
+    int  hamlib_log_level;            /* Hamlib's own log, 0 (none) to 6 (cache), as rigctl -v counts */
     void *rig;                        /* hamlib RIG* (opaque) */
     /* With RADIO_MODEL_TRXV1, radiod's own CAT driver (hamlib/trx_v1.h,
      * a trxv1*) in place of libhamlib's, and rig stays NULL. */
