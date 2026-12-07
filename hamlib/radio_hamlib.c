@@ -2578,11 +2578,16 @@ static int hl_stop_morse(radio *radio_h)
     return hl_rc(ret);
 }
 
+/* The \dump_state protocol: 1 is the numeric block of 0 followed by
+ * key=value settings up to "done", what rigctld sends. */
+#define HL_DUMP_STATE_PROTOCOL 1
+
 /* Build the rigctld \dump_state payload from the rig Hamlib actually
  * opened, so a remote WSJT-X / fldigi / VARA sees this rig's real
  * frequency ranges, modes, filters and level masks instead of a
- * hardcoded guess. Protocol version 0 — the classic block every
- * NET rigctl client understands.
+ * hardcoded guess. Protocol 1 (HL_DUMP_STATE_PROTOCOL): the classic
+ * numeric block every NET rigctl client understands, then rigctld's
+ * key=value settings.
  *
  * Frequency ranges live per ITU region in caps (list1 = region 1,
  * list2 = region 2); most backends fill both, so we publish whichever
@@ -2776,7 +2781,7 @@ static int hl_dump_state(radio *radio_h, char *out, size_t out_len)
         off += (size_t) _n;                                                   \
     } while (0)
 
-    DS_APPEND("0\n");                       /* protocol version */
+    DS_APPEND("%d\n", HL_DUMP_STATE_PROTOCOL);
     DS_APPEND("%u\n", (unsigned) caps->rig_model);
     DS_APPEND("%d\n", region);
 
@@ -2825,6 +2830,20 @@ static int hl_dump_state(radio *radio_h, char *out, size_t out_len)
     DS_APPEND("0x%" PRIx64 "\n", (uint64_t) caps->has_set_level);
     DS_APPEND("0x%" PRIx64 "\n", (uint64_t) caps->has_get_parm);
     DS_APPEND("0x%" PRIx64 "\n", (uint64_t) caps->has_set_parm);
+
+    /* Protocol 1's settings, as rigctld sends them; a client takes the
+     * ones it knows until "done". targetable_vfo matters most: without
+     * it a Hamlib client's rig_open reads VFO B by "V VFOB", "f",
+     * "V VFOA", which this server carried out on the rig, so every
+     * client connecting flipped the radio to VFO B and back (a band
+     * change and the relays, when B is on another band). With the rig's
+     * own RIG_TARGETABLE_FREQ the client asks for VFO B directly. */
+    DS_APPEND("vfo_ops=0x%x\n", (unsigned) caps->vfo_ops);
+    DS_APPEND("targetable_vfo=0x%x\n", (unsigned) caps->targetable_vfo);
+    DS_APPEND("has_set_vfo=%d\n", caps->set_vfo != NULL);
+    DS_APPEND("has_get_vfo=%d\n", caps->get_vfo != NULL);
+    DS_APPEND("rig_model=%u\n", (unsigned) caps->rig_model);
+    DS_APPEND("done\n");
 
 #undef DS_APPEND
 

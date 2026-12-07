@@ -18,7 +18,9 @@
  *     back) is reopened, and the rig unkeyed, once it answers again;
  *   - a frequency in another band, where the rig's band memory brings back
  *     another mode, keeps the profile's mode;
- *   - a digital-text profile keeps its mode across a start.
+ *   - a digital-text profile keeps its mode across a start;
+ *   - a NET client opening never switches the rig's VFO (dump_state gives
+ *     it the rig's targetable_vfo, so it reads VFO B without "V VFOB").
  *
  * Copyright (C) 2026 Rhizomatica
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -73,6 +75,16 @@ static void remote_set_txrx_state(radio *radio_h, bool txrx_state)
     radio_h->txrx_state = txrx_state;
 }
 
+static _Atomic int remote_set_vfo_calls = 0;
+
+static int remote_set_vfo(radio *radio_h, const char *vfo)
+{
+    (void) radio_h;
+    (void) vfo;
+    remote_set_vfo_calls++;
+    return RADIO_CTRL_OK;
+}
+
 static void start_remote(void)
 {
     remote = calloc(1, sizeof(*remote));
@@ -85,6 +97,7 @@ static void start_remote(void)
     remote_ops.name = "remote";
     remote_ops.dump_state = hamlib_backend_ops.dump_state;
     remote_ops.set_txrx_state = remote_set_txrx_state;
+    remote_ops.set_vfo = remote_set_vfo;
     remote->backend_kind = RADIO_BACKEND_HAMLIB;
     remote->backend_ops = &remote_ops;
     remote->profiles_count = 1;
@@ -313,6 +326,29 @@ static void test_start_keeps_a_digital_mode(void)
 void setUp(void) {}
 void tearDown(void) {}
 
+/* A Hamlib client's rig_open reads both VFOs for its cache. Without the
+ * rig's targetable_vfo in dump_state it read VFO B as "V VFOB", "f",
+ * "V VFOA", and the server switched the real rig to VFO B and back on
+ * every connection. */
+static void test_client_open_keeps_the_vfo(void)
+{
+    RIG *client = rig_init(RIG_MODEL_NETRIGCTL);
+    TEST_REQUIRE(client);
+    char addr[32];
+    snprintf(addr, sizeof(addr), "127.0.0.1:%d", TEST_PORT);
+    TEST_REQUIRE(rig_set_conf(client, rig_token_lookup(client, "rig_pathname"), addr) == RIG_OK);
+
+    int calls = remote_set_vfo_calls;
+    TEST_ASSERT_EQUAL_INT(RIG_OK, rig_open(client));
+    freq_t f = 0;
+    TEST_ASSERT_EQUAL_INT(RIG_OK, rig_get_freq(client, RIG_VFO_CURR, &f));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(calls, remote_set_vfo_calls,
+                                  "the client switched the rig's VFO to read VFO B");
+    rig_close(client);
+    rig_cleanup(client);
+    printf("  a client's open keeps the rig's VFO .. ok\n");
+}
+
 int main(void)
 {
     rig_set_debug(RIG_DEBUG_NONE);
@@ -327,6 +363,7 @@ int main(void)
     RUN_TEST(test_reopens_a_dead_cat_link);
     RUN_TEST(test_band_change_keeps_the_mode);
     RUN_TEST(test_start_keeps_a_digital_mode);
+    RUN_TEST(test_client_open_keeps_the_vfo);
     int failed = UNITY_END();
 
     rig_server_stop();
