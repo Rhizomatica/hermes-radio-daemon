@@ -359,6 +359,17 @@ bool cfg_detect_backend(const char *cfg_radio, radio_backend_kind *backend_kind)
  * file: under DSTAR, a profile saved with digital_voice = 1 comes up in
  * D-STAR; under RADEV2, a profile in D-STAR because of digital voice
  * (dv_restore_mode set) comes up in its old mode with digital_voice = 1. */
+/* profileN:fm_tx_emphasis / fm_rx_emphasis: ON or 1, OFF or 0; anything
+ * else (unset) the profile kind's default. */
+static uint16_t fm_emphasis_from_cfg(const char *s)
+{
+    if (!strcasecmp(s, "ON") || !strcmp(s, "1"))
+        return FM_EMPHASIS_ON;
+    if (!strcasecmp(s, "OFF") || !strcmp(s, "0"))
+        return FM_EMPHASIS_OFF;
+    return FM_EMPHASIS_DEFAULT;
+}
+
 static void cfg_carry_digital_voice(radio *radio_h)
 {
     for (uint32_t k = 0; k < radio_h->profiles_count; k++)
@@ -1179,6 +1190,15 @@ bool init_config_user(radio *radio_h, const char *ini_name)
         s = iniparser_getstring(ini, key, "OFF");
         radio_h->profiles[k].tx_preemphasis =
             !strcasecmp(s, "ON") ? TX_PREEMPHASIS_ON : TX_PREEMPHASIS_OFF;
+
+        snprintf(key, sizeof(key), "profile%d:fm_deviation", k);
+        radio_h->profiles[k].fm_deviation = (uint32_t) iniparser_getint(ini, key, 0);
+
+        snprintf(key, sizeof(key), "profile%d:fm_tx_emphasis", k);
+        radio_h->profiles[k].fm_tx_emphasis = fm_emphasis_from_cfg(iniparser_getstring(ini, key, ""));
+
+        snprintf(key, sizeof(key), "profile%d:fm_rx_emphasis", k);
+        radio_h->profiles[k].fm_rx_emphasis = fm_emphasis_from_cfg(iniparser_getstring(ini, key, ""));
 
         snprintf(key, sizeof(key), "profile%d:noise_reduction", k);
         s = iniparser_getstring(ini, key, "OFF");

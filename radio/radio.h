@@ -178,6 +178,13 @@
 #define NOISE_REDUCTION_OFF 0
 #define NOISE_REDUCTION_ON  1
 
+/* FM emphasis (profileN:fm_tx_emphasis and fm_rx_emphasis, sBitx): unset
+ * takes the profile kind's default, on for voice and off for data
+ * (dsp/fm_audio.h). */
+#define FM_EMPHASIS_DEFAULT 0
+#define FM_EMPHASIS_ON      1
+#define FM_EMPHASIS_OFF     2
+
 /* TX/RX states */
 #define IN_RX 0
 #define IN_TX 1
@@ -365,6 +372,13 @@ typedef struct {
     bool enable_ptt;
 
     _Atomic uint16_t tx_preemphasis;         /* TX_PREEMPHASIS_* */
+
+    /* FM (sBitx): the peak deviation in Hz, 0 for the default of the
+     * profile's kind, and the 750 us TX pre- and RX de-emphasis,
+     * FM_EMPHASIS_* each (fm_audio.h). */
+    _Atomic uint32_t fm_deviation;
+    _Atomic uint16_t fm_tx_emphasis;
+    _Atomic uint16_t fm_rx_emphasis;
     _Atomic uint16_t noise_reduction;        /* NOISE_REDUCTION_* */
 
     _Atomic bool digital_voice;

@@ -47,6 +47,7 @@
 #include <fft_fftw.h>
 #include <libcsdr.h>
 #include <libcsdr_gpl.h>
+#include "fm_audio.h"
 #include <specbleach_denoiser.h>
 
 #include "upsample2.h"
@@ -138,6 +139,22 @@ static _Atomic double tx_filter_peak_gain;
 /* The FM carrier's amplitude: the full-scale tone's peak, which a real
  * tone puts half into the complex half the filter keeps (see the FM TX). */
 #define FM_TX_CARRIER_SCALE (TX_AUDIO_LIMIT / 2.0f)
+
+/* The FM audio chains run at the DSP's rate. */
+#define FM_AUDIO_RATE_HZ 96000u
+
+/* A profile's TX or RX emphasis (FM_EMPHASIS_*): as set, or on for voice
+ * and off for data. */
+static bool fm_emphasis_on(uint16_t e, bool voice)
+{
+    return e == FM_EMPHASIS_DEFAULT ? voice : e == FM_EMPHASIS_ON;
+}
+
+/* FM RX clipping on a carrier (noise alone always clips) is logged at most
+ * this often, and only when it happened: the far end deviates past
+ * 1 / FM_RX_LEVEL_AT_DEVIATION of the profile's fm_deviation. */
+#define FM_RX_CLIP_REPORT_S 5
+#define FM_RX_CLIP_REPORT_BLOCKS (FM_RX_CLIP_REPORT_S * FM_AUDIO_RATE_HZ / (MAX_BINS / 2))
 static double   tx_over_peak_fs;
 static double   tx_over_peak_codec;
 static uint32_t tx_over_clipped;
@@ -288,8 +305,9 @@ static float tx_comp_env;
 static bool tx_comp_init_done = false;
 
 static float fm_last_phase = 0.0f;
-static float fm_deemp_state = 0.0f;
-static float fm_preemp_state = 0.0f;
+/* The FM audio chains (fm_audio.h), set up from the profile each block. */
+static fm_audio fm_rx_audio;
+static fm_audio fm_tx_audio;
 static complexf fm_last_iq = {0.0f, 0.0f};
 static float *fm_demod_temp = NULL;
 static bool fm_demod_ready = false;
@@ -1700,19 +1718,38 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
         fm_last_iq = fmdemod_quadri_cf(fm_iq_buf, fm_audio_buf,
                                        MAX_BINS / 2, fm_demod_temp, fm_last_iq);
 
-        limit_ff(fm_audio_buf, fm_audio_buf, MAX_BINS / 2, 1.0f);
+        /* Flat for data, 300 Hz-3 kHz for voice, de-emphasis by the profile;
+         * the profile's deviation reads FM_RX_LEVEL_AT_DEVIATION. */
+        radio_profile *fp = &radio_h_dsp->profiles[radio_h_dsp->profile_active_idx];
+        bool fm_voice = fp->operating_mode == OPERATING_MODE_FULL_VOICE;
+        fm_audio_rx_setup(&fm_rx_audio, fm_voice, fm_emphasis_on(fp->fm_rx_emphasis, fm_voice),
+                          fp->fm_deviation, FM_AUDIO_RATE_HZ);
+        fm_audio_rx(&fm_rx_audio, fm_audio_buf, fm_audio_buf, MAX_BINS / 2,
+                    fm_audio_carrier((const float *) fm_iq_buf, MAX_BINS / 2));
 
-        const float deemp_alpha = 0.192f;
-        for (int k = 0; k < MAX_BINS / 2; k++)
+        static unsigned fm_rx_clip_blocks;
+        if (++fm_rx_clip_blocks >= FM_RX_CLIP_REPORT_BLOCKS)
         {
-            fm_deemp_state += deemp_alpha * (fm_audio_buf[k] - fm_deemp_state);
-            fm_audio_buf[k] = fm_deemp_state;
+            size_t counted;
+            unsigned clipped;
+            float peak;
+            fm_rx_clip_blocks = 0;
+            fm_audio_rx_stats(&fm_rx_audio, &counted, &clipped, &peak);
+            if (clipped)
+                HLOGW(LOG_C, "FM RX: %u of %zu samples with a carrier clipped in %d s, peak %.2f of "
+                      "full scale (%.0f Hz deviation against fm_deviation %u%s)",
+                      clipped, counted, FM_RX_CLIP_REPORT_S, peak,
+                      peak / FM_RX_LEVEL_AT_DEVIATION * fm_rx_audio.deviation_hz,
+                      fm_rx_audio.deviation_hz, fm_rx_audio.emphasis ? ", de-emphasis on" : "");
         }
 
-        if (radio_h_dsp->profiles[radio_h_dsp->profile_active_idx].agc != AGC_OFF)
+        if (fp->agc != AGC_OFF)
             dsp_process_agc_float(fm_audio_buf);
 
-        limit_ff(fm_audio_buf, fm_audio_buf, MAX_BINS / 2, 0.95f);
+        /* the speaker's limiter is voice's: a modem gets what was sent, its
+         * peaks included (fm_audio clips only at the codec's full scale) */
+        if (fm_voice)
+            limit_ff(fm_audio_buf, fm_audio_buf, MAX_BINS / 2, 0.95f);
 
         int32_t *output_speaker_int = (int32_t *)output_speaker;
         int32_t *output_loopback_int = (int32_t *)output_loopback;
@@ -2962,17 +2999,16 @@ void dsp_process_tx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
         for (i = 0; i < block_size; i++)
             tx_float_buf[i] = (float) signal_input_f[i];
 
-        tx_dc_state = dcblock_ff(tx_float_buf, tx_float_out, block_size, 0.999f, tx_dc_state);
-
-        const float preemp_alpha = 0.13f;
-        for (i = 0; i < block_size; i++)
-        {
-            fm_preemp_state += preemp_alpha * (tx_float_out[i] - fm_preemp_state);
-            tx_float_out[i] = fm_preemp_state;
-        }
-
-        for (i = 0; i < block_size; i++)
-            tx_float_out[i] *= 0.104f;
+        /* A modem's full scale (TX_AUDIO_LIMIT on the loopback) or the mic's
+         * is the profile's peak deviation: flat with no limiter for data;
+         * pre-emphasis, 300 Hz-3 kHz and the deviation limiter for voice. */
+        radio_profile *fp = &radio_h_dsp->profiles[radio_h_dsp->profile_active_idx];
+        bool fm_voice = fp->operating_mode == OPERATING_MODE_FULL_VOICE;
+        double fm_full_scale = (input_is_48k_stereo || radio_h_dsp->tone_generation)
+                                   ? TX_AUDIO_LIMIT : 1.0;
+        fm_audio_tx_setup(&fm_tx_audio, fm_voice, fm_emphasis_on(fp->fm_tx_emphasis, fm_voice),
+                          fp->fm_deviation, FM_AUDIO_RATE_HZ, fm_full_scale);
+        fm_audio_tx(&fm_tx_audio, tx_float_buf, tx_float_out, block_size);
 
         static complexf fm_tx_iq[1024];
         fm_last_phase = fmmod_fc(tx_float_out, fm_tx_iq, block_size, fm_last_phase);
