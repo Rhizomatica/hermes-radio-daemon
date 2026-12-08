@@ -258,6 +258,172 @@ static void test_carrier(void)
     TEST_ASSERT_EQUAL_UINT_MESSAGE(0, clipped, "clipped");
 }
 
+/* M2M4 reads the channel's SNR within a dB, an FM carrier's included, and
+ * noise alone as no carrier. */
+static void test_snr_estimate(void)
+{
+    static complexf iq[BLOCK];
+    static const double snr[] = { 3, 6, 10, 15, 20 };
+    for (size_t k = 0; k < sizeof snr / sizeof snr[0]; k++)
+    {
+        double sum = 0.0;
+        const int reps = 40;
+        for (int rep = 0; rep < reps; rep++)
+        {
+            carrier_block(iq, snr[k]);
+            sum += fm_snr_db((const float *) iq, BLOCK);
+        }
+        TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(1.0, snr[k], sum / reps, "the SNR read");
+    }
+    carrier_block(iq, -200);
+    TEST_ASSERT_TRUE(fm_snr_db((const float *) iq, BLOCK) < 0.0);
+}
+
+/* Blocks of a station at snr_db (or noise, -200) through the squelch;
+ * returns whether it ended open, and the last block's output RMS for
+ * audio of 1.0 in. */
+static bool squelch_blocks(fm_squelch *q, double snr_db, int blocks, double *rms)
+{
+    static complexf iq[BLOCK];
+    static float audio[BLOCK];
+    bool open = false;
+    for (int b = 0; b < blocks; b++)
+    {
+        carrier_block(iq, snr_db);
+        for (int i = 0; i < BLOCK; i++)
+            audio[i] = 1.0f;
+        open = fm_squelch_run(q, (const float *) iq, audio, audio, BLOCK);
+    }
+    double e = 0.0;
+    for (int i = 0; i < BLOCK; i++)
+        e += audio[i] * audio[i];
+    *rms = sqrt(e / BLOCK);
+    return open;
+}
+
+/* Closed on noise (the audio muted), open on a station over the level
+ * (the audio through), held open by the hysteresis just under it, closed
+ * again only after the hang once the station goes. */
+static void test_squelch(void)
+{
+    fm_squelch q = { 0 };
+    double rms;
+    int block_ms_x100 = (int) (100000.0 * BLOCK / FS);  /* a block, in 1/100 ms */
+    int hang_blocks = (int) (FM_SQUELCH_HANG_S * 100000.0 / block_ms_x100);
+
+    fm_squelch_setup(&q, 10, 0.0, 2500, FS);
+    TEST_ASSERT_FALSE(squelch_blocks(&q, -200, 20, &rms));
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 0.0, rms);
+
+    TEST_ASSERT_TRUE_MESSAGE(squelch_blocks(&q, 15, 10, &rms), "a station 5 dB over the level");
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 1.0, rms);
+
+    TEST_ASSERT_TRUE_MESSAGE(squelch_blocks(&q, 9, 40, &rms), "1 dB under the level, within the hysteresis");
+
+    TEST_ASSERT_TRUE_MESSAGE(squelch_blocks(&q, -200, hang_blocks / 2, &rms), "within the hang");
+    TEST_ASSERT_FALSE_MESSAGE(squelch_blocks(&q, -200, hang_blocks + 10, &rms), "after the hang");
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, 0.0, rms);
+
+    /* a station under the level never opens it */
+    TEST_ASSERT_FALSE(squelch_blocks(&q, 6, 40, &rms));
+}
+
+/* The CTCSS tone takes FM_CTCSS_SHARE of the deviation, the voice the
+ * rest, so a full-scale mic never deviates past the peak; data never
+ * sends one, nor does a value out of the tones' range. */
+static void test_ctcss_tx(void)
+{
+    static float in[N], out[N];
+    fm_audio t = { 0 };
+    const double tone = 88.5;
+    fm_audio_tx_setup(&t, true, true, 5000, FS, MIC_FULL_SCALE);
+    fm_audio_tx_ctcss(&t, tone);
+    for (int i = 0; i < N; i++)
+        in[i] = (float) (MIC_FULL_SCALE * sin(2 * M_PI * 1000.0 * i / FS));
+    for (int i = 0; i < N; i += BLOCK)
+        fm_audio_tx(&t, in + i, out + i, BLOCK);
+
+    double ci = 0, cq = 0, peak = 0;
+    for (int i = SETTLE; i < N; i++)
+    {
+        ci += out[i] * cos(2 * M_PI * tone * i / FS);
+        cq += out[i] * sin(2 * M_PI * tone * i / FS);
+        if (fabs(out[i]) > peak)
+            peak = fabs(out[i]);
+    }
+    double tone_dev = 2 * sqrt(ci * ci + cq * cq) / (N - SETTLE) * FS / 2.0;
+    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(10.0, FM_CTCSS_SHARE * 5000, tone_dev, "the tone's deviation");
+    TEST_ASSERT_TRUE_MESSAGE(peak * FS / 2.0 <= 5000 * 1.02, "voice and tone within the peak deviation");
+
+    fm_audio d = { 0 };
+    fm_audio_tx_setup(&d, false, false, 2500, FS, DATA_FULL_SCALE);
+    fm_audio_tx_ctcss(&d, tone);
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, d.ctcss_hz);
+    fm_audio_tx_ctcss(&t, 885);
+    TEST_ASSERT_EQUAL_DOUBLE(0.0, t.ctcss_hz);
+}
+
+/* Seconds of a voice transmission (a 1 kHz tone, sent with tx_tone or
+ * none) received at snr_db, through the tone squelch set for rx_tone.
+ * Returns how long it took to open, or -1 if it never did; *open_end says
+ * whether it was open at the end. */
+static double ctcss_link(double tx_tone, double rx_tone, double snr_db, double seconds, bool *open_end)
+{
+    static float in[BLOCK], tx[BLOCK], disc[BLOCK], audio[BLOCK], temp[4 * BLOCK];
+    static complexf iq[BLOCK];
+    fm_audio t = { 0 };
+    fm_squelch q = { 0 };
+    fm_audio_tx_setup(&t, true, true, 5000, FS, MIC_FULL_SCALE);
+    fm_audio_tx_ctcss(&t, tx_tone);
+    fm_squelch_setup(&q, 0, rx_tone, 5000, FS);
+    float phase = 0;
+    complexf last = { 1, 0 };
+    double a = pow(10.0, snr_db / 20.0), sigma = sqrt(0.5), opened = -1;
+    int blocks = (int) (seconds * FS / BLOCK);
+    for (int b = 0; b < blocks; b++)
+    {
+        for (int i = 0; i < BLOCK; i++)
+            in[i] = (float) (0.5 * sin(2 * M_PI * 1000.0 * (b * BLOCK + i) / FS));
+        fm_audio_tx(&t, in, tx, BLOCK);
+        phase = fmmod_fc(tx, iq, BLOCK, phase);
+        for (int i = 0; i < BLOCK; i++)
+        {
+            iq[i].i = (float) (a * iq[i].i + sigma * gauss());
+            iq[i].q = (float) (a * iq[i].q + sigma * gauss());
+            audio[i] = 1.0f;
+        }
+        last = fmdemod_quadri_cf(iq, disc, BLOCK, temp, last);
+        if (fm_squelch_run(&q, (const float *) iq, disc, audio, BLOCK) && opened < 0)
+            opened = (double) (b + 1) * BLOCK / FS;
+    }
+    *open_end = q.open;
+    return opened;
+}
+
+/* The tone squelch opens on its tone within 0.6 s, a weak signal
+ * included, and never on the nearest standard tone, on no tone, or on
+ * noise alone. */
+static void test_ctcss_rx(void)
+{
+    bool open;
+    double t = ctcss_link(67.0, 67.0, 20, 2.0, &open);
+    TEST_ASSERT_TRUE_MESSAGE(open, "its tone");
+    TEST_ASSERT_TRUE_MESSAGE(t > 0 && t < 0.6, "open within 0.6 s");
+    TEST_ASSERT_TRUE_MESSAGE(ctcss_link(254.1, 254.1, 8, 2.0, &open) > 0 && open, "a weak signal");
+    static const double pairs[][2] = { { 69.3, 67.0 }, { 67.0, 69.3 }, { 250.3, 254.1 }, { 254.1, 250.3 },
+                                       { 156.7, 159.8 }, { 159.8, 162.2 } };
+    for (size_t k = 0; k < sizeof pairs / sizeof pairs[0]; k++)
+        for (int rep = 0; rep < 3; rep++)
+            TEST_ASSERT_TRUE_MESSAGE(ctcss_link(pairs[k][0], pairs[k][1], 20, 2.0, &open) < 0, "the nearest tone");
+    for (int rep = 0; rep < 5; rep++)
+    {
+        t = ctcss_link(67.0, 67.0, 12, 2.0, &open);
+        TEST_ASSERT_TRUE_MESSAGE(t > 0 && t < 0.6 && open, "its tone, again");
+    }
+    TEST_ASSERT_TRUE_MESSAGE(ctcss_link(0.0, 67.0, 20, 2.0, &open) < 0, "no tone");
+    TEST_ASSERT_TRUE_MESSAGE(ctcss_link(67.0, 67.0, -200, 2.0, &open) < 0, "noise alone");
+}
+
 static void test_deviation_defaults(void)
 {
     TEST_ASSERT_EQUAL_UINT(FM_DEVIATION_VOICE_DEFAULT_HZ, fm_audio_deviation(true, 0));
@@ -278,6 +444,10 @@ int main(void)
     RUN_TEST(test_data_emphasis_loss);
     RUN_TEST(test_rx_clip_stats);
     RUN_TEST(test_carrier);
+    RUN_TEST(test_snr_estimate);
+    RUN_TEST(test_squelch);
+    RUN_TEST(test_ctcss_tx);
+    RUN_TEST(test_ctcss_rx);
     RUN_TEST(test_deviation_defaults);
     return UNITY_END();
 }

@@ -39,6 +39,7 @@
 #include "beacon.h"
 #include "dsp/cessb.h"
 #include "dsp/rx_denoise.h"
+#include "dsp/fm_audio.h"
 #include "dsp/pskreporter.h"
 #include "dsp/js8_worker.h"
 
@@ -359,6 +360,22 @@ bool cfg_detect_backend(const char *cfg_radio, radio_backend_kind *backend_kind)
  * file: under DSTAR, a profile saved with digital_voice = 1 comes up in
  * D-STAR; under RADEV2, a profile in D-STAR because of digital voice
  * (dv_restore_mode set) comes up in its old mode with digital_voice = 1. */
+/* profileN:fm_ctcss_tx / fm_ctcss_rx: a tone in Hz (88.5), kept in tenths
+ * of a Hz; unset, 0 or out of the tones' range (a typo, 885): none. */
+static uint16_t ctcss_from_cfg(dictionary *ini, const char *key)
+{
+    double hz = iniparser_getdouble(ini, key, 0.0);
+    if (hz == 0.0)
+        return 0;
+    if (!fm_ctcss_valid(hz))
+    {
+        HLOGW(LOG_C, "%s = %g Hz is not a CTCSS tone (%.1f to %.1f Hz); no tone",
+              key, hz, FM_CTCSS_MIN_HZ, FM_CTCSS_MAX_HZ);
+        return 0;
+    }
+    return (uint16_t) lround(hz * 10.0);
+}
+
 /* profileN:fm_tx_emphasis / fm_rx_emphasis: ON or 1, OFF or 0; anything
  * else (unset) the profile kind's default. */
 static uint16_t fm_emphasis_from_cfg(const char *s)
@@ -1206,6 +1223,19 @@ bool init_config_user(radio *radio_h, const char *ini_name)
 
         snprintf(key, sizeof(key), "profile%d:fm_rx_emphasis", k);
         radio_h->profiles[k].fm_rx_emphasis = fm_emphasis_from_cfg(iniparser_getstring(ini, key, ""));
+
+        snprintf(key, sizeof(key), "profile%d:fm_squelch", k);
+        {
+            int sq = iniparser_getint(ini, key, 0);
+            radio_h->profiles[k].fm_squelch = sq <= 0 ? 0 :
+                sq < FM_SQUELCH_MIN_DB ? FM_SQUELCH_MIN_DB :
+                sq > FM_SQUELCH_MAX_DB ? FM_SQUELCH_MAX_DB : (uint16_t) sq;
+        }
+
+        snprintf(key, sizeof(key), "profile%d:fm_ctcss_tx", k);
+        radio_h->profiles[k].fm_ctcss_tx = ctcss_from_cfg(ini, key);
+        snprintf(key, sizeof(key), "profile%d:fm_ctcss_rx", k);
+        radio_h->profiles[k].fm_ctcss_rx = ctcss_from_cfg(ini, key);
 
         snprintf(key, sizeof(key), "profile%d:noise_reduction", k);
         s = iniparser_getstring(ini, key, "OFF");
