@@ -36,7 +36,7 @@ Mercury already runs:
 | MFSK | 98 | full (§4) | every station listening for calls | about 13 s |
 | MFSK500 | 98 | full | every station listening for calls | about 26 s |
 | DATAC15 | 30 | full | stations listening on that mode | about 3.7 s |
-| DATAC4, DATAC3, DATAC1, DATAC17, QAM16C2 | 54 to 1213 | full | stations listening on that mode | 3.1 to 6.7 s |
+| DATAC4, DATAC3, DATAC1, DATAC17, QAM16C2 | 54 to 1184 | full | stations listening on that mode | 3.1 to 6.7 s |
 
 - **Robustness:**
   - MFSK500 decodes 90 % of frames at −14.1 dB AWGN;
@@ -70,13 +70,14 @@ top 3 bits and a 5-bit extension.
   - `0` = compact beacon v1;
   - `1` = full beacon v1;
   - `2` = Mercury gateway beacon v1, sent by Mercury itself (below);
+  - `3` = Mercury station ID v1, sent by Mercury itself (below);
   - `31` = escape: the message type is in byte 1, for later one-frame types;
-  - `3` to `30` are reserved.
+  - `4` to `30` are reserved.
 - **Unknown values:** a receiver ignores a frame whose extension it doesn't
   know.
 
-So a compact v1 beacon starts with `0xE0`, a full v1 beacon with `0xE1`, and
-a gateway beacon with `0xE2`.
+So a compact v1 beacon starts with `0xE0`, a full v1 beacon with `0xE1`, a
+gateway beacon with `0xE2`, and a station ID with `0xE3`.
 
 **Layout 2, the gateway beacon.** Mercury itself sends it (opt-in, `[beacon]`
 in `mercury.ini`) every 15 minutes or so while it listens for calls. It
@@ -101,6 +102,34 @@ Mercury's `docs/GATEWAY-BEACON.md` defines it
 the services, [#760](https://github.com/Rhizomatica/mercury/pull/760)).
 It isn't a position beacon, so radiod's decoder rejects it (`BEACON_E_LAYOUT`)
 and §8 drops it, as for any layout it doesn't know.
+
+**Layout 3, the station ID.** Mercury itself sends it, as its regulatory
+identification. It says "this station is X" and nothing more: no position, no
+services. It is one 14-byte frame on the control mode, never encrypted:
+
+```
+ offset  size  field
+   0       1   header 0xE3
+   1      13   callsign, 7-bit ASCII, NUL-padded
+```
+
+- **The callsign:** 1 to 13 characters of `A-Z`, `0-9`, `-` (the SSID) and
+  `/` (a portable prefix or suffix); a sender upper-cases lower case. Plain
+  ASCII, so that the frame identifies the station in a digital code the
+  regulations accept (47 CFR 97.119(b)(3) and 97.309(a)). A longer callsign
+  can't be sent.
+- **Validation:** a receiver accepts the frame only if the 13 bytes are 1 to
+  13 characters of that alphabet followed only by NULs. That stops a corrupt
+  or foreign frame from naming a station.
+- **When it is sent:** not yet. Mercury builds and parses the frame, and a
+  later switch, `[arq] station_id = disabled | allow | always_on` (default
+  `disabled`), will send it. There is no CW identification.
+
+Mercury's `modem/station_id.c` (`station_id_build`, `station_id_parse`) is the
+reference code
+([Rhizomatica/mercury#759](https://github.com/Rhizomatica/mercury/pull/759)).
+It isn't a position beacon either, so radiod's decoder rejects it
+(`BEACON_E_LAYOUT`) and §8 drops it.
 
 ## 3. Compact layout (14 bytes)
 
