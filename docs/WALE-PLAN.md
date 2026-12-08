@@ -143,7 +143,7 @@ Each phase is measured before the next.
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0 | **The specification, clean.** Our 141D PDF has scanned pages: the tables (TLC, capture probe, Walsh, the Deep scrambler's start, Fast's known block and scrambler polynomial) come only through OCR, which garbles them. Type them in by hand from the page images, cross-check against Johnson's book, and write them as C tables with their sources. | every table checked twice, by two different readings |
+| 0 | **The specification, clean.** Our 141D PDF has scanned pages: the tables (TLC, capture probe, Walsh, the Deep scrambler's start, Fast's known block and scrambler polynomial) come only through OCR, which garbles them. Type them in by hand from the page images, cross-check against Johnson's book, and write them as C tables with their sources. | every table checked twice, by two different readings. **Done** 2026-12-08: §9 |
 | 1 | **TX and blocks, both waveforms:** CRC, encoder, interleaver, Walsh, both scramblers, modulator, both preambles, Fast's framing, capture probe. Unit tests per block (CRC against STANAG 5066's code; encoder against the polynomials). | a PDU on air at the right length and spectrum, checked on the Airspy |
 | 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5) |
 | 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it |
@@ -184,3 +184,52 @@ the only real proof of interoperability.
 - E. E. Johnson, *Wideband ALE — the next generation of HF*, HF'16, 2016; and *Third-generation
   and wideband HF radio communications* (book).
 - STANAG 5066 Ed. 3 (the CRC).
+
+## 9. Phase 0: the tables
+
+The tables are in `modem/wale_tables.c` and `modem/wale_tables.h`, with the page each comes
+from. `tests/modem/test_wale_tables` checks them.
+
+**How they were read.** In the standard's Appendix G, printed pages 304–306 and 309–312 are
+scanned images, as are Figures G-7 and G-10; pages 307 and 308 (the Deep preamble, the Deep
+scrambler's 159-bit start) are text. Each table on a scan was read twice:
+- by eye, from a 400 dpi render;
+- by OCR (tesseract), from the same render.
+
+The two readings differed only where the OCR read a 7 as 1, a 0 or a 5 as 9, or ran digits
+together. Every difference was settled on a zoomed crop, and each time the crop agreed with the
+reading by eye. Johnson's book (2013) predates WALE and has none of these tables.
+
+**What the structure confirms.** Where a table follows a rule, the test checks it against the
+rule as well:
+- **Table G-IX** (Deep data Walsh): row *q*, chip *j* is 4 when *q* AND *j* has odd parity.
+  That is the 16 × 16 Sylvester–Hadamard matrix.
+- **Table G-VIII** (preamble Walsh): the normal sets are the first 4 chips of G-IX rows 0–3,
+  and the exceptional sets the first 8 chips of rows 4–7. All eight are orthogonal over 32 chips.
+- **Fast WALE's probe K:** the 4 × 4 Frank sequence (symbol 2*rc* mod 8), whose periodic
+  autocorrelation is zero off the peak.
+- **Preambles:** Fast's fixed di-bits {3, 3, 1, 2, 0} are Deep's last five.
+- **Lengths and timings:** 240 ms and 120 ms preambles; a Fast frame of 576 symbols.
+- **Interleaver:** (25 *n*) mod 192 is a permutation.
+- **Fast scrambler:** x⁹ + x⁴ + 1, as drawn in Figure G-10, has period 511.
+
+**What only the readings support:**
+- TLC (256 symbols), the capture probe (96) and the preamble scrambler nScramble (32) have no
+  structure to check against. None of them is a run of the Deep scrambler's output.
+- In TLC, symbols 1 and 7 are rare (16 and 18 of 256, against 34–40 for the others). Both
+  readings agree on every one, so this seems to be by design.
+
+**What the standard leaves open** (to settle in phase 1 by the most natural reading, then by a
+peer in phase 4):
+1. **Fast scrambler bit order.** Figure G-10 takes the symbol from x², x¹ and x⁰, but doesn't
+   say which is the MSB. We read x² as the MSB, in the order drawn.
+2. **Fast scrambler reset.** It "shall be initialized to 1 at the start of each data frame".
+   We read a frame as one PDU's K U K U K (Figure G-9), not each 96-symbol block. How several
+   PDUs in one Fast transmission share their K blocks is not drawn.
+3. **CRC bit order.** The register method, preset and inversion are given, and so is where the
+   CRC's bits go. It doesn't say in which order the 80 PDU bits enter the register. The natural
+   reading is in the order they are sent (LSB of each octet first, G.5.2).
+4. **Encoder taps.** T1 and T2 are given as polynomials, so their direction depends on the
+   figure. Figure G-7 feeds the input into the x⁸ cell, so x*ᵏ* is the input delayed 8 − *k*.
+   The masks are written that way.
+
