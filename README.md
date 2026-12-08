@@ -567,6 +567,11 @@ digital_voice = 0
 ;fm_deviation = 5000
 ;fm_tx_emphasis = ON
 ;fm_rx_emphasis = ON
+; voice squelch, opens at 10 dB SNR (unset: always open); CTCSS tone
+; sent, and the tone the squelch wants (unset: none)
+;fm_squelch = 10
+;fm_ctcss_tx = 88.5
+;fm_ctcss_rx = 88.5
 enable_knob_volume = 1
 enable_knob_frequency = 1
 enable_ptt = 1
@@ -640,6 +645,9 @@ enable_ptt = 1
 | `fm_deviation` | Hz, 500-8000 | FM peak deviation at full scale; unset: 5000 for voice, 2500 for data (sBitx) |
 | `fm_tx_emphasis` | `ON`, `OFF` | FM 750 µs TX pre-emphasis; unset: on for voice, off for data (sBitx) |
 | `fm_rx_emphasis` | `ON`, `OFF` | FM 750 µs RX de-emphasis; unset: on for voice, off for data (sBitx) |
+| `fm_squelch` | dB, 1-30 | FM voice squelch: opens at this signal-to-noise ratio in the RX filter; unset or 0: none. Voice profiles only (sBitx) |
+| `fm_ctcss_tx` | Hz, 67.0-254.1 | FM CTCSS tone sent with the voice (a repeater's access tone); unset or 0: none. Voice profiles only (sBitx) |
+| `fm_ctcss_rx` | Hz, 67.0-254.1 | FM tone squelch: the speaker opens only on this CTCSS tone; unset or 0: none. Voice profiles only (sBitx) |
 | `noise_reduction` | `OFF`, `ON` | libspecbleach adaptive spectral denoiser on the received audio, on every backend: what the browser, the websocket stream and the speaker play, on a voice profile (`operating_mode = 0`) in USB, LSB, AM, FM and CW (the modem's profile is never denoised, and the digital-mode decoders get the audio as it is); `core.ini`'s `rx_noise_reduction_db` and `rx_noise_reduction_strength` set how much |
 | `digital_voice` | `0`, `1` | Digital voice, in the codec `main:digital_voice_codec` selects |
 | `dv_restore_mode` | a `mode` | Mode D-STAR digital voice returns to when switched off (kept by the daemon) |
@@ -733,10 +741,31 @@ Uses csdr `fmdemod_quadri_cf` and `fmmod_fc`, with the audio chains of
   two sBitx with both on are flat but 10.7 dB down.
 - **RX**: IFFT IQ → discriminator → de-emphasis (if on) → band filters → the
   profile's deviation read at half of full scale → AGC (if on) → limiter
-  (voice only) → output. No squelch: a modem needs the noise. The output
+  (voice only) → squelch and tone squelch (voice only, if set) → output. The output
   clips at full scale, twice the profile's deviation. When it does on a
   carrier (noise alone always clips), the log says so at most every 5 s,
   with the far end's peak deviation.
+- **Squelch** (`fm_squelch`, voice profiles only: a modem needs the noise):
+  opens when the signal-to-noise ratio in the RX filter (`bpf_low` to
+  `bpf_high`) reaches the level in dB. The ratio comes from the IQ's second
+  and fourth moments (the M2M4 estimator for a constant envelope) averaged
+  over 30 ms, so it does not depend on the RX gain or the AGC, and noise alone
+  reads below 0 dB. It closes 2 dB under the level, after 150 ms, so a fade
+  between syllables does not chop, and fades in and out over 5 ms. 6-10 dB
+  suits most channels; a narrower filter reads higher for the same station.
+- **CTCSS** (`fm_ctcss_tx`, `fm_ctcss_rx`, voice profiles only: a modem's
+  band reaches down into the tones'): the standard tones, 67.0 to 254.1 Hz;
+  a value outside that range (885 for 88.5) is logged and ignored. The tone
+  sent takes 15 % of the peak deviation (750 Hz of 5 kHz) and the voice the
+  rest, so the sum never deviates past the peak; the receive 300 Hz
+  high-pass keeps it off the speaker. The tone squelch reads the
+  discriminator mixed down by the tone through a 1.5 Hz low-pass, and opens
+  when the tone is there at half the level we send or more, within 1 Hz of
+  its frequency, for 150 ms on end: about half a second into a
+  transmission, the time it takes to tell the nearest tones (67.0 and
+  69.3 Hz) apart. It also wants a carrier at 6 dB SNR at least, since noise
+  narrowed to 1.5 Hz reads as a slow tone; with `fm_squelch` set too, both
+  must hold.
 - **TX**: input → pre-emphasis (if on) → band filters → limiter (voice only)
   → deviation → fmmod → FFT → rotate → IFFT → DAC.
 - The RF channel is ±`bpf_high`; keep it at or above deviation + 3.5 kHz

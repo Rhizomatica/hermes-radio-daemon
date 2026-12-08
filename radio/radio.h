@@ -388,6 +388,13 @@ typedef struct {
     _Atomic uint32_t fm_deviation;
     _Atomic uint16_t fm_tx_emphasis;
     _Atomic uint16_t fm_rx_emphasis;
+    /* FM voice squelch: opens at this SNR in dB (FM_SQUELCH_MIN_DB..MAX_DB,
+     * fm_audio.h), 0 for none. Voice profiles only. */
+    _Atomic uint16_t fm_squelch;
+    /* FM CTCSS, voice profiles only: the tone sent and the tone the
+     * squelch wants, in tenths of a Hz (885 for 88.5 Hz), 0 for none. */
+    _Atomic uint16_t fm_ctcss_tx;
+    _Atomic uint16_t fm_ctcss_rx;
     _Atomic uint16_t noise_reduction;        /* NOISE_REDUCTION_* */
 
     _Atomic bool digital_voice;

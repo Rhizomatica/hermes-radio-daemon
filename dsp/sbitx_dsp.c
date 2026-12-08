@@ -307,6 +307,7 @@ static bool tx_comp_init_done = false;
 static float fm_last_phase = 0.0f;
 /* The FM audio chains (fm_audio.h), set up from the profile each block. */
 static fm_audio fm_rx_audio;
+static fm_squelch fm_rx_squelch;
 static fm_audio fm_tx_audio;
 static complexf fm_last_iq = {0.0f, 0.0f};
 static float *fm_demod_temp = NULL;
@@ -1722,6 +1723,17 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
          * the profile's deviation reads FM_RX_LEVEL_AT_DEVIATION. */
         radio_profile *fp = &radio_h_dsp->profiles[radio_h_dsp->profile_active_idx];
         bool fm_voice = fp->operating_mode == OPERATING_MODE_FULL_VOICE;
+
+        /* the voice squelch, on the channel's SNR and the CTCSS tone
+         * (fm_audio.h), reads the discriminator before its filters; never
+         * for a modem, which needs the noise */
+        uint16_t sq = fp->fm_squelch, ctcss = fp->fm_ctcss_rx;
+        bool fm_squelched = fm_voice && (sq || ctcss);
+        static float fm_disc_buf[MAX_BINS / 2];
+        if (fm_squelched)
+            memcpy(fm_disc_buf, fm_audio_buf, sizeof(fm_disc_buf));
+        else
+            fm_rx_squelch.rate = 0;   /* set up afresh, closed, when it is next used */
         fm_audio_rx_setup(&fm_rx_audio, fm_voice, fm_emphasis_on(fp->fm_rx_emphasis, fm_voice),
                           fp->fm_deviation, FM_AUDIO_RATE_HZ);
         fm_audio_rx(&fm_rx_audio, fm_audio_buf, fm_audio_buf, MAX_BINS / 2,
@@ -1745,6 +1757,17 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
 
         if (fp->agc != AGC_OFF)
             dsp_process_agc_float(fm_audio_buf);
+
+        if (fm_squelched)
+        {
+            bool was_open = fm_rx_squelch.open;
+            fm_squelch_setup(&fm_rx_squelch, sq, ctcss / 10.0, fm_rx_audio.deviation_hz, FM_AUDIO_RATE_HZ);
+            if (fm_squelch_run(&fm_rx_squelch, (const float *) fm_iq_buf, fm_disc_buf,
+                               fm_audio_buf, MAX_BINS / 2) != was_open)
+                HLOGD(LOG_C, "FM squelch %s: %.1f dB SNR, tone %.0f Hz of deviation (%+.2f Hz off)",
+                      fm_rx_squelch.open ? "open" : "closed", fm_rx_squelch.snr_db,
+                      fm_rx_squelch.tone_hz, fm_rx_squelch.offset_hz);
+        }
 
         /* the speaker's limiter is voice's: a modem gets what was sent, its
          * peaks included (fm_audio clips only at the codec's full scale) */
@@ -3008,6 +3031,7 @@ void dsp_process_tx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
                                    ? TX_AUDIO_LIMIT : 1.0;
         fm_audio_tx_setup(&fm_tx_audio, fm_voice, fm_emphasis_on(fp->fm_tx_emphasis, fm_voice),
                           fp->fm_deviation, FM_AUDIO_RATE_HZ, fm_full_scale);
+        fm_audio_tx_ctcss(&fm_tx_audio, fp->fm_ctcss_tx / 10.0);
         fm_audio_tx(&fm_tx_audio, tx_float_buf, tx_float_out, block_size);
 
         static complexf fm_tx_iq[1024];
