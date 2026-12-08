@@ -144,7 +144,7 @@ Each phase is measured before the next.
 | Phase | Work | Done when |
 |---|---|---|
 | 0 | **The specification, clean.** Our 141D PDF has scanned pages: the tables (TLC, capture probe, Walsh, the Deep scrambler's start, Fast's known block and scrambler polynomial) come only through OCR, which garbles them. Type them in by hand from the page images, cross-check against Johnson's book, and write them as C tables with their sources. | every table checked twice, by two different readings. **Done** 2026-12-08: §9 |
-| 1 | **TX and blocks, both waveforms:** CRC, encoder, interleaver, Walsh, both scramblers, modulator, both preambles, Fast's framing, capture probe. Unit tests per block (CRC against STANAG 5066's code; encoder against the polynomials). | a PDU on air at the right length and spectrum, checked on the Airspy |
+| 1 | **TX and blocks, both waveforms:** CRC, encoder, interleaver, Walsh, both scramblers, modulator, both preambles, Fast's framing, capture probe. Unit tests per block (CRC against STANAG 5066's code; encoder against the polynomials). | a PDU on air at the right length and spectrum, checked on the Airspy. **Done** 2026-12-08: on air between two sBitx (§10) |
 | 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5) |
 | 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it |
 | 4 | **A peer.** A WALE-capable radio (Falcon III, Collins) to call and be called by, or recordings of real WALE calls to decode. | linked with a radio we didn't write |
@@ -232,4 +232,56 @@ peer in phase 4):
 4. **Encoder taps.** T1 and T2 are given as polynomials, so their direction depends on the
    figure. Figure G-7 feeds the input into the x⁸ cell, so x*ᵏ* is the input delayed 8 − *k*.
    The masks are written that way.
+
+## 10. Phase 1: the transmit chain
+
+`modem/wale_tx.c` covers every block from a PDU's octets to the audio:
+- the PDU's bits and its CRC;
+- the tail-biting code and the interleaver;
+- both preambles;
+- Deep's Walsh data with the 159-bit scrambler;
+- Fast's U K U K data with its own scrambler;
+- capture probe and TLC blocks;
+- the 8PSK modulator: RRC with 0.35 roll-off, 1800 Hz, 48 kHz.
+
+`wale_tx_symbols` puts a whole transmission together. `wale_tool gen` writes one as raw audio,
+at 48 kHz or 8 kHz, for playing through a radio.
+
+`tests/modem/test_wale_tx` undoes each block:
+- **CRC:** sent MSB first, with a fixed residue over the 96 bits; any single flipped bit is caught.
+- **Encoder:** equal to the circular code, pair *n* having bit (*n* + 8) mod 96 the newest.
+- **Preambles:** descrambled and matched back to their di-bits. Fast's fixed part is the end of
+  Deep's, symbol for symbol.
+- **Data:** Deep descrambled and Walsh-correlated back to the interleaved bits across two PDUs;
+  Fast back to its bits.
+- **Modulator:** a matched filter recovers every symbol's phase within 3°. The power outside
+  1800 ± 1720 Hz is under −30 dB (measured: −47 dB).
+
+**Measured:**
+- **Air time:** with two capture probe blocks, a one-PDU call is 1.61 s in Deep and 0.33 s in Fast.
+- **Level:** the audio peaks 6.3–6.6 dB over its RMS, more than random 8PSK, because the Walsh
+  chips are 0 and 4 only. `WALE_TX_LEVEL` is 0.5, so a call peaks at about 0.75.
+
+**Readings taken** (the open points of §9, as coded):
+- the Fast scrambler's x² is the MSB, and it restarts with each PDU;
+- the CRC runs over the bits in the order they are sent;
+- several Fast PDUs share their K blocks (K U K U K U K U K);
+- the M di-bit is set when more than one PDU follows.
+
+**On air (2026-12-08).** Two sBitx on dummy loads, 7.050 MHz USB, data profile, 20 %. The
+sender played a Deep and a Fast call (`wale_tool gen`, two capture probe blocks, one PDU each)
+into radiod's loopback. The receiver recorded its speaker output. An offline analysis found each
+call by correlation and followed it in 0.1 s pieces (timing, phase and gain from the known
+symbols), standing in for the phase 2 receiver.
+- **Length:** 1.600 s and 0.320 s of symbols, 2.306 s apart, as sent. Offset −3 Hz, no
+  measurable clock drift.
+- **Spectrum:** centred on 1800 Hz, flat across the band, nothing above 3.6 kHz.
+- **Symbols:** the link was 15.6 dB SNR. With 0–3500 Hz filters on both radios, the received
+  symbols came out at 15.5 dB, with 2 of 3840 (Deep) and 2 of 768 (Fast) in error: only the link's
+  own noise.
+- **Filters:** with the data profile's default 0–3100 Hz, the received symbols came out at 13.1 dB
+  and 1 % of symbols were in error. The filter cuts the top of WALE's 180–3420 Hz band. A WALE
+  profile needs `bpf_high` of at least 3450 Hz (phase 3).
+
+The Airspy was not needed: the receiving radio did the check.
 

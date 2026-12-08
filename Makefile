@@ -225,6 +225,11 @@ endif
 ale_tool: utils/ale_tool.c modem/ale_engine.h $(ALE_OBJS)
 	$(CC) $(CFLAGS) -Imodem utils/ale_tool.c $(ALE_OBJS) -o ale_tool -lstdc++ -lm
 
+# WALE transmissions offline (utils/wale_tool.c): not installed.
+all: wale_tool
+wale_tool: utils/wale_tool.c modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
+	$(CC) $(CFLAGS) -Imodem utils/wale_tool.c modem/wale_tx.c modem/wale_tables.c -o wale_tool -lm
+
 # ── Go API layer (api), linked in as a C archive ──────
 # The /api/v2 REST API and the hermes.v1 websocket: radiod's C server owns
 # the sockets and calls the Go handlers (docs/API-WRITERS.md).  Built when
@@ -410,7 +415,7 @@ install: radio_daemon radio_client dec_beacon
 
 # ── clean ───────────────────────────────────────────────────────
 clean:
-	rm -f radio_daemon radio_client dec_beacon ale_tool ws_client dstar_crypt_sim rade_crypt_sim \
+	rm -f radio_daemon radio_client dec_beacon ale_tool wale_tool ws_client dstar_crypt_sim rade_crypt_sim \
 	      utils/dstar_crypt_sim.[od] utils/rade_crypt_sim.[od] utils/hf_channel.[od] \
 	      $(DAEMON_OBJS) $(DAEMON_OBJS:.o=.d) $(TEST_BINS) tests/modem/dec_beacon_t $(TEST_STAMP) \
 	      $(GO_API_LIB) $(GO_API_DIR)/libhermes_api.h .radiod_version

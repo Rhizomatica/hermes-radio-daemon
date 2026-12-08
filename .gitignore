@@ -72,6 +72,7 @@ dkms.conf
 /dec_beacon
 /radio_client
 /ale_tool
+/wale_tool
 /ws_client
 /dstar_crypt_sim
 /rade_crypt_sim
