@@ -193,15 +193,15 @@ BCAST_TEST_FLAGS = -I$(MERCURY_DIR)/datalink_broadcast
 tests/modem/test_bcast_link: tests/modem/test_bcast_link.c modem/bcast_link.c modem/bcast_link.h \
                              modem/beacon.c modem/beacon.h $(MERCURY_LIBS)
 	$(CC) $(TEST_CFLAGS) $(BCAST_TEST_FLAGS) $< modem/bcast_link.c modem/beacon.c $(UNITY_SRC) \
-	      $(HERMES_LOG_SRC) $(MERCURY_LIBS) -o $@ -lpthread -lm
+	      $(HERMES_LOG_SRC) $(MERCURY_LIBS) $(MERCURY_LDFLAGS) -o $@ -lpthread -lm
 tests/modem/test_bcast_host: tests/modem/test_bcast_host.c modem/bcast_link.c modem/bcast_link.h \
                              $(MERCURY_LIBS)
 	$(CC) $(TEST_CFLAGS) $(BCAST_TEST_FLAGS) $< modem/bcast_link.c $(UNITY_SRC) \
-	      $(HERMES_LOG_SRC) $(MERCURY_LIBS) -o $@ -lpthread -lm
+	      $(HERMES_LOG_SRC) $(MERCURY_LIBS) $(MERCURY_LDFLAGS) -o $@ -lpthread -lm
 tests/modem/test_bcast_spool: tests/modem/test_bcast_spool.c modem/bcast_spool.c modem/bcast_spool.h \
                               modem/bcast_link.c modem/bcast_link.h $(MERCURY_LIBS)
 	$(CC) $(TEST_CFLAGS) $(BCAST_TEST_FLAGS) $< modem/bcast_spool.c modem/bcast_link.c $(UNITY_SRC) \
-	      $(HERMES_LOG_SRC) $(MERCURY_LIBS) -o $@ -lpthread -lm
+	      $(HERMES_LOG_SRC) $(MERCURY_LIBS) $(MERCURY_LDFLAGS) -o $@ -lpthread -lm
 tests/modem/test_beacon_tx: tests/modem/test_beacon_tx.c modem/beacon_tx.c modem/beacon_tx.h \
                             modem/beacon.c modem/beacon.h dsp/digi_log.c dsp/digi_log.h \
                             gps/gps_track.c gps/gps_track.h
