@@ -1732,6 +1732,8 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
         static float fm_disc_buf[MAX_BINS / 2];
         if (fm_squelched)
             memcpy(fm_disc_buf, fm_audio_buf, sizeof(fm_disc_buf));
+        else
+            fm_rx_squelch.rate = 0;   /* set up afresh, closed, when it is next used */
         fm_audio_rx_setup(&fm_rx_audio, fm_voice, fm_emphasis_on(fp->fm_rx_emphasis, fm_voice),
                           fp->fm_deviation, FM_AUDIO_RATE_HZ);
         fm_audio_rx(&fm_rx_audio, fm_audio_buf, fm_audio_buf, MAX_BINS / 2,

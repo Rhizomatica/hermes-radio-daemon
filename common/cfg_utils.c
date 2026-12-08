@@ -356,10 +356,6 @@ bool cfg_detect_backend(const char *cfg_radio, radio_backend_kind *backend_kind)
     return true;
 }
 
-/* Digital voice survives a change of main:digital_voice_codec made in the
- * file: under DSTAR, a profile saved with digital_voice = 1 comes up in
- * D-STAR; under RADEV2, a profile in D-STAR because of digital voice
- * (dv_restore_mode set) comes up in its old mode with digital_voice = 1. */
 /* profileN:fm_ctcss_tx / fm_ctcss_rx: a tone in Hz (88.5), kept in tenths
  * of a Hz; unset, 0 or out of the tones' range (a typo, 885): none. */
 static uint16_t ctcss_from_cfg(dictionary *ini, const char *key)
@@ -387,6 +383,10 @@ static uint16_t fm_emphasis_from_cfg(const char *s)
     return FM_EMPHASIS_DEFAULT;
 }
 
+/* Digital voice survives a change of main:digital_voice_codec made in the
+ * file: under DSTAR, a profile saved with digital_voice = 1 comes up in
+ * D-STAR; under RADEV2, a profile in D-STAR because of digital voice
+ * (dv_restore_mode set) comes up in its old mode with digital_voice = 1. */
 static void cfg_carry_digital_voice(radio *radio_h)
 {
     for (uint32_t k = 0; k < radio_h->profiles_count; k++)
