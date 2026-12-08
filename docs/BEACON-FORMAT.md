@@ -81,7 +81,7 @@ a gateway beacon with `0xE2`.
 **Layout 2, the gateway beacon.** Mercury itself sends it (opt-in, `[beacon]`
 in `mercury.ini`) every 15 minutes or so while it listens for calls. It
 carries the gateway's callsign, the dial frequency it listens on, its 4-character
-grid and its bandwidth, in one 14-byte frame on DATAC16:
+grid, its bandwidth and the services it offers, in one 14-byte frame on DATAC16:
 
 ```
  offset  size  field
@@ -91,11 +91,14 @@ grid and its bandwidth, in one 14-byte frame on DATAC16:
   11       2   grid: ((F1*18 + F2)*10 + D1)*10 + D2, plus 1, little-endian;
                0 = none
   13       1   bits 0-1: bandwidth (1 = 500, 2 = 2300, 3 = 2750 Hz, 0 =
-               unknown); bits 2-7: zero
+               unknown); bits 2-7: services, any number set (2 = Winlink
+               RMS, 3 = Winlink P2P, 4 = BBS, 5 = HERMES/UUCP, 6 = chat,
+               7 = other); all zero = not said
 ```
 
 Mercury's `docs/GATEWAY-BEACON.md` defines it
-([Rhizomatica/mercury#733](https://github.com/Rhizomatica/mercury/pull/733)).
+([Rhizomatica/mercury#733](https://github.com/Rhizomatica/mercury/pull/733);
+the services, [#760](https://github.com/Rhizomatica/mercury/pull/760)).
 It isn't a position beacon, so radiod's decoder rejects it (`BEACON_E_LAYOUT`)
 and §8 drops it, as for any layout it doesn't know.
 
