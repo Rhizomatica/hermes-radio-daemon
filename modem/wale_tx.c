@@ -298,21 +298,17 @@ size_t wale_modulate(const uint8_t *sym, size_t n, float *out, size_t max)
     if (len == 0 || len > max)
         return 0;
 
-    /* the taps, scaled so the shaped signal's mean power is 1 */
-    static double taps[WALE_RRC_TAPS];
-    static bool have_taps;
-    if (!have_taps)
+    /* the taps, scaled so the shaped signal's mean power is 1; built on
+     * each call (321 of them, nothing beside a transmission) so callers on
+     * any thread share no state */
+    double taps[WALE_RRC_TAPS], e = 0.0;
+    for (int k = 0; k < WALE_RRC_TAPS; k++)
     {
-        double e = 0.0;
-        for (int k = 0; k < WALE_RRC_TAPS; k++)
-        {
-            taps[k] = rrc((double) (k - WALE_RRC_SPAN * WALE_TX_SPS) / WALE_TX_SPS, WALE_RRC_ROLLOFF);
-            e += taps[k] * taps[k];
-        }
-        for (int k = 0; k < WALE_RRC_TAPS; k++)
-            taps[k] *= sqrt(WALE_TX_SPS / e);
-        have_taps = true;
+        taps[k] = rrc((double) (k - WALE_RRC_SPAN * WALE_TX_SPS) / WALE_TX_SPS, WALE_RRC_ROLLOFF);
+        e += taps[k] * taps[k];
     }
+    for (int k = 0; k < WALE_RRC_TAPS; k++)
+        taps[k] *= sqrt(WALE_TX_SPS / e);
 
     double w = 2.0 * M_PI * WALE_SUBCARRIER_HZ / WALE_TX_RATE;
     for (size_t i = 0; i < len; i++)
