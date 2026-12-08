@@ -88,8 +88,12 @@ backend = one new file with a vtable.
 ```bash
 apt-get install libhamlib-dev libiniparser-dev libasound2-dev libfftw3-dev \
                 libssl-dev libi2c-dev csdr libspecbleach-dev \
-                libsndfile1-dev meson ninja-build pkg-config
+                libsndfile1-dev libsodium-dev meson ninja-build pkg-config
 ```
+
+`libsodium-dev` gives the linked-in Mercury its session encryption (Mercury
+1.9.27 and later). Without it Mercury builds without encryption, and the
+daemon links as before.
 
 `libfftw3-dev` includes the single-precision `fftw3f` library. `csdr` (the
 library and its headers in `/usr/include/csdr/`) comes from the HERMES

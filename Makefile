@@ -166,6 +166,11 @@ MERCURY_DIR  ?= vendor/mercury
 HAVE_MERCURY ?= $(if $(wildcard $(MERCURY_DIR)/host/mercury_host.h),1,0)
 ifeq ($(HAVE_MERCURY),1)
 MERCURY_LIBS ?= $(MERCURY_DIR)/libmercury_host.a $(MERCURY_DIR)/modem/freedv/libfreedvdata.a
+# What Mercury's archive needs on the link line beyond its own archives:
+# -lsodium where Mercury found libsodium and built its session encryption
+# in (its config.mk, ARQ_CRYPTO), nothing otherwise. Mercury answers it
+# (make host-ldflags), so the two builds never disagree.
+MERCURY_LDFLAGS := $(shell $(MAKE) -s --no-print-directory -C $(MERCURY_DIR) host-ldflags MERCURY_HOST=daemon)
 CFLAGS          += -DHAVE_MERCURY=1
 DAEMON_TOP_OBJS += modem/mercury_link.o
 modem/mercury_link.o: EXTRA_CPPFLAGS += -I$(MERCURY_DIR)/host
@@ -286,7 +291,7 @@ DAEMON_OBJS = $(DAEMON_TOP_OBJS) $(SBITX_OBJS)
 # Mercury's archives after the daemon's objects: they use its hermes_shm.
 DAEMON_LIBS = $(if $(filter 1,$(HAVE_MERCURY)),$(MERCURY_LIBS)) $(if $(filter 1,$(HAVE_GO_API)),$(GO_API_LIB))
 radio_daemon: $(DAEMON_OBJS) $(DAEMON_LIBS)
-	$(CC) -o radio_daemon $(DAEMON_OBJS) $(DAEMON_LIBS) $(LDFLAGS)
+	$(CC) -o radio_daemon $(DAEMON_OBJS) $(DAEMON_LIBS) $(MERCURY_LDFLAGS) $(LDFLAGS)
 
 # A library linked into the daemon must not define a global the daemon also
 # defines, nor one of the shared-library symbols it uses: neither is a link
@@ -303,7 +308,7 @@ HERMES_SHM_FILES = ring_buffer_posix.c ring_buffer_posix.h shm_posix.c shm_posix
 # and, with mercury, links mercury's hermes_log.o, so the copies must match.
 HERMES_LOG_FILES = hermes_log.c hermes_log.h
 check-symbols: $(DAEMON_OBJS) $(DAEMON_LIBS)
-	utils/check_symbols.sh "$(DAEMON_OBJS)" "$(LDFLAGS)" $(MERCURY_LIBS) \
+	utils/check_symbols.sh "$(DAEMON_OBJS)" "$(MERCURY_LDFLAGS) $(LDFLAGS)" $(MERCURY_LIBS) \
 	    $(if $(filter 1,$(HAVE_GO_API)),$(GO_API_LIB))
 ifeq ($(HAVE_MERCURY),1)
 	@for f in $(HERMES_SHM_FILES); do \
