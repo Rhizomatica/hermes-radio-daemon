@@ -721,6 +721,32 @@ func (binding) BeaconStations() []BeaconStation {
 	return out
 }
 
+// beaconGatewaysMax is BEACON_GATEWAYS_MAX (modem/beacon_tx.h).
+const beaconGatewaysMax = 128
+
+// beaconServiceMax is BEACON_SERVICE_MAX (modem/beacon.h).
+const beaconServiceMax = 63
+
+func (binding) BeaconGateways() []BeaconGateway {
+	var gw [beaconGatewaysMax]C.radiod_api_beacon_gateway
+	n := int(C.radiod_api_beacon_gateways(&gw[0], C.int(len(gw))))
+	out := make([]BeaconGateway, 0, n)
+	for i := 0; i < n; i++ {
+		g := gw[i]
+		svc := []int{}
+		for c := 1; c <= beaconServiceMax; c++ {
+			if uint64(g.services)&(1<<uint(c)) != 0 {
+				svc = append(svc, c)
+			}
+		}
+		out = append(out, BeaconGateway{
+			Callsign: cstr(g.callsign[:]), FrequencyHz: uint32(g.frequency_hz), Grid: cstr(g.grid[:]),
+			BandwidthHz: int(g.bandwidth_hz), Services: svc, HeardAt: isoTime(float64(g.heard_at)),
+		})
+	}
+	return out
+}
+
 // broadcastNameMax is bcast_spool's name buffer.
 const broadcastNameMax = 256
 

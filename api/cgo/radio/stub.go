@@ -38,6 +38,7 @@ type Stub struct {
 	bcastErr        error
 	beacon          Beacon
 	stations        []BeaconStation
+	gateways        []BeaconGateway
 	beaconSends     int
 	transport       TransportSettings
 	gps             Gps
@@ -1264,6 +1265,19 @@ func (s *Stub) BeaconStations() []BeaconStation {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]BeaconStation(nil), s.stations...)
+}
+
+// SetBeaconGateways puts the gateways the stub has heard (newest first).
+func (s *Stub) SetBeaconGateways(gw []BeaconGateway) {
+	s.mu.Lock()
+	s.gateways = append([]BeaconGateway(nil), gw...)
+	s.mu.Unlock()
+}
+
+func (s *Stub) BeaconGateways() []BeaconGateway {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]BeaconGateway(nil), s.gateways...)
 }
 
 // stubBudget is the spool's "<name>-<N>_frames.<ext>" (bcast_spool.c).

@@ -249,6 +249,18 @@ type BeaconStation struct {
 	HeardAt             string // ISO 8601 UTC
 }
 
+// BeaconGateway is a gateway heard by its Mercury gateway beacons
+// (docs/BEACON-FORMAT.md §2, layout 2): its last beacon, and every service
+// code heard from it, since each beacon names one.
+type BeaconGateway struct {
+	Callsign    string
+	FrequencyHz uint32 // 0 unknown
+	Grid        string // "" none
+	BandwidthHz int    // 0 unknown
+	Services    []int  // the codes heard, ascending
+	HeardAt     string // ISO 8601 UTC
+}
+
 // ChatLine is one of mercury's chat lines as it stores them (its
 // message_store), sent or received on either plane.
 type ChatLine struct {
@@ -474,13 +486,15 @@ type Radio interface {
 	// would send now with code (0..31), for the SOS over UUCP or NNCP:
 	// ErrNoPosition without a callsign or a position, ErrRange for a
 	// position the beacon cannot carry. BeaconStations is the stations
-	// heard, newest first.
+	// heard, newest first; BeaconGateways the gateways heard by their
+	// gateway beacons, newest first.
 	Beacon() Beacon
 	SetBeacon(Beacon) error
 	SetBeaconEmergency(code int) error
 	BeaconSendNow() error
 	BeaconFrame(code int) ([]byte, error)
 	BeaconStations() []BeaconStation
+	BeaconGateways() []BeaconGateway
 
 	// Transport is the store-and-forward layer's settings (core.ini).
 	Transport() TransportSettings

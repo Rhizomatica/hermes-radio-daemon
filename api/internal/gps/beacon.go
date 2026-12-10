@@ -58,6 +58,7 @@ func registerBeacon(rt *api.Router, h handlers) {
 	rt.Op("sendSos", h.sendSos)
 	rt.Op("clearSos", h.clearSos)
 	rt.Op("listBeacons", h.listBeacons)
+	rt.Op("listGateways", h.listGateways)
 	rt.Op("listStationPositions", h.listStations)
 }
 
@@ -262,6 +263,58 @@ func (h handlers) listBeacons(w http.ResponseWriter, r *http.Request) {
 	out := make([]Heard, 0, len(st))
 	for _, s := range st {
 		out = append(out, Heard{s.Callsign, s.Latitude, s.Longitude, s.AltitudeM, s.Emergency, s.Fix, s.HeardAt})
+	}
+	api.JSON(w, http.StatusOK, map[string]any{"data": out})
+}
+
+// serviceNames is the gateway beacon's service table (docs/BEACON-FORMAT.md
+// §2; modem/beacon.c has the same).
+var serviceNames = map[int]string{
+	1: "hermes", 2: "uucp", 3: "nncp", 4: "chat", 5: "rms", 6: "p2p", 7: "bbs", 8: "other",
+}
+
+// GatewayService is GatewayService: a code, and its name when this version
+// has one.
+type GatewayService struct {
+	Code int     `json:"code"`
+	Name *string `json:"name"`
+}
+
+// GatewayHeard is GatewayHeard.
+type GatewayHeard struct {
+	Callsign    string           `json:"callsign"`
+	FrequencyHz *uint32          `json:"frequency_hz"`
+	Grid        *string          `json:"grid"`
+	BandwidthHz *int             `json:"bandwidth_hz"`
+	Services    []GatewayService `json:"services"`
+	HeardAt     string           `json:"heard_at"`
+}
+
+func (h handlers) listGateways(w http.ResponseWriter, r *http.Request) {
+	gw := h.r.BeaconGateways()
+	out := make([]GatewayHeard, 0, len(gw))
+	for _, g := range gw {
+		e := GatewayHeard{Callsign: g.Callsign, Services: []GatewayService{}, HeardAt: g.HeardAt}
+		if g.FrequencyHz != 0 {
+			f := g.FrequencyHz
+			e.FrequencyHz = &f
+		}
+		if g.Grid != "" {
+			s := g.Grid
+			e.Grid = &s
+		}
+		if g.BandwidthHz != 0 {
+			b := g.BandwidthHz
+			e.BandwidthHz = &b
+		}
+		for _, c := range g.Services {
+			s := GatewayService{Code: c}
+			if n, ok := serviceNames[c]; ok {
+				s.Name = &n
+			}
+			e.Services = append(e.Services, s)
+		}
+		out = append(out, e)
 	}
 	api.JSON(w, http.StatusOK, map[string]any{"data": out})
 }

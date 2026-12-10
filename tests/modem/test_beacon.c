@@ -283,6 +283,99 @@ static void test_random_frames(void)
     }
 }
 
+/* ── the gateway beacon (layout 2) ── */
+
+/* Built by Mercury's gw_beacon_build (mercuryv2 after #764). */
+static const uint8_t gw_k6orj[14] =      /* K6ORJ 7102500 Hz CM87 2300 Hz, service 6 (p2p) */
+    {0xE2,0xF3,0x96,0x98,0x01,0x00,0x00,0x24,0x60,0x6C,0x00,0x18,0x13,0x1A};
+static const uint8_t gw_pu2uit[14] =     /* PU2UIT-4 6985000 Hz GG66 500 Hz, service 1 (hermes) */
+    {0xE2,0x98,0xCA,0x1A,0x53,0xC2,0x04,0x28,0x95,0x6A,0x00,0xCB,0x2C,0x05};
+static const uint8_t gw_ab1[14] =        /* AB1, nothing known, 2750 Hz, service 63 */
+    {0xE2,0x51,0xAF,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xFF};
+static const uint8_t gw_va3nb[14] =      /* VA3NB/P 14105000 Hz FN03, no bandwidth, no service */
+    {0xE2,0xBE,0x87,0x8B,0x2A,0x10,0x00,0xA8,0x39,0xD7,0x00,0x40,0x28,0x00};
+
+static void test_gateway_examples(void)
+{
+    beacon_gateway g;
+    TEST_ASSERT_EQUAL_INT(0, beacon_gateway_decode(gw_k6orj, sizeof gw_k6orj, &g));
+    TEST_ASSERT_EQUAL_STRING("K6ORJ", g.callsign);
+    TEST_ASSERT_EQUAL_UINT32(7102500, g.frequency_hz);
+    TEST_ASSERT_EQUAL_STRING("CM87", g.grid);
+    TEST_ASSERT_EQUAL_INT(2300, g.bandwidth_hz);
+    TEST_ASSERT_EQUAL_UINT8(6, g.service);
+    TEST_ASSERT_EQUAL_STRING("p2p", beacon_service_name(g.service));
+
+    TEST_ASSERT_EQUAL_INT(0, beacon_gateway_decode(gw_pu2uit, sizeof gw_pu2uit, &g));
+    TEST_ASSERT_EQUAL_STRING("PU2UIT-4", g.callsign);
+    TEST_ASSERT_EQUAL_UINT32(6985000, g.frequency_hz);
+    TEST_ASSERT_EQUAL_STRING("GG66", g.grid);
+    TEST_ASSERT_EQUAL_INT(500, g.bandwidth_hz);
+    TEST_ASSERT_EQUAL_STRING("hermes", beacon_service_name(g.service));
+
+    TEST_ASSERT_EQUAL_INT(0, beacon_gateway_decode(gw_ab1, sizeof gw_ab1, &g));
+    TEST_ASSERT_EQUAL_STRING("AB1", g.callsign);
+    TEST_ASSERT_EQUAL_UINT32(0, g.frequency_hz);
+    TEST_ASSERT_EQUAL_STRING("", g.grid);
+    TEST_ASSERT_EQUAL_INT(2750, g.bandwidth_hz);                 /* bits 0-1 kept apart */
+    TEST_ASSERT_EQUAL_UINT8(63, g.service);
+    TEST_ASSERT_NULL(beacon_service_name(63));                   /* free: no name */
+
+    TEST_ASSERT_EQUAL_INT(0, beacon_gateway_decode(gw_va3nb, sizeof gw_va3nb, &g));
+    TEST_ASSERT_EQUAL_STRING("VA3NB/P", g.callsign);
+    TEST_ASSERT_EQUAL_STRING("FN03", g.grid);
+    TEST_ASSERT_EQUAL_INT(0, g.bandwidth_hz);
+    TEST_ASSERT_EQUAL_UINT8(BEACON_SERVICE_NONE, g.service);
+
+    uint8_t padded[30] = {0};                                    /* a modem frame's padding */
+    memcpy(padded, gw_k6orj, sizeof gw_k6orj);
+    TEST_ASSERT_EQUAL_INT(0, beacon_gateway_decode(padded, sizeof padded, &g));
+    TEST_ASSERT_EQUAL_STRING("K6ORJ", g.callsign);
+}
+
+static void test_service_names(void)
+{
+    static const char *want[] = { NULL, "hermes", "uucp", "nncp", "chat", "rms", "p2p", "bbs", "other", NULL };
+    for (unsigned c = 0; c < sizeof want / sizeof want[0]; c++)
+    {
+        const char *n = beacon_service_name((uint8_t) c);
+        if (want[c])
+            TEST_ASSERT_EQUAL_STRING(want[c], n);
+        else
+            TEST_ASSERT_NULL(n);
+    }
+    TEST_ASSERT_NULL(beacon_service_name(255));
+}
+
+static void test_gateway_rejects(void)
+{
+    beacon_gateway g;
+    uint8_t f[14];
+
+    TEST_ASSERT_EQUAL_INT(BEACON_E_LAYOUT, beacon_gateway_decode(compact_example, 14, &g));
+    TEST_ASSERT_EQUAL_INT(BEACON_E_SHORT, beacon_gateway_decode(gw_k6orj, 13, &g));
+
+    memcpy(f, gw_k6orj, sizeof f);
+    f[0] = 0x04 << 5 | 2;                                        /* not a station message */
+    TEST_ASSERT_EQUAL_INT(BEACON_E_NOT_BEACON, beacon_gateway_decode(f, sizeof f, &g));
+
+    memcpy(f, gw_k6orj, sizeof f);
+    memset(f + 1, 0, 6);                                         /* no callsign */
+    TEST_ASSERT_EQUAL_INT(BEACON_E_CALLSIGN, beacon_gateway_decode(f, sizeof f, &g));
+
+    memcpy(f, gw_k6orj, sizeof f);
+    f[11] = 0xFF; f[12] = 0xFF;                                  /* a grid past RR99 */
+    TEST_ASSERT_EQUAL_INT(BEACON_E_RANGE, beacon_gateway_decode(f, sizeof f, &g));
+    f[11] = 0x90; f[12] = 0x7E;                                  /* 32400 = RR99 + 1: the last one */
+    TEST_ASSERT_EQUAL_INT(0, beacon_gateway_decode(f, sizeof f, &g));
+    TEST_ASSERT_EQUAL_STRING("RR99", g.grid);
+    f[11] = 0x91;                                                /* 32401: one past it */
+    TEST_ASSERT_EQUAL_INT(BEACON_E_RANGE, beacon_gateway_decode(f, sizeof f, &g));
+
+    beacon d;                                                    /* still no position beacon */
+    TEST_ASSERT_EQUAL_INT(BEACON_E_LAYOUT, beacon_decode(gw_k6orj, sizeof gw_k6orj, &d));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -294,5 +387,8 @@ int main(void)
     RUN_TEST(test_callsign);
     RUN_TEST(test_round_trip);
     RUN_TEST(test_random_frames);
+    RUN_TEST(test_gateway_examples);
+    RUN_TEST(test_service_names);
+    RUN_TEST(test_gateway_rejects);
     return UNITY_END();
 }
