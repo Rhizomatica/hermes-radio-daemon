@@ -132,6 +132,62 @@ int beacon_encode(beacon *b, uint8_t *frame, size_t frame_len)
     return BEACON_FULL_BYTES;
 }
 
+/* ── the gateway beacon (layout 2) ── */
+
+#define GRID_FIELDS   18
+#define GRID_SQUARES  10
+#define GW_OFF_FREQ   7
+#define GW_OFF_GRID   11
+#define GW_OFF_BYTE13 13
+#define GW_BW_MASK    0x03
+#define GW_SVC_SHIFT  2
+
+/* docs/BEACON-FORMAT.md §2; the same table as Mercury's docs/GATEWAY-BEACON.md */
+static const char *const service_names[] = {
+    [1] = "hermes", [2] = "uucp", [3] = "nncp", [4] = "chat",
+    [5] = "rms",    [6] = "p2p",  [7] = "bbs",  [8] = "other",
+    [9] = "dtn",
+};
+
+const char *beacon_service_name(uint8_t code)
+{
+    return code < sizeof service_names / sizeof service_names[0] ? service_names[code] : NULL;
+}
+
+int beacon_gateway_decode(const uint8_t *frame, size_t len, beacon_gateway *out)
+{
+    if (!beacon_is_beacon(frame, len))
+        return BEACON_E_NOT_BEACON;
+    if ((frame[0] & 0x1F) != BEACON_LAYOUT_GATEWAY)
+        return BEACON_E_LAYOUT;
+    if (len < BEACON_GATEWAY_BYTES)
+        return BEACON_E_SHORT;
+
+    memset(out, 0, sizeof *out);
+    if (!beacon_call_unpack(frame + 1, out->callsign))
+        return BEACON_E_CALLSIGN;
+    out->frequency_hz = (uint32_t) get_le(frame + GW_OFF_FREQ, 4);
+
+    /* ((F1*18 + F2)*10 + D1)*10 + D2, plus 1; 0 = none */
+    unsigned g = (unsigned) get_le(frame + GW_OFF_GRID, 2);
+    if (g != 0)
+    {
+        g--;
+        if (g >= GRID_FIELDS * GRID_FIELDS * GRID_SQUARES * GRID_SQUARES)
+            return BEACON_E_RANGE;
+        out->grid[3] = (char) ('0' + g % GRID_SQUARES); g /= GRID_SQUARES;
+        out->grid[2] = (char) ('0' + g % GRID_SQUARES); g /= GRID_SQUARES;
+        out->grid[1] = (char) ('A' + g % GRID_FIELDS);  g /= GRID_FIELDS;
+        out->grid[0] = (char) ('A' + g);
+        out->grid[4] = '\0';
+    }
+
+    static const int bw[] = { 0, 500, 2300, 2750 };
+    out->bandwidth_hz = bw[frame[GW_OFF_BYTE13] & GW_BW_MASK];
+    out->service = (uint8_t) (frame[GW_OFF_BYTE13] >> GW_SVC_SHIFT);
+    return 0;
+}
+
 int beacon_decode(const uint8_t *frame, size_t len, beacon *out)
 {
     if (!beacon_is_beacon(frame, len))

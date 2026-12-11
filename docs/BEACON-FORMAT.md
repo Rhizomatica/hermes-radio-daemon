@@ -99,8 +99,9 @@ grid, its bandwidth and the services it offers, in one 14-byte frame on DATAC16:
 Mercury's `docs/GATEWAY-BEACON.md` defines it
 ([Rhizomatica/mercury#733](https://github.com/Rhizomatica/mercury/pull/733);
 the services, [#760](https://github.com/Rhizomatica/mercury/pull/760)).
-It isn't a position beacon, so radiod's decoder rejects it (`BEACON_E_LAYOUT`)
-and §8 drops it, as for any layout it doesn't know.
+It isn't a position beacon. radiod decodes it apart (`beacon_gateway_decode`),
+lists the gateways heard at `GET /gps/gateways`, and keeps them in
+`beacon-gateways.tsv`. They never join the position stations of §8.
 
 ## 3. Compact layout (14 bytes)
 

@@ -2556,6 +2556,31 @@ paths:
                     type: array
                     items: {$ref: "#/components/schemas/BeaconHeard"}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /gps/gateways:
+    get:
+      tags: [gps]
+      operationId: listGateways
+      summary: Every gateway heard by its Mercury gateway beacons, its last beacon, newest first.
+      description: |
+        Mercury gateways can send a gateway beacon while they listen for calls
+        (docs/BEACON-FORMAT.md §2, layout 2): the callsign, the dial frequency,
+        a grid square, the bandwidth and one service. A gateway offering several
+        services sends them in turn, so `services` collects every one heard from
+        the callsign. Not authenticated; it is as the sender says.
+      x-hermes-role: readonly
+      responses:
+        "200":
+          description: The gateways heard.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/GatewayHeard"}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /events:
     get:
       tags: [events]
@@ -3743,6 +3768,27 @@ components:
         emergency: {type: integer}
         fix: {type: integer, enum: [0, 1, 2, 3], description: "0 none, 1 2-D, 2 3-D, 3 set by hand."}
         heard_at: {$ref: "#/components/schemas/Timestamp"}
+    GatewayHeard:
+      type: object
+      required: [callsign, frequency_hz, grid, bandwidth_hz, services, heard_at]
+      properties:
+        callsign: {type: string}
+        frequency_hz: {type: [integer, "null"], description: "The dial frequency it listens on; null when its beacon doesn't say."}
+        grid: {type: [string, "null"], description: "A 4-character Maidenhead grid square; null when its beacon doesn't say."}
+        bandwidth_hz: {type: [integer, "null"], enum: [500, 2300, 2750, null]}
+        services:
+          type: array
+          description: Every service code heard from it, ascending; empty when its beacons don't say.
+          items: {$ref: "#/components/schemas/GatewayService"}
+        heard_at: {$ref: "#/components/schemas/Timestamp"}
+    GatewayService:
+      type: object
+      required: [code, name]
+      properties:
+        code: {type: integer, minimum: 1, maximum: 63}
+        name:
+          type: [string, "null"]
+          description: "docs/BEACON-FORMAT.md §2: hermes, uucp, nncp, chat, rms, p2p, bbs, other; null for a code this version has no name for."
     StationPatch:
       type: object
       properties:

@@ -386,6 +386,19 @@ typedef struct {
 /* The stations heard, newest first; returns how many (up to max). */
 int radiod_api_beacon_stations(radiod_api_beacon_station *out, int max);
 
+typedef struct {
+    char     callsign[16];
+    uint32_t frequency_hz;       /* 0 = unknown */
+    char     grid[8];            /* "" = none */
+    int      bandwidth_hz;       /* 0 = unknown */
+    uint64_t services;           /* bit c: service code c heard (docs/BEACON-FORMAT.md §2) */
+    double   heard_at;           /* unix seconds */
+} radiod_api_beacon_gateway;
+
+/* The gateways heard by their Mercury gateway beacons (layout 2), newest
+ * first; returns how many (up to max). */
+int radiod_api_beacon_gateways(radiod_api_beacon_gateway *out, int max);
+
 /* ── the store-and-forward layer (api/internal/transport) ── */
 
 typedef struct {

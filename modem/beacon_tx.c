@@ -28,6 +28,7 @@
 #define DROP_TEMP_STALE_S 3600   /* a '.' file dec_beacon left this long ago: it died writing it */
 #define DROP_PATH_MAX    512
 #define STATIONS_PATH_MAX 600    /* main:state_dir (512) and "/beacon-stations.tsv" */
+#define SERVICE_BIT(c)   (1ull << (c))
 
 /* beacon-stations.tsv: field widths of a line */
 #define STR_(x) #x
@@ -77,6 +78,11 @@ static pthread_mutex_t g_st_lock = PTHREAD_MUTEX_INITIALIZER;
 static beacon_station  g_st[BEACON_STATIONS_MAX];
 static int             g_st_n;
 static bool            g_st_dirty;
+
+static pthread_mutex_t      g_gw_lock = PTHREAD_MUTEX_INITIALIZER;
+static beacon_gateway_heard g_gw[BEACON_GATEWAYS_MAX];
+static int                  g_gw_n;
+static bool                 g_gw_dirty;
 
 /* ── building ─────────────────────────────────────────────────── */
 
@@ -261,6 +267,171 @@ static void stations_path(char *out, size_t cap)
     snprintf(out, cap, "%s/beacon-stations.tsv", c.state_dir);
 }
 
+/* ── the gateways heard (layout 2) ────────────────────────────── */
+
+void beacon_gateways_reset(void)
+{
+    pthread_mutex_lock(&g_gw_lock);
+    g_gw_n = 0;
+    g_gw_dirty = false;
+    pthread_mutex_unlock(&g_gw_lock);
+}
+
+/* s->services is added to what the callsign has; the rest replaces it,
+ * unless s is older than what we have (then only its services count). */
+static void gateway_heard_locked(const beacon_gateway_heard *s)
+{
+    int i = 0;
+    while (i < g_gw_n && strcmp(g_gw[i].callsign, s->callsign))
+        i++;
+    if (i == g_gw_n)
+    {
+        if (g_gw_n < BEACON_GATEWAYS_MAX)
+            g_gw_n++;
+        else   /* full: the one heard longest ago goes */
+        {
+            i = 0;
+            for (int j = 1; j < g_gw_n; j++)
+                if (g_gw[j].heard_at < g_gw[i].heard_at)
+                    i = j;
+        }
+        g_gw[i] = *s;
+    }
+    else if (g_gw[i].heard_at > s->heard_at)
+        g_gw[i].services |= s->services;
+    else
+    {
+        uint64_t had = g_gw[i].services;
+        g_gw[i] = *s;
+        g_gw[i].services |= had;
+    }
+    g_gw_dirty = true;
+}
+
+void beacon_gateway_heard_add(const beacon_gateway *g, double at)
+{
+    beacon_gateway_heard s = {0};
+    snprintf(s.callsign, sizeof s.callsign, "%s", g->callsign);
+    s.frequency_hz = g->frequency_hz;
+    snprintf(s.grid, sizeof s.grid, "%s", g->grid);
+    s.bandwidth_hz = g->bandwidth_hz;
+    if (g->service != BEACON_SERVICE_NONE && g->service <= BEACON_SERVICE_MAX)
+        s.services = SERVICE_BIT(g->service);
+    s.heard_at = at;
+    pthread_mutex_lock(&g_gw_lock);
+    gateway_heard_locked(&s);
+    pthread_mutex_unlock(&g_gw_lock);
+}
+
+static int cmp_gw_newest(const void *a, const void *b)
+{
+    double x = ((const beacon_gateway_heard *) a)->heard_at;
+    double y = ((const beacon_gateway_heard *) b)->heard_at;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+int beacon_gateways(beacon_gateway_heard *out, int max)
+{
+    pthread_mutex_lock(&g_gw_lock);
+    beacon_gateway_heard all[BEACON_GATEWAYS_MAX];
+    int total = g_gw_n;
+    memcpy(all, g_gw, sizeof all[0] * (size_t) total);
+    pthread_mutex_unlock(&g_gw_lock);
+    qsort(all, (size_t) total, sizeof all[0], cmp_gw_newest);
+    int n = total < max ? total : max;
+    if (n > 0)
+        memcpy(out, all, sizeof all[0] * (size_t) n);
+    return n < 0 ? 0 : n;
+}
+
+/* One gateway per line: callsign frequency_hz grid|- bandwidth_hz
+ * services(hex) heard_at */
+bool beacon_gateways_save(const char *path)
+{
+    char tmp[STATIONS_PATH_MAX + 8];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return false;
+    pthread_mutex_lock(&g_gw_lock);
+    for (int i = 0; i < g_gw_n; i++)
+    {
+        const beacon_gateway_heard *s = &g_gw[i];
+        fprintf(f, "%s\t%u\t%s\t%d\t%llx\t%.3f\n", s->callsign, (unsigned) s->frequency_hz,
+                s->grid[0] ? s->grid : "-", s->bandwidth_hz, (unsigned long long) s->services,
+                s->heard_at);
+    }
+    g_gw_dirty = false;
+    pthread_mutex_unlock(&g_gw_lock);
+    bool ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
+    ok = fclose(f) == 0 && ok;
+    return ok && rename(tmp, path) == 0;
+}
+
+bool beacon_gateways_load(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    char line[256];
+    while (fgets(line, sizeof line, f))
+    {
+        beacon_gateway_heard s = {0};
+        char call[LINE_CALL_MAX + 1], grid[8];
+        unsigned freq;
+        unsigned long long svc;
+        if (sscanf(line, "%" STR(LINE_CALL_MAX) "s %u %7s %d %llx %lf",
+                   call, &freq, grid, &s.bandwidth_hz, &svc, &s.heard_at) != 6)
+            continue;
+        uint8_t packed[6];
+        if (!beacon_call_pack(call, packed))
+            continue;
+        snprintf(s.callsign, sizeof s.callsign, "%.9s", call);
+        s.frequency_hz = freq;
+        if (strcmp(grid, "-") != 0)
+            snprintf(s.grid, sizeof s.grid, "%.4s", grid);
+        s.services = (uint64_t) svc & ~SERVICE_BIT(0);
+        pthread_mutex_lock(&g_gw_lock);
+        gateway_heard_locked(&s);
+        pthread_mutex_unlock(&g_gw_lock);
+    }
+    fclose(f);
+    pthread_mutex_lock(&g_gw_lock);
+    g_gw_dirty = false;
+    pthread_mutex_unlock(&g_gw_lock);
+    return true;
+}
+
+static void gateways_path(char *out, size_t cap)
+{
+    beacon_config c = cfg_now();
+    snprintf(out, cap, "%s/beacon-gateways.tsv", c.state_dir);
+}
+
+/* A gateway beacon heard on the air: logged, and into the table. */
+static void on_gateway_frame(const uint8_t *frame, size_t len)
+{
+    beacon_gateway g;
+    int rc = beacon_gateway_decode(frame, len, &g);
+    if (rc != 0)
+    {
+        HLOGW(LOG_C, "dropped a gateway beacon of %zu bytes (error %d)", len, rc);
+        return;
+    }
+    char svc[16] = "not said";
+    if (g.service)
+    {
+        const char *name = beacon_service_name(g.service);
+        if (name)
+            snprintf(svc, sizeof svc, "%s", name);
+        else
+            snprintf(svc, sizeof svc, "%u", (unsigned) g.service);
+    }
+    HLOGI(LOG_C, "heard gateway %s on %u Hz, grid %s, %d Hz, service %s", g.callsign,
+          (unsigned) g.frequency_hz, g.grid[0] ? g.grid : "-", g.bandwidth_hz, svc);
+    beacon_gateway_heard_add(&g, digi_log_now());
+}
+
 /* ── the log ──────────────────────────────────────────────────── */
 
 /* via: NULL for a beacon on the air, else the transport it came over
@@ -322,6 +493,11 @@ void beacon_on_station_frame(const uint8_t *frame, size_t len, void *user)
 {
     (void) user;
     beacon b;
+    if (len && (frame[0] & 0x1F) == BEACON_LAYOUT_GATEWAY)
+    {
+        on_gateway_frame(frame, len);
+        return;
+    }
     int rc = beacon_decode(frame, len, &b);
     if (rc != 0)
     {
@@ -644,15 +820,26 @@ static void save_if_dirty(const char *path)
         HLOGW(LOG_C, "cannot save %s", path);
 }
 
+static void save_gateways_if_dirty(const char *path)
+{
+    pthread_mutex_lock(&g_gw_lock);
+    bool dirty = g_gw_dirty;
+    pthread_mutex_unlock(&g_gw_lock);
+    if (dirty && !beacon_gateways_save(path))
+        HLOGW(LOG_C, "cannot save %s", path);
+}
+
 static void *receiver_thread(void *arg)
 {
     (void) arg;
-    char path[STATIONS_PATH_MAX];
+    char path[STATIONS_PATH_MAX], gw_path[STATIONS_PATH_MAX];
     stations_path(path, sizeof path);
+    gateways_path(gw_path, sizeof gw_path);
     while (atomic_load(&g_rx_running))
     {
         beacon_drop_scan(BEACON_DROP_DIR, DROP_PER_LOOP);
         save_if_dirty(path);
+        save_gateways_if_dirty(gw_path);
         for (int i = 0; i < BEACON_LOOP_MS / BEACON_TICK_MS && atomic_load(&g_rx_running); i++)
             usleep(BEACON_TICK_MS * US_PER_MS);
     }
@@ -675,6 +862,8 @@ bool beacon_receiver_start(radio *radio_h)
     char path[STATIONS_PATH_MAX];
     stations_path(path, sizeof path);
     beacon_stations_load(path);
+    gateways_path(path, sizeof path);
+    beacon_gateways_load(path);
 
     atomic_store(&g_rx_running, true);
     if (pthread_create(&g_rx_tid, NULL, receiver_thread, NULL) != 0)
@@ -696,6 +885,8 @@ void beacon_receiver_stop(void)
     char path[STATIONS_PATH_MAX];
     stations_path(path, sizeof path);
     save_if_dirty(path);
+    gateways_path(path, sizeof path);
+    save_gateways_if_dirty(path);
     atomic_store(&g_rx_started, false);
 }
 
