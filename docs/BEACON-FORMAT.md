@@ -81,7 +81,7 @@ a gateway beacon with `0xE2`.
 **Layout 2, the gateway beacon.** Mercury itself sends it (opt-in, `[beacon]`
 in `mercury.ini`) every 15 minutes or so while it listens for calls. It
 carries the gateway's callsign, the dial frequency it listens on, its 4-character
-grid, its bandwidth and the services it offers, in one 14-byte frame on DATAC16:
+grid, its bandwidth and one service it offers, in one 14-byte frame on DATAC16:
 
 ```
  offset  size  field
@@ -91,14 +91,36 @@ grid, its bandwidth and the services it offers, in one 14-byte frame on DATAC16:
   11       2   grid: ((F1*18 + F2)*10 + D1)*10 + D2, plus 1, little-endian;
                0 = none
   13       1   bits 0-1: bandwidth (1 = 500, 2 = 2300, 3 = 2750 Hz, 0 =
-               unknown); bits 2-7: services, any number set (2 = Winlink
-               RMS, 3 = Winlink P2P, 4 = BBS, 5 = HERMES/UUCP, 6 = chat,
-               7 = other); all zero = not said
+               unknown); bits 2-7: one service code (below)
 ```
+
+The service code, one per beacon. A station offering several sends them in
+turn, one per beacon, so a receiver that lists stations collects each
+callsign's services across its beacons:
+
+| Code | Name | Service |
+|---|---|---|
+| 0 | | not said (no services set, or a first-release beacon) |
+| 1 | `hermes` | HERMES station, serving other than UUCP or NNCP |
+| 2 | `uucp` | plain UUCP |
+| 3 | `nncp` | NNCP |
+| 4 | `chat` | keyboard chat |
+| 5 | `rms` | Winlink RMS gateway |
+| 6 | `p2p` | Winlink peer to peer |
+| 7 | `bbs` | BBS (BPQ32, LinBPQ, ...) |
+| 8 | `other` | something else |
+| 9 | `dtn` | delay-tolerant networking (VA3NB, F4JXQ) |
+| 10-63 | | free |
+
+A new code is added here and in Mercury's `docs/GATEWAY-BEACON.md` together,
+so that every decoder reads the same numbers. A decoder shows a code it has no
+name for as its number. Mercury development builds between #760 and #764
+read the six bits as one flag per service; that layout was never released.
 
 Mercury's `docs/GATEWAY-BEACON.md` defines it
 ([Rhizomatica/mercury#733](https://github.com/Rhizomatica/mercury/pull/733);
-the services, [#760](https://github.com/Rhizomatica/mercury/pull/760)).
+the service codes, [#764](https://github.com/Rhizomatica/mercury/pull/764);
+`dtn`, [#778](https://github.com/Rhizomatica/mercury/pull/778)).
 It isn't a position beacon, so radiod's decoder rejects it (`BEACON_E_LAYOUT`)
 and §8 drops it, as for any layout it doesn't know.
 
