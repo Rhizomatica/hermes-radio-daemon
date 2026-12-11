@@ -271,6 +271,7 @@ func (h handlers) listBeacons(w http.ResponseWriter, r *http.Request) {
 // §2; modem/beacon.c has the same).
 var serviceNames = map[int]string{
 	1: "hermes", 2: "uucp", 3: "nncp", 4: "chat", 5: "rms", 6: "p2p", 7: "bbs", 8: "other",
+	9: "dtn",
 }
 
 // GatewayService is GatewayService: a code, and its name when this version

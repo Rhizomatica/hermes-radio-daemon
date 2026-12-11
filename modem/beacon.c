@@ -146,6 +146,7 @@ int beacon_encode(beacon *b, uint8_t *frame, size_t frame_len)
 static const char *const service_names[] = {
     [1] = "hermes", [2] = "uucp", [3] = "nncp", [4] = "chat",
     [5] = "rms",    [6] = "p2p",  [7] = "bbs",  [8] = "other",
+    [9] = "dtn",
 };
 
 const char *beacon_service_name(uint8_t code)

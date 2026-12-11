@@ -118,7 +118,7 @@ func TestGateways(t *testing.T) {
 		t.Fatalf("no gateway heard: GET /gps/gateways = %v", j)
 	}
 	e.Radio.SetBeaconGateways([]rad.BeaconGateway{
-		{Callsign: "K6ORJ", FrequencyHz: 7102500, Grid: "CM87", BandwidthHz: 2300, Services: []int{5, 6, 40},
+		{Callsign: "K6ORJ", FrequencyHz: 7102500, Grid: "CM87", BandwidthHz: 2300, Services: []int{5, 6, 9, 40},
 			HeardAt: "2026-12-10T12:00:00Z"},
 		{Callsign: "AB1", HeardAt: "2026-12-10T11:00:00Z"},
 	})
@@ -136,11 +136,12 @@ func TestGateways(t *testing.T) {
 		t.Errorf("gateway = %v", a)
 	}
 	svc := a["services"].([]any)
-	if len(svc) != 3 {
+	if len(svc) != 4 {
 		t.Fatalf("services = %v", svc)
 	}
-	rms, p2p, free := svc[0].(map[string]any), svc[1].(map[string]any), svc[2].(map[string]any)
+	rms, p2p, dtn, free := svc[0].(map[string]any), svc[1].(map[string]any), svc[2].(map[string]any), svc[3].(map[string]any)
 	if rms["code"].(float64) != 5 || rms["name"] != "rms" || p2p["name"] != "p2p" ||
+		dtn["code"].(float64) != 9 || dtn["name"] != "dtn" ||
 		free["code"].(float64) != 40 || free["name"] != nil {
 		t.Errorf("services = %v", svc)
 	}

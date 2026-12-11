@@ -335,7 +335,7 @@ static void test_gateway_examples(void)
 
 static void test_service_names(void)
 {
-    static const char *want[] = { NULL, "hermes", "uucp", "nncp", "chat", "rms", "p2p", "bbs", "other", NULL };
+    static const char *want[] = { NULL, "hermes", "uucp", "nncp", "chat", "rms", "p2p", "bbs", "other", "dtn", NULL };
     for (unsigned c = 0; c < sizeof want / sizeof want[0]; c++)
     {
         const char *n = beacon_service_name((uint8_t) c);
