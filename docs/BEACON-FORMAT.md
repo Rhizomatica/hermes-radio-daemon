@@ -109,7 +109,8 @@ callsign's services across its beacons:
 | 6 | `p2p` | Winlink peer to peer |
 | 7 | `bbs` | BBS (BPQ32, LinBPQ, ...) |
 | 8 | `other` | something else |
-| 9-63 | | free |
+| 9 | `dtn` | delay-tolerant networking (VA3NB, F4JXQ) |
+| 10-63 | | free |
 
 A new code is added here and in Mercury's `docs/GATEWAY-BEACON.md` together,
 so that every decoder reads the same numbers. A decoder shows a code it has no
@@ -118,7 +119,8 @@ read the six bits as one flag per service; that layout was never released.
 
 Mercury's `docs/GATEWAY-BEACON.md` defines it
 ([Rhizomatica/mercury#733](https://github.com/Rhizomatica/mercury/pull/733);
-the service codes, [#764](https://github.com/Rhizomatica/mercury/pull/764)).
+the service codes, [#764](https://github.com/Rhizomatica/mercury/pull/764);
+`dtn`, [#778](https://github.com/Rhizomatica/mercury/pull/778)).
 It isn't a position beacon, so radiod's decoder rejects it (`BEACON_E_LAYOUT`)
 and §8 drops it, as for any layout it doesn't know.
 
