@@ -145,7 +145,7 @@ Each phase is measured before the next.
 |---|---|---|
 | 0 | **The specification, clean.** Our 141D PDF has scanned pages: the tables (TLC, capture probe, Walsh, the Deep scrambler's start, Fast's known block and scrambler polynomial) come only through OCR, which garbles them. Type them in by hand from the page images, cross-check against Johnson's book, and write them as C tables with their sources. | every table checked twice, by two different readings. **Done** 2026-12-08: §9 |
 | 1 | **TX and blocks, both waveforms:** CRC, encoder, interleaver, Walsh, both scramblers, modulator, both preambles, Fast's framing, capture probe. Unit tests per block (CRC against STANAG 5066's code; encoder against the polynomials). | a PDU on air at the right length and spectrum, checked on the Airspy. **Done** 2026-12-08: on air between two sBitx (§10) |
-| 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5) |
+| 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5). **Done** 2026-12-12: §11 |
 | 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it |
 | 4 | **A peer.** A WALE-capable radio (Falcon III, Collins) to call and be called by, or recordings of real WALE calls to decode. | linked with a radio we didn't write |
 | 5 | Later, as needed: LQA (G.5.5.10) and with it `wale_waveform = auto`, synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
@@ -163,9 +163,9 @@ the only real proof of interoperability.
   peer (a partner organisation's Falcon III, an HFIA test event) before phase 3.
 - **The equaliser.** Fast WALE's "poor" channel spreads each symbol over about 5 more (2 ms at
   2400 symbols/s). The equaliser has to settle on the known blocks alone; phase 2's Table G-IV
-  target says whether it does.
+  target says whether it does. *It does (§11).*
 - **CPU.** A second receiver beside PC-ALE's and the combining one, on a Pi 4 that runs Mercury
-  too. The correlators run only while scanning or calling; to measure in phase 2.
+  too. The correlators run only while scanning or calling; to measure in phase 2. *Measured: 3 % of a Pi 4 core while listening (§11).*
 
 ## 7. Open questions
 
@@ -309,4 +309,64 @@ symbols), standing in for the phase 2 receiver.
   profile needs `bpf_high` of at least 3450 Hz (phase 3).
 
 The Airspy was not needed: the receiving radio did the check.
+
+## 11. Phase 2: the receiver
+
+`modem/wale_rx.c` takes audio at 9600 Hz (4 samples a symbol) and reports capture probes and PDUs
+through a callback:
+- **Front end:** mixed down from 1800 Hz, the same root raised cosine as the transmitter.
+- **Detector:** the 5 di-bits both preambles share (§2.3) and Deep's 14, scored in 16-symbol
+  pieces summed without their phase, in three 40 Hz frequency bins (offsets to ±60 Hz). Every
+  preamble Walsh symbol is one of 4 patterns, so each 16-symbol window is correlated once and the
+  scores are sums from a ring. The scores are normalised by the signal's energy, floored at a share
+  of the long-term average so that silence (exact zeros) matches nothing. A detection becomes a
+  transmission only if the channel measured over the whole preamble has an SNR a real one would
+  have (−12 dB Deep, −6 dB Fast; noise measures about −16 dB).
+- **Preamble:** frequency and phase fitted on the known Walsh symbols; the 4 exceptional di-bits
+  read coherently (waveform, M, counter); the channel's taps (2 ms of delay spread and more) and the
+  noise measured on the whole preamble.
+- **Deep:** a RAKE over those taps, the 16 Walsh words' correlations per 64-symbol group (the 4
+  repeats summed after descrambling), max-log soft bits; each decision refreshes the taps, so the
+  RAKE follows fading through the 1.28 s of a PDU.
+- **Fast:** the second half of each K block, against the Frank sequence, is a cyclic correlation:
+  it gives the channel's taps directly. Taps are interpolated between K blocks, and a max-log
+  BCJR (an MLSE equaliser with soft output, 32 states over the strongest 6 taps) gives each bit's
+  soft value, the K symbols closing the trellis at both ends.
+- **Both:** deinterleave, soft tail-biting Viterbi (wrap-around, 48 steps each side), CRC.
+- **Several PDUs:** M says more follow but not how many, so PDUs are read until one fails its CRC
+  (the slot after the last). The search goes on from that slot's start, so a call answered right
+  away is still heard. One PDU lost to a fade therefore ends the transmission for the receiver;
+  the link layer's PDUs are mostly single.
+
+`tests/modem/test_wale_rx` checks the decoder alone (clean, 8 hard errors, damaged), each waveform
+through audio on AWGN, with a 40 Hz offset and on the poor channel, a Deep transmission of 3 PDUs
+followed 0.3 s later by a Fast one of 2, and 20 s of noise followed by silence (nothing found).
+
+**Simulation** (`wale_sim`: the transmitter at 48 kHz, down to 9600 Hz, `hf_channel.c`, noise in
+3 kHz; 100 transmissions a point, two capture probe blocks, one PDU; "poor" is two paths 2 ms
+apart fading at 1 Hz, "good" 0.5 ms at 0.1 Hz):
+
+| | AWGN | good | poor |
+|---|---|---|---|
+| Deep, 50 % required at | −8 dB: **90 %** (−10 dB: 48 %) | −5 dB: **93 %** | −2 dB: **77 %** |
+| Deep, 95 % required at | −6 dB: **100 %** | +2 dB: **100 %** | +4 dB: **95 %** (381 of 400) |
+| Fast, 50 % required at | +1 dB: **100 %** | +5 dB: **100 %** | +5 dB: **95 %** |
+| Fast, 95 % required at | +2 dB: **100 %** | +10 dB: **100 %** | +10 dB: **99 %** |
+
+Fast's 25 % points (0, +3, +3 dB) came out at 99, 100 and 88 %. Offsets up to ±55 Hz cost nothing;
+at 75 Hz (outside the bins) Deep drops to 80 % at −6 dB. Transmissions of 16 PDUs (20 s of Deep)
+decode whole. In 300 s of noise: no detection.
+
+**Recordings:**
+- the sigidwiki Deep call and Fast confirm (§9) give the same PDUs as the analysis did, the probe
+  6.0 s (150 blocks) before the preamble; their CRCs still fail, as found then;
+- the on-air capture of phase 1 (§10): the Deep call decodes with its CRC good. The Fast one
+  was sent before the scrambler fix and fails; a receiver with the old scrambler decodes it, CRC
+  good.
+
+**CPU:** listening (the detector) takes 1.9 s per minute of audio on a Pi 4 (`-Ofast`): 3 % of a
+core. Decoding is light beside it: the Viterbi decoder takes 0.4 ms a PDU on a PC.
+
+**Next (phase 3):** the 8 kHz input from `modem_audio` (a 5:6 resampler), the link layer of §3,
+both engines listening at once.
 

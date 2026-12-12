@@ -1,0 +1,330 @@
+/* Unit tests for modem/wale_rx.c: the WALE receiver against the transmit
+ * chain (wale_tx.c), through the decoder alone and through audio, with
+ * noise and the HF channel of utils/hf_channel.c.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include <complex.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "hf_channel.h"
+#include "unity.h"
+#include "wale_rx.h"
+#include "wale_tables.h"
+#include "wale_tx.h"
+
+void setUp(void) {}
+void tearDown(void) {}
+
+#define SEED            12345u
+#define MAX_EVENTS      32
+/* coded bits flipped in the hard-decision test: the code (free distance
+ * 12 at rate 1/2, K = 9) corrects these spread by the interleaver */
+#define FLIPS           8
+/* the audio: 48 kHz from wale_modulate to the receiver's 9600 Hz */
+#define DECIMATE        (WALE_TX_RATE / WALE_RX_RATE)
+#define LP_TAPS         121
+#define LP_HZ           3700.0
+/* the noise for an SNR in 3 kHz, against the 4.8 kHz a real signal at
+ * 9600 Hz spreads it over */
+#define SNR_BW_HZ       3000.0
+/* SNRs comfortably above where each waveform starts failing (simulation:
+ * Deep 50 % at -10 dB AWGN, Fast 100 % at 0 dB), so the tests are steady */
+#define DEEP_SNR_DB     (-4.0)
+#define FAST_SNR_DB     4.0
+#define POOR_DEEP_SNR_DB 6.0
+#define POOR_FAST_SNR_DB 12.0
+#define GAP_S           0.3
+#define OFFSET_HZ       40.0
+#define NOISE_S         20
+
+typedef struct {
+    wale_rx_event ev[MAX_EVENTS];
+    int n, probes;
+} events;
+
+static void on_event(const wale_rx_event *ev, void *user)
+{
+    events *e = user;
+    if (ev->kind == WALE_RX_PROBE)
+    {
+        e->probes++;
+        return;
+    }
+    if (e->n < MAX_EVENTS)
+        e->ev[e->n++] = *ev;
+}
+
+static void test_pdu(uint8_t pdu[WALE_PDU_OCTETS])
+{
+    for (int k = 0; k < WALE_PDU_CRC_OCTET; k++)
+        pdu[k] = (uint8_t) rand();
+    wale_crc_fill(pdu);
+}
+
+/* ── The decoder alone ─────────────────────────────────────────────── */
+
+static void test_decode_clean(void)
+{
+    srand(SEED);
+    for (int t = 0; t < 20; t++)
+    {
+        uint8_t pdu[WALE_PDU_OCTETS], il[WALE_CODED_BITS], out[WALE_PDU_OCTETS];
+        float soft[WALE_CODED_BITS];
+        test_pdu(pdu);
+        wale_pdu_to_interleaved(pdu, il);
+        for (int i = 0; i < WALE_CODED_BITS; i++)
+            soft[i] = il[i] ? 1.0f : -1.0f;
+        TEST_ASSERT_TRUE(wale_decode_soft(soft, out));
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu, out, WALE_PDU_OCTETS);
+    }
+}
+
+static void test_decode_hard_errors(void)
+{
+    srand(SEED + 1);
+    for (int t = 0; t < 20; t++)
+    {
+        uint8_t pdu[WALE_PDU_OCTETS], il[WALE_CODED_BITS], out[WALE_PDU_OCTETS];
+        float soft[WALE_CODED_BITS];
+        test_pdu(pdu);
+        wale_pdu_to_interleaved(pdu, il);
+        for (int i = 0; i < WALE_CODED_BITS; i++)
+            soft[i] = il[i] ? 1.0f : -1.0f;
+        /* spread over the transmission, as a fade would hit them */
+        for (int f = 0; f < FLIPS; f++)
+            soft[f * (WALE_CODED_BITS / FLIPS) + t % (WALE_CODED_BITS / FLIPS)] *= -1.0f;
+        TEST_ASSERT_TRUE(wale_decode_soft(soft, out));
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu, out, WALE_PDU_OCTETS);
+    }
+}
+
+static void test_decode_rejects_damage(void)
+{
+    /* every bit wrong: the CRC must say so */
+    uint8_t pdu[WALE_PDU_OCTETS], il[WALE_CODED_BITS], out[WALE_PDU_OCTETS];
+    float soft[WALE_CODED_BITS];
+    srand(SEED + 2);
+    test_pdu(pdu);
+    wale_pdu_to_interleaved(pdu, il);
+    for (int i = 0; i < WALE_CODED_BITS; i++)
+        soft[i] = (i % 3) ? 1.0f : -1.0f;
+    TEST_ASSERT_FALSE(wale_decode_soft(soft, out));
+}
+
+/* ── Through audio ─────────────────────────────────────────────────── */
+
+typedef struct {
+    float *x;
+    size_t n, cap;
+} audio;
+
+static void audio_put(audio *a, float v)
+{
+    if (a->n == a->cap)
+    {
+        a->cap = a->cap ? 2 * a->cap : 1u << 16;
+        a->x = realloc(a->x, a->cap * sizeof *a->x);
+        TEST_ASSERT_NOT_NULL(a->x);
+    }
+    a->x[a->n++] = v;
+}
+
+static void audio_silence(audio *a, double s)
+{
+    for (size_t i = 0; i < (size_t) (s * WALE_RX_RATE); i++)
+        audio_put(a, 0.0f);
+}
+
+/* One transmission of n PDUs, through channel chan with a carrier offset,
+ * appended at 9600 Hz. */
+static void audio_transmission(audio *a, int waveform, const uint8_t (*pdus)[WALE_PDU_OCTETS], size_t n,
+                               const char *chan, double offset)
+{
+    wale_tx_opts o = { .waveform = waveform, .capture_blocks = 2 };
+    size_t ns_max = wale_tx_symbol_count(&o, n);
+    uint8_t *sym = malloc(ns_max);
+    size_t nt_max = wale_modulated_len(ns_max);
+    float *tx = malloc(nt_max * sizeof *tx);
+    TEST_ASSERT_NOT_NULL(sym);
+    TEST_ASSERT_NOT_NULL(tx);
+    size_t ns = wale_tx_symbols(&o, pdus, n, sym, ns_max);
+    TEST_ASSERT_EQUAL_size_t(ns_max, ns);
+    size_t nt = wale_modulate(sym, ns, tx, nt_max);
+
+    /* to complex baseband at 9600 Hz: mix down, low-pass, decimate */
+    double lp[LP_TAPS], sum = 0.0;
+    for (int k = 0; k < LP_TAPS; k++)
+    {
+        double t = k - (LP_TAPS - 1) / 2.0, fc = LP_HZ / 2.0 / WALE_TX_RATE;
+        double w = 0.54 - 0.46 * cos(2.0 * M_PI * k / (LP_TAPS - 1));
+        lp[k] = (t == 0.0 ? 2.0 * fc : sin(2.0 * M_PI * fc * t) / (M_PI * t)) * w;
+        sum += lp[k];
+    }
+    size_t nb = nt / DECIMATE;
+    double complex *bb = calloc(nb, sizeof *bb);
+    TEST_ASSERT_NOT_NULL(bb);
+    const double wtx = 2.0 * M_PI * WALE_SUBCARRIER_HZ / WALE_TX_RATE;
+    for (size_t j = 0; j < nb; j++)
+    {
+        double complex acc = 0;
+        for (int k = 0; k < LP_TAPS; k++)
+        {
+            long i = (long) (j * DECIMATE) + k - (LP_TAPS - 1) / 2;
+            if (i >= 0 && (size_t) i < nt)
+                acc += lp[k] * tx[i] * cexp(-I * wtx * (double) i);
+        }
+        bb[j] = 2.0 * acc / sum;
+    }
+
+    hf_channel ch;
+    TEST_ASSERT_EQUAL_INT(0, hf_channel_init(&ch, chan, WALE_RX_RATE));
+    for (size_t i = nb; i-- > 0;)
+        bb[i] = hf_channel_out(&ch, i, bb[i], i >= (size_t) ch.delay ? bb[i - (size_t) ch.delay] : 0);
+    for (size_t i = 0; i < nb; i++)
+    {
+        double ph = 2.0 * M_PI * (WALE_SUBCARRIER_HZ + offset) * (double) i / WALE_RX_RATE;
+        audio_put(a, (float) creal(bb[i] * cexp(I * ph)));
+    }
+    free(bb);
+    free(tx);
+    free(sym);
+}
+
+/* White noise over all of a, for snr_db in 3 kHz against a signal of
+ * power p (the transmissions' level). */
+static void audio_noise(audio *a, double p, double snr_db)
+{
+    double sigma = sqrt(p / pow(10.0, snr_db / 10.0) * (WALE_RX_RATE / 2.0) / SNR_BW_HZ);
+    for (size_t i = 0; i < a->n; i++)
+        a->x[i] += (float) (sigma * hf_channel_gauss());
+}
+
+/* The transmissions' mean power: WALE_TX_LEVEL / sqrt(2) RMS. */
+#define TX_POWER (WALE_TX_LEVEL * WALE_TX_LEVEL / 2.0)
+
+static void receive(const audio *a, events *e)
+{
+    memset(e, 0, sizeof *e);
+    wale_rx *rx = wale_rx_new(on_event, e);
+    TEST_ASSERT_NOT_NULL(rx);
+    /* in chunks, as audio arrives */
+    enum { CHUNK = 480 };
+    for (size_t i = 0; i < a->n; i += CHUNK)
+        wale_rx_feed(rx, a->x + i, a->n - i < CHUNK ? a->n - i : CHUNK);
+    wale_rx_flush(rx);
+    wale_rx_free(rx);
+}
+
+static void one_waveform(int waveform, const char *chan, double snr_db, double offset)
+{
+    uint8_t pdu[1][WALE_PDU_OCTETS];
+    audio a = {0};
+    events e;
+    srand(SEED + (unsigned) waveform);
+    test_pdu(pdu[0]);
+    audio_silence(&a, GAP_S);
+    audio_transmission(&a, waveform, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, chan, offset);
+    audio_silence(&a, GAP_S);
+    audio_noise(&a, TX_POWER, snr_db);
+    receive(&a, &e);
+    free(a.x);
+
+    TEST_ASSERT_EQUAL_INT(1, e.n);
+    TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+    TEST_ASSERT_EQUAL_INT(waveform, e.ev[0].waveform);
+    TEST_ASSERT_FALSE(e.ev[0].more);
+    TEST_ASSERT_EQUAL_UINT(0, e.ev[0].index);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(1, e.probes);
+    TEST_ASSERT_FLOAT_WITHIN(1.0f, (float) offset, (float) e.ev[0].freq_hz);
+}
+
+static void test_deep_awgn(void)   { one_waveform(WALE_WAVEFORM_DEEP, "awgn", DEEP_SNR_DB, 0.0); }
+static void test_fast_awgn(void)   { one_waveform(WALE_WAVEFORM_FAST, "awgn", FAST_SNR_DB, 0.0); }
+static void test_deep_offset(void) { one_waveform(WALE_WAVEFORM_DEEP, "awgn", DEEP_SNR_DB, -OFFSET_HZ); }
+static void test_fast_offset(void) { one_waveform(WALE_WAVEFORM_FAST, "awgn", FAST_SNR_DB, OFFSET_HZ); }
+static void test_deep_poor(void)   { one_waveform(WALE_WAVEFORM_DEEP, "mpp", POOR_DEEP_SNR_DB, 0.0); }
+static void test_fast_poor(void)   { one_waveform(WALE_WAVEFORM_FAST, "mpp", POOR_FAST_SNR_DB, 0.0); }
+
+/* Several PDUs in one transmission, then the other waveform right after:
+ * all of them, in order, and nothing else. */
+static void test_sequence(void)
+{
+    enum { DEEP_N = 3, FAST_N = 2 };
+    uint8_t deep[DEEP_N][WALE_PDU_OCTETS], fast[FAST_N][WALE_PDU_OCTETS];
+    audio a = {0};
+    events e;
+    srand(SEED + 7);
+    for (int i = 0; i < DEEP_N; i++)
+        test_pdu(deep[i]);
+    for (int i = 0; i < FAST_N; i++)
+        test_pdu(fast[i]);
+    audio_silence(&a, GAP_S);
+    audio_transmission(&a, WALE_WAVEFORM_DEEP, (const uint8_t (*)[WALE_PDU_OCTETS]) deep, DEEP_N, "awgn", 0.0);
+    audio_silence(&a, GAP_S);
+    audio_transmission(&a, WALE_WAVEFORM_FAST, (const uint8_t (*)[WALE_PDU_OCTETS]) fast, FAST_N, "awgn", 0.0);
+    audio_silence(&a, GAP_S);
+    audio_noise(&a, TX_POWER, FAST_SNR_DB);
+    receive(&a, &e);
+    free(a.x);
+
+    /* with M set the receiver tries the slot after the last PDU too: one
+     * failed PDU after each transmission */
+    wale_rx_event ok[MAX_EVENTS];
+    int n_ok = 0, n_failed = 0;
+    for (int i = 0; i < e.n; i++)
+    {
+        if (e.ev[i].crc_ok)
+            ok[n_ok++] = e.ev[i];
+        else
+            n_failed++;
+    }
+    TEST_ASSERT_EQUAL_INT(2, n_failed);
+    TEST_ASSERT_EQUAL_INT(DEEP_N + FAST_N, n_ok);
+    for (int i = 0; i < DEEP_N + FAST_N; i++)
+    {
+        bool is_deep = i < DEEP_N;
+        int k = is_deep ? i : i - DEEP_N;
+        TEST_ASSERT_TRUE(ok[i].more);
+        TEST_ASSERT_EQUAL_INT(is_deep ? WALE_WAVEFORM_DEEP : WALE_WAVEFORM_FAST, ok[i].waveform);
+        TEST_ASSERT_EQUAL_UINT((unsigned) k, ok[i].index);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(is_deep ? deep[k] : fast[k], ok[i].pdu, WALE_PDU_OCTETS);
+    }
+}
+
+/* Noise alone, and exact silence: no transmission found. */
+static void test_nothing(void)
+{
+    audio a = {0};
+    events e;
+    srand(SEED + 9);
+    for (size_t i = 0; i < (size_t) NOISE_S * WALE_RX_RATE; i++)
+        audio_put(&a, (float) hf_channel_gauss());
+    audio_silence(&a, GAP_S);   /* noise, then zeros: the edge is no preamble either */
+    receive(&a, &e);
+    free(a.x);
+    TEST_ASSERT_EQUAL_INT(0, e.n);
+    TEST_ASSERT_EQUAL_INT(0, e.probes);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_decode_clean);
+    RUN_TEST(test_decode_hard_errors);
+    RUN_TEST(test_decode_rejects_damage);
+    RUN_TEST(test_deep_awgn);
+    RUN_TEST(test_fast_awgn);
+    RUN_TEST(test_deep_offset);
+    RUN_TEST(test_fast_offset);
+    RUN_TEST(test_deep_poor);
+    RUN_TEST(test_fast_poor);
+    RUN_TEST(test_sequence);
+    RUN_TEST(test_nothing);
+    return UNITY_END();
+}
