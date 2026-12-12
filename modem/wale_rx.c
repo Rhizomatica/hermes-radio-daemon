@@ -100,22 +100,27 @@
 /* A probe heard again within this many samples is the same probe. */
 #define PROBE_GAP      (WALE_RX_RATE / 2)
 
-/* Deep RAKE: taps from 2 symbols before the main path to 8 after (3.3 ms,
- * beyond the poor channel's 2 ms); a tap under 1/10 of the strongest's
- * power is left out of the sum; the decision-directed update's weight per
- * 64-symbol group (27 ms). */
-#define RAKE_PRE       2
+/* Deep RAKE: taps from 8 symbols before the path the receiver timed itself
+ * on to 8 after (3.3 ms each way, beyond the poor channel's 2 ms): that path
+ * is the strongest one during the preamble, which may be the later one; the
+ * decision-directed update's weight per 64-symbol group (27 ms). */
+#define RAKE_PRE       8
 #define RAKE_POST      8
 #define RAKE_TAPS      (RAKE_PRE + 1 + RAKE_POST)
-#define RAKE_FLOOR     0.1
 #define RAKE_ALPHA     0.3
+/* The noise and the SNR (and the gate on it) come from the taps from 2
+ * symbols before the timed path, not all 8: at a transmission's end the
+ * earliest taps catch the preamble's sidelobes off the data, and junk
+ * would pass the gate. */
+#define SNR_PRE        2
 #define DEEP_GROUP     (WALE_DEEP_WALSH_LEN * WALE_DEEP_WALSH_REPEAT)               /* 64 */
 #define DEEP_GROUPS    (WALE_CODED_BITS / 4)                                        /* 48 */
 
-/* Fast: the K block's cyclic estimate covers 16 delays, read as 4 before
- * the main path to 11 after; the equaliser keeps the 6 strongest
+/* Fast: the K block's cyclic estimate covers 16 delays, read as 8 before
+ * the path the receiver timed itself on to 7 after (as the RAKE's: that
+ * path may be the later one); the equaliser keeps the 6 strongest
  * neighbouring ones (memory 5, 32 states). */
-#define K_PRE          4
+#define K_PRE          8
 #define FAST_MEM       5
 #define FAST_STATES    (1 << FAST_MEM)
 #define FAST_U         WALE_FAST_DATA_BLOCK                                          /* 96 */
@@ -484,16 +489,16 @@ static bool start_transmission(wale_rx *rx, uint64_t t, int b)
     }
     double noise = 0.0, es = 0.0;
     int cnt = 0;
-    for (int n = RAKE_POST; n < npre - RAKE_PRE; n++)
+    for (int n = RAKE_POST; n < npre - SNR_PRE; n++)
     {
         float complex model = 0;
-        for (int d = -RAKE_PRE; d <= RAKE_POST; d++)
+        for (int d = -SNR_PRE; d <= RAKE_POST; d++)
             model += rx->rake[d + RAKE_PRE] * phasor(pre[n - d]);
         float complex e = Z(rx, n) - model;
         noise += crealf(e * conjf(e));
         cnt++;
     }
-    for (int k = 0; k < RAKE_TAPS; k++)
+    for (int k = RAKE_PRE - SNR_PRE; k < RAKE_TAPS; k++)
         es += crealf(rx->rake[k] * conjf(rx->rake[k]));
     rx->noise = cnt ? noise / cnt : 1.0;
     if (rx->noise < NOISE_MIN)
@@ -516,35 +521,33 @@ static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
     for (int g = 0; g < DEEP_GROUPS; g++)
     {
         long n0 = n_start + (long) g * DEEP_GROUP;
-        float complex sc[DEEP_GROUP], v[WALE_DEEP_WALSH_LEN] = {0}, rk[DEEP_GROUP];
-        double emax = 0.0;
-        bool use[RAKE_TAPS];
-        for (int k = 0; k < RAKE_TAPS; k++)
-            if (crealf(rx->rake[k] * conjf(rx->rake[k])) > emax)
-                emax = crealf(rx->rake[k] * conjf(rx->rake[k]));
-        for (int k = 0; k < RAKE_TAPS; k++)
-            use[k] = crealf(rx->rake[k] * conjf(rx->rake[k])) >= RAKE_FLOOR * emax;
-        for (int j = 0; j < DEEP_GROUP; j++)
-        {
-            sc[j] = phasor(wale_deep_scrambler_next(&rx->dscr));
-            float complex acc = 0;
-            for (int k = 0; k < RAKE_TAPS; k++)
-                if (use[k])
-                    acc += conjf(rx->rake[k]) * Z(rx, n0 + j + k - RAKE_PRE);
-            rk[j] = acc * conjf(sc[j]);
-            v[j % WALE_DEEP_WALSH_LEN] += rk[j];
-        }
-        double m[WALE_DEEP_WALSH_LEN];
+        /* Each tap's 16 Walsh correlations, without its phase, weighted by its
+         * power against the noise in a group: the taps' phases come from past
+         * decisions, and one fade that leaves them wrong would otherwise
+         * keep every decision after it wrong. */
+        float complex sc[DEEP_GROUP];
+        double m[WALE_DEEP_WALSH_LEN] = {0};
         int best = 0;
-        for (int q = 0; q < WALE_DEEP_WALSH_LEN; q++)
+        for (int j = 0; j < DEEP_GROUP; j++)
+            sc[j] = phasor(wale_deep_scrambler_next(&rx->dscr));
+        for (int k = 0; k < RAKE_TAPS; k++)
         {
-            double s = 0.0;
-            for (int j = 0; j < WALE_DEEP_WALSH_LEN; j++)
-                s += wale_deep_walsh[q][j] ? -crealf(v[j]) : crealf(v[j]);   /* chip 4 is -1 */
-            m[q] = s;
-            if (s > m[best])
-                best = q;
+            double pk = crealf(rx->rake[k] * conjf(rx->rake[k]));
+            double w = pk / (pk + rx->noise / DEEP_GROUP);
+            float complex v[WALE_DEEP_WALSH_LEN] = {0};
+            for (int j = 0; j < DEEP_GROUP; j++)
+                v[j % WALE_DEEP_WALSH_LEN] += Z(rx, n0 + j + k - RAKE_PRE) * conjf(sc[j]);
+            for (int q = 0; q < WALE_DEEP_WALSH_LEN; q++)
+            {
+                float complex c = 0;
+                for (int j = 0; j < WALE_DEEP_WALSH_LEN; j++)
+                    c += wale_deep_walsh[q][j] ? -v[j] : v[j];   /* chip 4 is -1 */
+                m[q] += w * crealf(c * conjf(c)) / DEEP_GROUP;
+            }
         }
+        for (int q = 1; q < WALE_DEEP_WALSH_LEN; q++)
+            if (m[q] > m[best])
+                best = q;
         /* soft bits, the quad-bit's MSB first: max-log */
         for (int i = 0; i < 4; i++)
         {
@@ -575,7 +578,7 @@ static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
 
 /* ── Fast data ─────────────────────────────────────────────────────── */
 
-/* The taps from the K block at symbol kpos: h[d + K_PRE], d = -K_PRE..11. */
+/* The taps from the K block at symbol kpos: h[d + K_PRE], d = -K_PRE..7. */
 static void k_estimate(const wale_rx *rx, long kpos, float complex h[WALE_FAST_PROBE_LEN])
 {
     for (int d = -K_PRE; d < WALE_FAST_PROBE_LEN - K_PRE; d++)
@@ -873,7 +876,14 @@ static void run(wale_rx *rx)
                 if (ev.pdu[0] >> WALE_PDU_PROTO_SHIFT == WALE_PROTO_LSU && !(ev.pdu[0] & WALE_PDU_M_BIT))
                     last = true;
             }
-            if (last || !ev.crc_ok || rx->pdu_index >= WALE_TX_MAX_PDUS)
+            if (!ev.crc_ok && rx->pdu_index == 0)
+            {
+                /* nothing of it read: the detection may have been early, on
+                 * part of the preamble, so search on from just after it */
+                rx->scan = rx->resume;
+                rx->st = ST_SEARCH;
+            }
+            else if (last || !ev.crc_ok || rx->pdu_index >= WALE_TX_MAX_PDUS)
             {
                 rx->scan = (rx->t0 + (uint64_t) slot_start(rx, rx->pdu_index) * SPS) & ~(uint64_t) 1;
                 rx->st = ST_SEARCH;
@@ -971,6 +981,9 @@ static void compact(wale_rx *rx)
         /* the PDU under way, from its K block or the RAKE's reach before it */
         long from = slot_start(rx, rx->pdu_index) - FAST_K - RAKE_PRE;
         keep = rx->t0 + (uint64_t) (from > 0 ? from : 0) * SPS;
+        /* and where the search resumes if the first PDU fails */
+        if (rx->pdu_index == 0 && rx->resume < keep)
+            keep = rx->resume;
     }
     uint64_t back = (uint64_t) (COMMON_OFF + RAKE_PRE + SEG) * SPS;
     keep = keep > back ? keep - back : 0;

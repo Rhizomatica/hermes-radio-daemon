@@ -328,7 +328,9 @@ through a callback:
   noise measured on the whole preamble.
 - **Deep:** a RAKE over those taps, the 16 Walsh words' correlations per 64-symbol group (the 4
   repeats summed after descrambling), max-log soft bits; each decision refreshes the taps, so the
-  RAKE follows fading through the 1.28 s of a PDU.
+  RAKE follows fading through the 1.28 s of a PDU. (Since §13: the taps reach 8 symbols each side of
+  the timed path, and each tap's correlations are combined without their phase, weighted by its
+  power.)
 - **Fast:** the second half of each K block, against the Frank sequence, is a cyclic correlation:
   it gives the channel's taps directly. Taps are interpolated between K blocks, and a max-log
   BCJR (an MLSE equaliser with soft output, 32 states over the strongest 6 taps) gives each bit's
@@ -474,16 +476,41 @@ carries; air time is the whole burst, preamble included.
 
 | Mode | Payload bits | Air time (s) | AWGN | Good | Poor | 5 ms, 5 Hz |
 |---|---|---|---|---|---|---|
-| Deep WALE | 80 | 1.53 | −9.4 / −6.8 | −8.2 / −0.7 | −6.4 / +18 ¹ | n/r (17 %) |
-| Fast WALE | 80 | 0.25 | −1.9 / −0.3 | −0.7 / +5.6 | +0.3 / +10 | n/r (36 %) |
+| Deep WALE | 80 | 1.53 | −9.4 / −6.8 | −8.1 / 0.0 | −6.9 / +0.9 | −3.6 / +0.5 |
+| Fast WALE | 80 | 0.25 | −1.9 / −0.3 | −0.7 / +5.4 | +0.2 / +7.6 | n/r (52 %) |
 | Mercury MFSK (1 kHz) | 784 | 13.12 | −11.8 / −10.4 | −9.5 / −3.2 | −8.9 / −5.8 | below −8 / −5.0 |
 | Mercury MFSK500 | 784 | 26.24 | −15.4 / −14.2 | −12.7 / −8.2 | −12.5 / −10.0 | below −12 / −9.6 |
 | Mercury MFSK2K | 784 | 6.56 | −9.5 / −8.7 | −6.7 / −1.7 | −6.4 / −3.5 | −6.0 / −4.1 |
 | Mercury DATAC16 | 112 | 3.74 | −12.2 / −10.0 | −10.4 / 0.0 | −7.8 / n/r (94 %) | −1.3 / n/r (65 %) |
 | Mercury PSKC | 112 | 1.44 | −8.9 / −7.8 | −8.1 / −1.5 | −7.2 / −2.6 | −5.1 / −3.0 |
 
-¹ Deep WALE stays at 92–94 % from +2 to +15 dB on the poor channel and reaches 96 % at +20 dB: a few
-percent of transmissions are missed whatever the SNR.
+The WALE rows are from the receiver after the fixes below. Before them, Deep WALE stayed at 92–94 % from
++2 to +15 dB on the poor channel (−6.4 dB at 50 %), and neither waveform got through the 5 Hz channel
+(Deep 17 %, Fast 36 % at best).
+
+**What lost those transmissions** (Deep at +15 dB on the poor channel, each miss traced Walsh group
+by Walsh group against the transmitted words):
+
+- *The window of taps was one-sided.* The receiver times itself on the strongest path in the
+  preamble, which on a two-path channel is often the later one; the RAKE looked only 2 symbols before
+  it (Fast's estimate 4), and the earlier path, 4.8 symbols before, was left outside. When the timed
+  path faded and the earlier one took over, it was pure interference, and wrong words won with more
+  energy than the right one. Now both look 8 symbols each way (`RAKE_PRE`, `K_PRE`).
+- *Deep's taps were followed coherently from past decisions.* A fade that left their phases wrong
+  made every decision after it wrong, for the rest of the PDU. Each tap's Walsh correlations are now
+  combined without their phase, weighted by the tap's power against the noise; the taps are still
+  updated from the decisions, but only their power is used. This is also what makes 5 Hz fading
+  workable.
+- *An early detection on part of the preamble used up the transmission.* A detection a few Walsh
+  symbols early can pass the gate at about −12 dB; its PDU failed its CRC, and the search went on
+  after the whole slot, past the real preamble. After a failed first PDU the search now goes on from
+  just after the detection.
+- The SNR, the noise and the gate on them still count the taps from 2 symbols before the timed path
+  only (`SNR_PRE`): with all 8, the earliest taps catch the preamble's sidelobes off the data at a
+  transmission's end, and about 10 % of transmissions left a junk event behind them.
+
+On AWGN and the good channel nothing changed (within 2 % at every point). In 10 minutes of noise
+alone, neither receiver reported anything.
 
 **Per delivered bit** (AWGN, at 50 %: the SNR plus 10·log10(3000 Hz × air time / payload bits), an
 Eb/N0 that counts the preamble's energy): Deep WALE 8.2 dB, Fast WALE 7.7, Mercury MFSK 5.2, MFSK500
@@ -497,12 +524,11 @@ What it shows:
   short, so WALE's short frame is what it is for.
 - **Per bit, Mercury's MFSK modes are about 3 dB more efficient** than either WALE waveform, which
   is what long frames with a strong code buy; WALE's preamble is a large part of each transmission.
-- **On fading, Deep WALE's 50 % points hold up** (−8.2 good, −6.4 poor: 1.3 and 2.5 dB behind the
-  floor MFSK's), but it never gets clear of the few percent it misses on the poor channel (footnote 1), where
-  the MFSK modes and PSKC reach 95 %. Each miss costs a retry.
-- **Neither WALE waveform survives a 5 Hz Doppler spread**, which the standard doesn't ask of it;
-  Mercury's MFSK modes and PSKC do. On such a channel a link has to be set up with Mercury's own
-  calling, not WALE.
+- **On fading, Deep WALE holds up**: −8.1 dB (good) and −6.9 dB (poor) at 50 %, 1.4 and 2.0 dB behind
+  the floor MFSK's in a ninth of its air time, and 95 % from about +1 dB on both.
+- **On the 5 ms / 5 Hz channel Deep WALE gets through** (−3.6 dB at 50 %, 95 % from +0.5 dB), which
+  the standard doesn't ask of it: better than DATAC16, about 1.5 dB behind PSKC. Fast WALE doesn't
+  (52 % at best): its equaliser follows the channel from K block to K block, 53 ms apart.
 - **Fast WALE fits where Mercury's data modes will run anyway**: it delivers 95 % at about 0 dB AWGN
   and +6 dB good, about what Mercury's faster data modes need anyway (DATAC3: 90 % at +0.2 dB AWGN,
   measured on Mercury's own channel model), in a sixth of Deep's air time.

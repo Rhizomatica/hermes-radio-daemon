@@ -45,6 +45,13 @@ void tearDown(void) {}
 /* the retune test: a call's capture probe of this many blocks (0.8 s, a
  * scan dwell's worth), the receiver tuned to it this far in */
 #define LONG_PROBE_BLOCKS 20
+/* The path handover: two paths 2 ms apart (the poor channel's spread, in
+ * 9600 Hz samples); the later one alone through the preamble, the earlier
+ * one alone from 30 % into the transmission to 50 %; at this SNR. */
+#define HANDOVER_DELAY  19
+#define HANDOVER_FROM   0.3
+#define HANDOVER_TO     0.5
+#define HANDOVER_SNR_DB 20.0
 #define RETUNE_S        0.5
 
 typedef struct {
@@ -148,7 +155,8 @@ static void audio_silence(audio *a, double s)
 }
 
 /* One transmission of n PDUs after a capture probe of `blocks`, through
- * channel chan with a carrier offset, appended at 9600 Hz. */
+ * channel chan (NULL: the path handover) with a carrier offset, appended
+ * at 9600 Hz. */
 static void audio_probe_transmission(audio *a, int waveform, const uint8_t (*pdus)[WALE_PDU_OCTETS], size_t n,
                                      const char *chan, double offset, unsigned blocks)
 {
@@ -189,9 +197,19 @@ static void audio_probe_transmission(audio *a, int waveform, const uint8_t (*pdu
     }
 
     hf_channel ch;
-    TEST_ASSERT_EQUAL_INT(0, hf_channel_init(&ch, chan, WALE_RX_RATE));
-    for (size_t i = nb; i-- > 0;)
-        bb[i] = hf_channel_out(&ch, i, bb[i], i >= (size_t) ch.delay ? bb[i - (size_t) ch.delay] : 0);
+    if (!chan)
+        for (size_t i = nb; i-- > 0;)
+        {
+            double f = ((double) i / (double) nb - HANDOVER_FROM) / (HANDOVER_TO - HANDOVER_FROM);
+            f = f < 0.0 ? 0.0 : f > 1.0 ? 1.0 : f;
+            bb[i] = f * bb[i] + (1.0 - f) * (i >= HANDOVER_DELAY ? bb[i - HANDOVER_DELAY] : 0);
+        }
+    else
+    {
+        TEST_ASSERT_EQUAL_INT(0, hf_channel_init(&ch, chan, WALE_RX_RATE));
+        for (size_t i = nb; i-- > 0;)
+            bb[i] = hf_channel_out(&ch, i, bb[i], i >= (size_t) ch.delay ? bb[i - (size_t) ch.delay] : 0);
+    }
     for (size_t i = 0; i < nb; i++)
     {
         double ph = 2.0 * M_PI * (WALE_SUBCARRIER_HZ + offset) * (double) i / WALE_RX_RATE;
@@ -256,6 +274,30 @@ static void one_waveform(int waveform, const char *chan, double snr_db, double o
     TEST_ASSERT_GREATER_OR_EQUAL_INT(1, e.probes);
     TEST_ASSERT_FLOAT_WITHIN(1.0f, (float) offset, (float) e.ev[0].freq_hz);
 }
+
+/* The receiver times itself on the strongest path in the preamble, here
+ * the later one; when that one fades and the earlier one takes over, the
+ * data must still decode, and nothing else be reported. */
+static void handover(int waveform)
+{
+    uint8_t pdu[1][WALE_PDU_OCTETS];
+    audio a = {0};
+    events e;
+    srand(SEED + (unsigned) waveform);
+    test_pdu(pdu[0]);
+    audio_silence(&a, GAP_S);
+    audio_probe_transmission(&a, waveform, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, NULL, 0.0, 0);
+    audio_silence(&a, GAP_S);
+    audio_noise(&a, TX_POWER, HANDOVER_SNR_DB);
+    receive(&a, &e);
+    free(a.x);
+    TEST_ASSERT_EQUAL_INT(1, e.n);
+    TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+}
+
+static void test_deep_handover(void) { handover(WALE_WAVEFORM_DEEP); }
+static void test_fast_handover(void) { handover(WALE_WAVEFORM_FAST); }
 
 static void test_deep_awgn(void)   { one_waveform(WALE_WAVEFORM_DEEP, "awgn", DEEP_SNR_DB, 0.0); }
 static void test_fast_awgn(void)   { one_waveform(WALE_WAVEFORM_FAST, "awgn", FAST_SNR_DB, 0.0); }
@@ -408,6 +450,8 @@ int main(void)
     RUN_TEST(test_fast_offset);
     RUN_TEST(test_deep_poor);
     RUN_TEST(test_fast_poor);
+    RUN_TEST(test_deep_handover);
+    RUN_TEST(test_fast_handover);
     RUN_TEST(test_sequence);
     RUN_TEST(test_lsu_more_bit);
     RUN_TEST(test_retune_mid_probe);
