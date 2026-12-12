@@ -214,24 +214,49 @@ rule as well:
 - **Fast scrambler:** x⁹ + x⁴ + 1, as drawn in Figure G-10, has period 511.
 
 **What only the readings support:**
-- TLC (256 symbols), the capture probe (96) and the preamble scrambler nScramble (32) have no
-  structure to check against. None of them is a run of the Deep scrambler's output.
+- TLC (256 symbols) has no structure to check against, and no recording has confirmed it yet
+  (below). None of it is a run of the Deep scrambler's output.
 - In TLC, symbols 1 and 7 are rare (16 and 18 of 256, against 34–40 for the others). Both
   readings agree on every one, so this seems to be by design.
 
-**What the standard leaves open** (to settle in phase 1 by the most natural reading, then by a
-peer in phase 4):
+**Checked against recordings** (2026-12-12). Two public sample recordings of another WALE
+implementation, on the Signal Identification Wiki's "4G ALE WALE" page: an asynchronous call
+in Deep WALE (150 capture probe blocks, the preamble, one PDU) and a confirm in Fast WALE (the
+preamble, K, one PDU). Both are clean, 4 samples a symbol, so every symbol was read without
+error:
+- **Capture probe:** all 150 blocks equal our 96 symbols. A third recording, of an on-air
+  call at 6950 kHz, has them too (0 to 2 errors a block, from noise).
+- **Deep:** the preamble equals ours for one PDU (M = 0, counter 0), so nScramble, the
+  preamble Walsh sets and the fixed di-bits are right. Under our 159-bit scrambler, its
+  start and Table G-IX, the data is 48 exact Walsh words, each sent 4 times.
+- **Fast:** the preamble and the K blocks equal ours.
+- **The code:** both PDUs decode, with our bit order, interleaver and taps, to exact
+  codewords; any other reading leaves 22 to 24 coded bits wrong.
+- **The CRC** of neither PDU checks. Their contents are protected (linking protection,
+  Appendix H, covers all 96 bits) or made up; nothing about our CRC follows from that.
+- `tests/modem/test_wale_tx` builds both transmissions again from the decoded PDUs and must
+  give the recordings' symbols exactly.
+
+The on-air call has a standard capture probe, but no part of our preambles or TLC after it,
+even in 32-symbol pieces. That agrees with published analyses of these on-air calls, which
+find a longer preamble than G.5.1.7.1's (a proprietary variant). So that call confirms only
+the capture probe.
+
+**What the standard leaves open**, and how each point was settled:
 1. **Fast scrambler bit order.** Figure G-10 takes the symbol from x², x¹ and x⁰, but doesn't
-   say which is the MSB. We read x² as the MSB, in the order drawn.
+   say which is the MSB. We read x² as the MSB, in the order drawn. **The recording
+   agrees:** of every 9-bit LFSR, phase and bit order, only ours descrambles it.
 2. **Fast scrambler reset.** It "shall be initialized to 1 at the start of each data frame".
-   We read a frame as one PDU's K U K U K (Figure G-9), not each 96-symbol block. How several
-   PDUs in one Fast transmission share their K blocks is not drawn.
+   We read a frame as one PDU's K U K U K (Figure G-9). **The recording says otherwise:** the
+   scrambler starts again at each 96-symbol data block U. With that, all 192 data symbols
+   descramble to 0 or 4 (115 of 192 with one start per PDU). Fixed in `wale_fast_pdu()`.
 3. **CRC bit order.** The register method, preset and inversion are given, and so is where the
-   CRC's bits go. It doesn't say in which order the 80 PDU bits enter the register. The natural
-   reading is in the order they are sent (LSB of each octet first, G.5.2).
+   CRC's bits go. **G.5.2.2 settles the rest:** it gives STANAG 5066's C code for the CRC (the
+   reflected polynomial 0x9299, each octet LSB first, preset and inverted), and ours fills the
+   same octets for any PDU (`test_crc_standard_code`).
 4. **Encoder taps.** T1 and T2 are given as polynomials, so their direction depends on the
    figure. Figure G-7 feeds the input into the x⁸ cell, so x*ᵏ* is the input delayed 8 − *k*.
-   The masks are written that way.
+   The masks are written that way. **The recordings agree** (the code, above).
 
 ## 10. Phase 1: the transmit chain
 
