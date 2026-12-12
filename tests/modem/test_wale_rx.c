@@ -13,6 +13,7 @@
 
 #include "hf_channel.h"
 #include "unity.h"
+#include "wale_pdu.h"
 #include "wale_rx.h"
 #include "wale_tables.h"
 #include "wale_tx.h"
@@ -297,6 +298,39 @@ static void test_sequence(void)
     }
 }
 
+/* Link setup PDUs carry their own M bit: the receiver stops at the PDU
+ * that clears it, and tries no slot after it. */
+static void test_lsu_more_bit(void)
+{
+    enum { N = 2 };
+    uint8_t pdus[N][WALE_PDU_OCTETS];
+    const wale_lsu lsu[N] = {
+        { .type = WALE_LSU_REQ, .more = true, .code = WALE_TRAFFIC_MERCURY, .caller = 1, .called = 2,
+          .vec_a = WALE_SUBCH_3KHZ },
+        { .type = WALE_LSU_STATUS, .code = WALE_STATUS_NORMAL, .caller = 1, .vec_a = WALE_SUBCH_3KHZ },
+    };
+    for (int i = 0; i < N; i++)
+        TEST_ASSERT_TRUE(wale_lsu_pack(&lsu[i], pdus[i]));
+    for (int w = WALE_WAVEFORM_DEEP; w <= WALE_WAVEFORM_FAST; w++)
+    {
+        audio a = {0};
+        events e;
+        srand(SEED + 11);
+        audio_silence(&a, GAP_S);
+        audio_transmission(&a, w, (const uint8_t (*)[WALE_PDU_OCTETS]) pdus, N, "awgn", 0.0);
+        audio_silence(&a, GAP_S);
+        audio_noise(&a, TX_POWER, FAST_SNR_DB);
+        receive(&a, &e);
+        free(a.x);
+        TEST_ASSERT_EQUAL_INT(N, e.n);
+        for (int i = 0; i < N; i++)
+        {
+            TEST_ASSERT_TRUE(e.ev[i].crc_ok);
+            TEST_ASSERT_EQUAL_UINT8_ARRAY(pdus[i], e.ev[i].pdu, WALE_PDU_OCTETS);
+        }
+    }
+}
+
 /* Noise alone, and exact silence: no transmission found. */
 static void test_nothing(void)
 {
@@ -325,6 +359,7 @@ int main(void)
     RUN_TEST(test_deep_poor);
     RUN_TEST(test_fast_poor);
     RUN_TEST(test_sequence);
+    RUN_TEST(test_lsu_more_bit);
     RUN_TEST(test_nothing);
     return UNITY_END();
 }

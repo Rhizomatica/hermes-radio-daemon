@@ -238,7 +238,7 @@ wale_tool: utils/wale_tool.c modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c
 # The WALE receiver against the transmitter through simulated HF channels
 # (utils/wale_sim.c): the performance tables of MIL-STD-188-141D. Not installed.
 all: wale_sim
-wale_sim: utils/wale_sim.c utils/hf_channel.c utils/hf_channel.h modem/wale_rx.c modem/wale_rx.h modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
+wale_sim: utils/wale_sim.c utils/hf_channel.c utils/hf_channel.h modem/wale_rx.c modem/wale_rx.h modem/wale_pdu.h modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
 	$(CC) $(CFLAGS) -Imodem -Iutils utils/wale_sim.c utils/hf_channel.c modem/wale_rx.c modem/wale_tx.c modem/wale_tables.c -o wale_sim -lm
 
 # ── Go API layer (api), linked in as a C archive ──────

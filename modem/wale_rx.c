@@ -41,6 +41,7 @@
 #include <string.h>
 
 #include "wale_rx.h"
+#include "wale_pdu.h"
 
 /* ── Sizes and limits ──────────────────────────────────────────────── */
 
@@ -855,13 +856,19 @@ static void run(wale_rx *rx)
             };
             ev.crc_ok = rx->waveform == WALE_WAVEFORM_DEEP ? deep_pdu(rx, ev.pdu) : fast_pdu(rx, ev.pdu);
             emit(rx, &ev);
-            /* M says more PDUs follow, but not how many: PDUs are read
-             * until one fails its CRC (the slot after the last), and the
-             * search goes on from where that slot starts, so a
-             * transmission right after is not missed */
+            /* The preamble's M says more PDUs follow, but not how many. A
+             * link setup PDU says it itself, in its own M bit (wale_pdu.h);
+             * other PDUs are read until one fails its CRC (the slot after
+             * the last). The search goes on from where the next slot
+             * starts, so a transmission right after is not missed. */
+            bool last = !rx->more;
             if (ev.crc_ok)
+            {
                 rx->pdu_index++;
-            if (!rx->more || !ev.crc_ok || rx->pdu_index >= WALE_TX_MAX_PDUS)
+                if (ev.pdu[0] >> WALE_PDU_PROTO_SHIFT == WALE_PROTO_LSU && !(ev.pdu[0] & WALE_PDU_M_BIT))
+                    last = true;
+            }
+            if (last || !ev.crc_ok || rx->pdu_index >= WALE_TX_MAX_PDUS)
             {
                 rx->scan = (rx->t0 + (uint64_t) slot_start(rx, rx->pdu_index) * SPS) & ~(uint64_t) 1;
                 rx->st = ST_SEARCH;
