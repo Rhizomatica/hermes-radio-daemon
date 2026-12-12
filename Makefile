@@ -233,10 +233,18 @@ endif
 ale_tool: utils/ale_tool.c modem/ale_engine.h $(ALE_OBJS)
 	$(CC) $(CFLAGS) -Imodem utils/ale_tool.c $(ALE_OBJS) -o ale_tool -lstdc++ -lm
 
+# A recording through a simulated HF channel at an SNR (utils/hf_chan.c):
+# the shared harness for comparing modems. Not installed.
+all: hf_chan
+hf_chan: utils/hf_chan.c utils/hf_channel.c utils/hf_channel.h
+	$(CC) $(CFLAGS) -Iutils utils/hf_chan.c utils/hf_channel.c -o hf_chan -lm
+
 # WALE transmissions offline (utils/wale_tool.c): not installed.
 all: wale_tool
-wale_tool: utils/wale_tool.c modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
-	$(CC) $(CFLAGS) -Imodem utils/wale_tool.c modem/wale_tx.c modem/wale_tables.c -o wale_tool -lm
+wale_tool: utils/wale_tool.c modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h \
+           modem/wale_rx.c modem/wale_rx.h modem/wale_audio.c modem/wale_audio.h
+	$(CC) $(CFLAGS) -Imodem utils/wale_tool.c modem/wale_tx.c modem/wale_tables.c modem/wale_rx.c \
+	    modem/wale_audio.c -o wale_tool -lm
 
 # The WALE receiver against the transmitter through simulated HF channels
 # (utils/wale_sim.c): the performance tables of MIL-STD-188-141D. Not installed.
@@ -431,7 +439,7 @@ install: radio_daemon radio_client dec_beacon
 
 # ── clean ───────────────────────────────────────────────────────
 clean:
-	rm -f radio_daemon radio_client dec_beacon ale_tool wale_tool wale_sim ws_client dstar_crypt_sim rade_crypt_sim \
+	rm -f radio_daemon radio_client dec_beacon ale_tool wale_tool wale_sim hf_chan ws_client dstar_crypt_sim rade_crypt_sim \
 	      utils/dstar_crypt_sim.[od] utils/rade_crypt_sim.[od] utils/hf_channel.[od] \
 	      $(DAEMON_OBJS) $(DAEMON_OBJS:.o=.d) $(TEST_BINS) tests/modem/dec_beacon_t $(TEST_STAMP) \
 	      $(GO_API_LIB) $(GO_API_DIR)/libhermes_api.h .radiod_version
