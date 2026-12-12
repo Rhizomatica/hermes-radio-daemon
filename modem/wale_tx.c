@@ -198,10 +198,11 @@ size_t wale_fast_k(uint8_t *sym)
 size_t wale_fast_pdu(uint8_t *sym, const uint8_t il[WALE_CODED_BITS])
 {
     wale_fast_scrambler s;
+    wale_fast_scrambler_reset(&s);
     size_t n = 0;
     for (int b = 0; b < WALE_CODED_BITS; b++)
     {
-        if (b % WALE_FAST_DATA_BLOCK == 0)
+        if (b > 0 && b % WALE_FAST_DATA_BLOCK == 0)
             wale_fast_scrambler_reset(&s);   /* each data block starts it again */
         uint8_t bpsk = il[b] ? FAST_BIT_ONE_SYMBOL : 0;
         sym[n++] = (uint8_t) ((bpsk + wale_fast_scrambler_next(&s)) % WALE_PSK_ORDER);
