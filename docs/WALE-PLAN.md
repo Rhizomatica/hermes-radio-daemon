@@ -325,7 +325,9 @@ through a callback:
   have (−12 dB Deep, −6 dB Fast; noise measures about −16 dB).
 - **Preamble:** frequency and phase fitted on the known Walsh symbols; the 4 exceptional di-bits
   read coherently (waveform, M, counter); the channel's taps (2 ms of delay spread and more) and the
-  noise measured on the whole preamble.
+  noise measured on the whole preamble. (Since §14: the di-bits are decided together, among the
+  values a preamble can carry, and Deep against Fast also weighs Deep's 9 fixed di-bits before the
+  shared part.)
 - **Deep:** a RAKE over those taps, the 16 Walsh words' correlations per 64-symbol group (the 4
   repeats summed after descrambling), max-log soft bits; each decision refreshes the taps, so the
   RAKE follows fading through the 1.28 s of a PDU. (Since §13: the taps reach 8 symbols each side of
@@ -476,7 +478,7 @@ carries; air time is the whole burst, preamble included.
 
 | Mode | Payload bits | Air time (s) | AWGN | Good | Poor | 5 ms, 5 Hz |
 |---|---|---|---|---|---|---|
-| Deep WALE | 80 | 1.53 | −9.4 / −6.8 | −8.1 / 0.0 | −6.9 / +0.9 | −3.6 / +0.5 |
+| Deep WALE | 80 | 1.53 | −9.7 / −8.1 | −8.6 / −2.0 | −7.2 / 0.0 | −4.3 / −0.6 |
 | Fast WALE | 80 | 0.25 | −1.9 / −0.3 | −0.7 / +5.4 | +0.2 / +7.6 | n/r (52 %) |
 | Mercury MFSK (1 kHz) | 784 | 13.12 | −11.8 / −10.4 | −9.5 / −3.2 | −8.9 / −5.8 | below −8 / −5.0 |
 | Mercury MFSK500 | 784 | 26.24 | −15.4 / −14.2 | −12.7 / −8.2 | −12.5 / −10.0 | below −12 / −9.6 |
@@ -484,7 +486,7 @@ carries; air time is the whole burst, preamble included.
 | Mercury DATAC16 | 112 | 3.74 | −12.2 / −10.0 | −10.4 / 0.0 | −7.8 / n/r (94 %) | −1.3 / n/r (65 %) |
 | Mercury PSKC | 112 | 1.44 | −8.9 / −7.8 | −8.1 / −1.5 | −7.2 / −2.6 | −5.1 / −3.0 |
 
-The WALE rows are from the receiver after the fixes below. Before them, Deep WALE stayed at 92–94 % from
+The WALE rows are from the receiver after the fixes below and §14's header decision. Before the fixes, Deep WALE stayed at 92–94 % from
 +2 to +15 dB on the poor channel (−6.4 dB at 50 %), and neither waveform got through the 5 Hz channel
 (Deep 17 %, Fast 36 % at best).
 
@@ -509,28 +511,83 @@ by Walsh group against the transmitted words):
   only (`SNR_PRE`): with all 8, the earliest taps catch the preamble's sidelobes off the data at a
   transmission's end, and about 10 % of transmissions left a junk event behind them.
 
-On AWGN and the good channel nothing changed (within 2 % at every point). In 10 minutes of noise
+On AWGN and the good channel these fixes changed nothing (within 2 % at every point); §14's header
+decision then moved Deep 0.3–0.7 dB at 50 % and 0.9–2.0 dB at 95 %, on every channel. In 10 minutes of noise
 alone, neither receiver reported anything.
 
 **Per delivered bit** (AWGN, at 50 %: the SNR plus 10·log10(3000 Hz × air time / payload bits), an
-Eb/N0 that counts the preamble's energy): Deep WALE 8.2 dB, Fast WALE 7.7, Mercury MFSK 5.2, MFSK500
+Eb/N0 that counts the preamble's energy): Deep WALE 7.9 dB, Fast WALE 7.7, Mercury MFSK 5.2, MFSK500
 4.6, MFSK2K 4.5, DATAC16 7.8, PSKC 7.0.
 
 What it shows:
 
-- **Per transmission, WALE is the quick one.** Deep WALE gets 80 bits through at −9.4 dB AWGN in 1.5 s;
-  Mercury's MFSK floor needs 2.4 dB less but sends 13 s, and its shortest robust control frames
-  (PSKC 1.4 s, DATAC16 3.7 s) sit 0.5 dB worse and 2.8 dB better than Deep WALE. A link-setup PDU is
+- **Per transmission, WALE is the quick one.** Deep WALE gets 80 bits through at −9.7 dB AWGN in 1.5 s;
+  Mercury's MFSK floor needs 2.1 dB less but sends 13 s, and its shortest robust control frames
+  (PSKC 1.4 s, DATAC16 3.7 s) sit 0.8 dB worse and 2.5 dB better than Deep WALE. A link-setup PDU is
   short, so WALE's short frame is what it is for.
 - **Per bit, Mercury's MFSK modes are about 3 dB more efficient** than either WALE waveform, which
   is what long frames with a strong code buy; WALE's preamble is a large part of each transmission.
-- **On fading, Deep WALE holds up**: −8.1 dB (good) and −6.9 dB (poor) at 50 %, 1.4 and 2.0 dB behind
-  the floor MFSK's in a ninth of its air time, and 95 % from about +1 dB on both.
-- **On the 5 ms / 5 Hz channel Deep WALE gets through** (−3.6 dB at 50 %, 95 % from +0.5 dB), which
-  the standard doesn't ask of it: better than DATAC16, about 1.5 dB behind PSKC. Fast WALE doesn't
+- **On fading, Deep WALE holds up**: −8.6 dB (good) and −7.2 dB (poor) at 50 %, 0.9 and 1.7 dB behind
+  the floor MFSK's in a ninth of its air time, and 95 % from −2.0 and 0.0 dB.
+- **On the 5 ms / 5 Hz channel Deep WALE gets through** (−4.3 dB at 50 %, 95 % from −0.6 dB), which
+  the standard doesn't ask of it: better than DATAC16, 0.8 dB behind PSKC at 50 % and 2.4 dB at 95 %. Fast WALE doesn't
   (52 % at best): its equaliser follows the channel from K block to K block, 53 ms apart.
 - **Fast WALE fits where Mercury's data modes will run anyway**: it delivers 95 % at about 0 dB AWGN
   and +6 dB good, about what Mercury's faster data modes need anyway (DATAC3: 90 % at +0.2 dB AWGN,
   measured on Mercury's own channel model), in a sixth of Deep's air time.
 
-Not yet measured: the same comparison over the air, and false detections on noise alone.
+The same comparison over the air: §14.
+
+## 14. Over the air
+
+**Setup.** Two sBitx stations and an IC-7100, all on dummy loads, on 7050 kHz LSB; the sBitx at 20 %
+power, with their receive passband at 0–3500 Hz. One file carried every mode of §13, each burst
+scaled to the same peak (0.7 of full scale, as a transmitter's peak limit would leave them), in 20
+interleaved cycles (the MFSK floor and MFSK500 in every second one) with 1 s gaps: 785 s. One sBitx
+played it through its audio loopback while the other sBitx (its receive audio) and the IC-7100 (its
+loopback) recorded; then the other sBitx sent it. The tools are in `utils/`: `ota_mk_tx.py` builds
+the file, `ota_cut_rx.py` finds each burst in a recording, cuts it out and measures the link's SNR
+against the noise in the gaps, and `ota_sweep.sh` adds white noise to each received burst with
+`hf_chan` at stepped SNRs (the power measured on that burst) and runs the mode's receiver on it.
+
+**The links** (SNR in 3 kHz as received; at the same peak the MFSK bursts arrive about 3 dB above the
+PSK ones, their crest factor being lower):
+
+| Link | Real SNR | Carrier offset |
+|---|---|---|
+| sBitx A → IC-7100 | 32–37 dB (WALE's decoder measures 12–14 dB: the radio chain's own distortion) | −15 Hz |
+| sBitx A → sBitx B | 4–8 dB | +3 Hz |
+| sBitx B → IC-7100 | 7–11 dB | |
+| sBitx B → sBitx A | 0–4 dB | |
+
+As received, every burst of every mode decoded on all four links (20 of 20, and 10 of 10 for the
+MFSK floor and MFSK500). None of the links was near a threshold: the dummy loads leak too much.
+
+**Thresholds** on the sBitx A → IC-7100 recordings with noise added (5 seeds a burst: 100 trials a
+point, 50 for the MFSK floor and MFSK500), AWGN, 50 % / 95 %:
+
+| Mode | Over the air | Simulation (§13) | Eb/N0 at 50 %, over the air |
+|---|---|---|---|
+| Deep WALE | −9.3 / −7.6 | −9.7 / −8.1 | 8.3 dB |
+| Fast WALE | −1.0 / +0.9 | −1.9 / −0.3 | 8.7 dB |
+| Mercury MFSK (1 kHz) | −11.5 / −9.5 | −11.8 / −10.4 | 5.5 dB |
+| Mercury MFSK500 | −14.7 / −13.1 | −15.4 / −14.2 | 5.3 dB |
+| Mercury MFSK2K | −9.3 / −7.8 | −9.5 / −8.7 | 4.7 dB |
+| Mercury DATAC16 | −11.9 / −9.6 | −12.2 / −10.0 | 8.1 dB |
+| Mercury PSKC | −8.5 / −7.3 | −8.9 / −7.8 | 7.4 dB |
+
+- **The real radios cost every mode a little**: 0.2–0.9 dB at 50 % and 0.4–1.2 dB at 95 %, Fast WALE
+  the most. Per bit, Mercury's MFSK modes stay about 3 dB ahead of both WALE waveforms, as in
+  simulation.
+- **The bench found a receiver fault simulation had not.** On these recordings Deep WALE stayed at
+  97 % from −7 dB up. The 4 exceptional di-bits were decided one at a time: a value no preamble
+  carries (M = 3) dropped the transmission, and the waveform di-bit read as Fast lost it. They are now
+  decided together, among the values a preamble can carry, and Deep against Fast also weighs Deep's 9
+  fixed di-bits before the shared part, a Walsh symbol at a time without their phase, added to the
+  di-bits' evidence as log-likelihood ratios with the signal and noise powers measured on the shared
+  part. (Taking those 9 coherently, with the phase fitted on the shared part, lost transmissions on
+  the 5 Hz channel: the phase doesn't reach back 120 ms through fading.) With it Deep WALE delivers
+  100 % from −7 dB on the bench, and in simulation it gained on every channel (§13); 10 minutes of
+  noise alone still gave no detection.
+
+Not done yet: the same over real antennas, where the links come near the thresholds.

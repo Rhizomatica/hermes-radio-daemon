@@ -74,6 +74,7 @@ dkms.conf
 /ale_tool
 /wale_tool
 /wale_sim
+/hf_chan
 /ws_client
 /dstar_crypt_sim
 /rade_crypt_sim

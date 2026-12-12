@@ -58,6 +58,7 @@
 #define COMMON_SYMS       (WALE_FAST_FIXED * WALE_WALSH_CHIPS)                    /* 160 */
 #define COMMON_OFF        (DEEP_FIXED_SYMS - COMMON_SYMS)                         /* 288 */
 #define EXC_SYMS          (WALE_EXCEPTIONAL * WALE_WALSH_CHIPS)                   /* 128 */
+#define EXC_VALUES        4         /* an exceptional di-bit: 2 bits */
 
 /* Detector: 16-symbol segments, combined without phase. A carrier offset
  * of f turns a segment by 2 pi f 16 / 2400: within a bin of +-20 Hz that
@@ -167,7 +168,7 @@ struct wale_rx {
     /* references: the symbols as unit phasors */
     float complex deep_fixed[DEEP_FIXED_SYMS];
     float complex capture[WALE_CAPTURE_LEN];
-    float complex exc[4][WALE_WALSH_CHIPS];
+    float complex exc[EXC_VALUES][WALE_WALSH_CHIPS];
     float complex bin_rot[N_BINS][SEG];
 
     /* the windows' correlations with the patterns' halves, and energies */
@@ -417,6 +418,19 @@ static void fit_phase(wale_rx *rx, const uint8_t *pre, int from_ws, int n_ws, do
     *ph0 = sw != 0.0 ? (sy - *slope * sx) / sw : 0.0;
 }
 
+/* The real part of symbols n0.. n0+n-1 against ref, with the phase of the
+ * line fit_phase found taken off. */
+static double coherent(const wale_rx *rx, int n0, const float complex *ref, int n, double slope, double ph0)
+{
+    float complex c = 0;
+    for (int j = 0; j < n; j++)
+    {
+        double a = -(ph0 + slope * (n0 + j));
+        c += Z(rx, n0 + j) * conjf(ref[j]) * ((float) cos(a) + I * (float) sin(a));
+    }
+    return crealf(c);
+}
+
 /* The detection at t (the common part's first sample) in bin b: read the
  * preamble, measure the channel, start on the data. */
 static bool start_transmission(wale_rx *rx, uint64_t t, int b)
@@ -435,36 +449,51 @@ static bool start_transmission(wale_rx *rx, uint64_t t, int b)
     rx->freq += slope * WALE_SYMBOL_RATE / (2.0 * M_PI);
     fit_phase(rx, pre, WALE_DEEP_FIXED - WALE_FAST_FIXED, WALE_FAST_FIXED, &slope, &ph0);
 
-    /* the exceptional di-bits, coherently */
-    unsigned ex[WALE_EXCEPTIONAL];
+    /* The exceptional di-bits, coherently, decided together among the values
+     * a preamble can carry: the waveform (0 Deep, 1 Fast), M (0 or 1), and
+     * Deep's counter or Fast's two zeros. Deep against Fast also weighs
+     * Deep's 9 fixed di-bits before the shared part, which a Fast preamble
+     * does not have: one di-bit alone flips too often near the threshold.
+     * Those 9 are taken a Walsh symbol at a time without their phase (the
+     * phase fitted on the shared part does not reach back 120 ms through
+     * fading), so the two kinds of evidence are added as log-likelihood
+     * ratios, with the signal and noise powers measured on the shared part. */
+    double m[WALE_EXCEPTIONAL][EXC_VALUES];
     for (int i = 0; i < WALE_EXCEPTIONAL; i++)
+        for (unsigned v = 0; v < EXC_VALUES; v++)
+            m[i][v] = coherent(rx, DEEP_FIXED_SYMS + i * WALE_WALSH_CHIPS, rx->exc[v], WALE_WALSH_CHIPS, slope, ph0);
+    unsigned m_bit = m[1][1] > m[1][0], c0 = 0, c1 = 0;
+    for (unsigned v = 1; v < EXC_VALUES; v++)
     {
-        int n0 = DEEP_FIXED_SYMS + i * WALE_WALSH_CHIPS;
-        double best = NEG_INF;
-        for (unsigned v = 0; v < 4; v++)
-        {
-            float complex c = 0;
-            for (int j = 0; j < WALE_WALSH_CHIPS; j++)
-            {
-                double a = -(ph0 + slope * (n0 + j));
-                c += Z(rx, n0 + j) * conjf(rx->exc[v][j]) * ((float) cos(a) + I * (float) sin(a));
-            }
-            if (crealf(c) > best)
-            {
-                best = crealf(c);
-                ex[i] = v;
-            }
-        }
+        if (m[2][v] > m[2][c0])
+            c0 = v;
+        if (m[3][v] > m[3][c1])
+            c1 = v;
     }
-    if (ex[0] != WALE_WAVEFORM_DEEP && ex[0] != WALE_WAVEFORM_FAST)
-        return false;
-    if (ex[1] > 1)
-        return false;
-    rx->waveform = (int) ex[0];
-    rx->more = ex[1] == 1;
-    rx->counter = rx->waveform == WALE_WAVEFORM_DEEP ? ex[2] << 2 | ex[3] : 0;
-    if (rx->waveform == WALE_WAVEFORM_FAST && (ex[2] || ex[3]))
-        return false;
+    double amp = coherent(rx, COMMON_OFF, rx->deep_fixed + COMMON_OFF, COMMON_SYMS, slope, ph0) / COMMON_SYMS;
+    double pw = 0.0;
+    for (int n = COMMON_OFF; n < DEEP_FIXED_SYMS; n++)
+        pw += crealf(Z(rx, n) * conjf(Z(rx, n)));
+    double s = amp > 0.0 ? amp * amp : 0.0;
+    double nz = pw / COMMON_SYMS - s;
+    if (nz < NOISE_MIN)
+        nz = NOISE_MIN;
+    /* per Walsh symbol: noise power L*N, and L^2*S more with the signal */
+    const double len = WALE_WALSH_CHIPS, gain = len * s / nz;
+    double llr = 0.0;
+    for (int k = 0; k < WALE_DEEP_FIXED - WALE_FAST_FIXED; k++)
+    {
+        float complex c = 0;
+        for (int j = 0; j < WALE_WALSH_CHIPS; j++)
+            c += Z(rx, k * WALE_WALSH_CHIPS + j) * conjf(rx->deep_fixed[k * WALE_WALSH_CHIPS + j]);
+        llr += crealf(c * conjf(c)) / (len * nz) * gain / (1.0 + gain) - log1p(gain);
+    }
+    /* a coherent di-bit: mean L*sqrt(S) if sent, 0 if not, variance L*N/2 */
+    llr += 2.0 * sqrt(s) / nz * (m[0][WALE_WAVEFORM_DEEP] + m[2][c0] + m[3][c1]
+                                - m[0][WALE_WAVEFORM_FAST] - m[2][0] - m[3][0]);
+    rx->waveform = llr >= 0.0 ? WALE_WAVEFORM_DEEP : WALE_WAVEFORM_FAST;
+    rx->more = m_bit == 1;
+    rx->counter = rx->waveform == WALE_WAVEFORM_DEEP ? c0 << 2 | c1 : 0;
 
     /* the whole preamble as it was sent */
     int npre;
@@ -926,13 +955,13 @@ wale_rx *wale_rx_new(wale_rx_cb cb, void *user)
     for (int n = 0; n < WALE_CAPTURE_LEN; n++)
         rx->capture[n] = phasor(wale_capture[n]);
     /* each exceptional di-bit value's 32 symbols, from preambles that carry it */
-    static const struct { int wf; bool m; unsigned c; int pos; } src[4] = {
+    static const struct { int wf; bool m; unsigned c; int pos; } src[EXC_VALUES] = {
         { WALE_WAVEFORM_DEEP, false, 0, 0 },   /* value 0 */
         { WALE_WAVEFORM_FAST, false, 0, 0 },   /* value 1 */
         { WALE_WAVEFORM_DEEP, false, 2, 3 },   /* value 2: C0 = 2 */
         { WALE_WAVEFORM_DEEP, false, 3, 3 },   /* value 3: C0 = 3 */
     };
-    for (int v = 0; v < 4; v++)
+    for (int v = 0; v < EXC_VALUES; v++)
     {
         size_t n = wale_preamble(pre, src[v].wf, src[v].m, src[v].c);
         size_t at = n - EXC_SYMS + (size_t) src[v].pos * WALE_WALSH_CHIPS;

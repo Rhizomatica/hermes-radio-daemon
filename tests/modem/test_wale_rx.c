@@ -53,6 +53,8 @@ void tearDown(void) {}
 #define HANDOVER_TO     0.5
 #define HANDOVER_SNR_DB 20.0
 #define RETUNE_S        0.5
+/* the damaged-header tests: an SNR where a whole header decodes every time */
+#define HEADER_SNR_DB   10.0
 
 typedef struct {
     wale_rx_event ev[MAX_EVENTS];
@@ -154,6 +156,39 @@ static void audio_silence(audio *a, double s)
         audio_put(a, 0.0f);
 }
 
+/* A header di-bit to overwrite in the next transmission's preamble (-1:
+ * none), and the value written: one di-bit received wrong. */
+static int damage_dibit = -1;
+static unsigned damage_value;
+
+/* The 32 symbols of exceptional di-bit value v, from a preamble that
+ * carries it (the values' symbols do not depend on the position). */
+static void exceptional_symbols(unsigned v, uint8_t out[WALE_WALSH_CHIPS])
+{
+    static const struct { int wf; unsigned counter; int pos; } src[4] = {
+        { WALE_WAVEFORM_DEEP, 0, 0 }, { WALE_WAVEFORM_FAST, 0, 0 },
+        { WALE_WAVEFORM_DEEP, 2, 3 }, { WALE_WAVEFORM_DEEP, 3, 3 },
+    };
+    uint8_t pre[WALE_DEEP_PREAMBLE_SYMBOLS];
+    size_t n = wale_preamble(pre, src[v].wf, false, src[v].counter);
+    memcpy(out, pre + n - WALE_EXCEPTIONAL * WALE_WALSH_CHIPS + (size_t) src[v].pos * WALE_WALSH_CHIPS,
+           WALE_WALSH_CHIPS);
+}
+
+static void damage_header(uint8_t *sym, size_t ns, int waveform, bool more)
+{
+    uint8_t pre[WALE_DEEP_PREAMBLE_SYMBOLS];
+    size_t np = wale_preamble(pre, waveform, more, 0);
+    for (size_t at = 0; at + np <= ns; at++)
+        if (!memcmp(sym + at, pre, np))
+        {
+            exceptional_symbols(damage_value, sym + at + np - WALE_EXCEPTIONAL * WALE_WALSH_CHIPS +
+                                                  (size_t) damage_dibit * WALE_WALSH_CHIPS);
+            return;
+        }
+    TEST_FAIL_MESSAGE("preamble not found");
+}
+
 /* One transmission of n PDUs after a capture probe of `blocks`, through
  * channel chan (NULL: the path handover) with a carrier offset, appended
  * at 9600 Hz. */
@@ -169,6 +204,8 @@ static void audio_probe_transmission(audio *a, int waveform, const uint8_t (*pdu
     TEST_ASSERT_NOT_NULL(tx);
     size_t ns = wale_tx_symbols(&o, pdus, n, sym, ns_max);
     TEST_ASSERT_EQUAL_size_t(ns_max, ns);
+    if (damage_dibit >= 0)
+        damage_header(sym, ns, waveform, n > 1);
     size_t nt = wale_modulate(sym, ns, tx, nt_max);
 
     /* to complex baseband at 9600 Hz: mix down, low-pass, decimate */
@@ -295,6 +332,37 @@ static void handover(int waveform)
     TEST_ASSERT_TRUE(e.ev[0].crc_ok);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
 }
+
+/* One di-bit of a Deep preamble's header received as another value: the
+ * receiver decides the header as a whole, among the values a preamble can
+ * carry, with Deep's fixed di-bits before the shared part on its side, so
+ * the PDU still decodes as Deep. */
+static void damaged_header(int dibit, unsigned value)
+{
+    uint8_t pdu[1][WALE_PDU_OCTETS];
+    audio a = {0};
+    events e;
+    srand(SEED + 17);
+    test_pdu(pdu[0]);
+    audio_silence(&a, GAP_S);
+    damage_dibit = dibit;
+    damage_value = value;
+    audio_transmission(&a, WALE_WAVEFORM_DEEP, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, "awgn", 0.0);
+    damage_dibit = -1;
+    audio_silence(&a, GAP_S);
+    audio_noise(&a, TX_POWER, HEADER_SNR_DB);
+    receive(&a, &e);
+    free(a.x);
+    TEST_ASSERT_TRUE(e.n >= 1);     /* a wrong M reads the next slot too */
+    TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+    TEST_ASSERT_EQUAL_INT(WALE_WAVEFORM_DEEP, e.ev[0].waveform);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+}
+
+/* the waveform di-bit reads Fast */
+static void test_header_waveform_damaged(void) { damaged_header(0, WALE_WAVEFORM_FAST); }
+/* M reads 3, a value it never has */
+static void test_header_more_damaged(void) { damaged_header(1, 3); }
 
 static void test_deep_handover(void) { handover(WALE_WAVEFORM_DEEP); }
 static void test_fast_handover(void) { handover(WALE_WAVEFORM_FAST); }
@@ -452,6 +520,8 @@ int main(void)
     RUN_TEST(test_fast_poor);
     RUN_TEST(test_deep_handover);
     RUN_TEST(test_fast_handover);
+    RUN_TEST(test_header_waveform_damaged);
+    RUN_TEST(test_header_more_damaged);
     RUN_TEST(test_sequence);
     RUN_TEST(test_lsu_more_bit);
     RUN_TEST(test_retune_mid_probe);
