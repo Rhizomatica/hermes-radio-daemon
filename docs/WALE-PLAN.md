@@ -452,3 +452,59 @@ detector that listening before transmitting uses doesn't read them.
   back the rest); retries were refused as "channel busy" by the transients after our own TX and the
   retune; the IC-7100 missed every confirm sent 140 ms after its request (hence `wale_tune_ms`).
 
+
+## 13. Robustness next to Mercury's modes
+
+WALE and Mercury's most robust modes were put through the same simulated channels at the same SNRs,
+so their curves can be read side by side.
+
+**Harness.** `utils/hf_chan.c` puts an 8 kHz recording through one of `utils/hf_channel.c`'s channels
+(the definitions `wale_sim` uses: MIL-STD-188-110D Appendix E, fading bandwidth = 2σ of a Gaussian
+Doppler spectrum, as ITU-R F.1487) with white noise at an SNR in 3 kHz: the signal's mean power, measured
+on the bare transmission, over the noise power in 3 kHz. `utils/chan_sweep.sh` runs one transmission
+through it at each SNR, seed 1 to 100, and counts what the receiver prints 1 for; each receiver decodes
+the whole file, acquisition included, and checks the exact payload (`wale_tool rx` for WALE). Every
+transmission was a bare burst, without capture probe or silence. Channels: AWGN; "good" (2 paths,
+0.5 ms, 0.1 Hz); "poor" (CCIR Poor, 2 ms, 1 Hz); and 2 paths, 5 ms, 5 Hz (MIL-STD-188-110D Table XVI,
+outside WALE's Tables G-III and G-IV).
+
+**Results** (100 trials a point; SNR in dB, in 3 kHz, for 50 % / 95 % delivery, interpolated between
+points; "n/r": not reached, the best delivery in brackets). Payload bits exclude the CRC-16 every frame
+carries; air time is the whole burst, preamble included.
+
+| Mode | Payload bits | Air time (s) | AWGN | Good | Poor | 5 ms, 5 Hz |
+|---|---|---|---|---|---|---|
+| Deep WALE | 80 | 1.53 | −9.4 / −6.8 | −8.2 / −0.7 | −6.4 / +18 ¹ | n/r (17 %) |
+| Fast WALE | 80 | 0.25 | −1.9 / −0.3 | −0.7 / +5.6 | +0.3 / +10 | n/r (36 %) |
+| Mercury MFSK (1 kHz) | 784 | 13.12 | −11.8 / −10.4 | −9.5 / −3.2 | −8.9 / −5.8 | below −8 / −5.0 |
+| Mercury MFSK500 | 784 | 26.24 | −15.4 / −14.2 | −12.7 / −8.2 | −12.5 / −10.0 | below −12 / −9.6 |
+| Mercury MFSK2K | 784 | 6.56 | −9.5 / −8.7 | −6.7 / −1.7 | −6.4 / −3.5 | −6.0 / −4.1 |
+| Mercury DATAC16 | 112 | 3.74 | −12.2 / −10.0 | −10.4 / 0.0 | −7.8 / n/r (94 %) | −1.3 / n/r (65 %) |
+| Mercury PSKC | 112 | 1.44 | −8.9 / −7.8 | −8.1 / −1.5 | −7.2 / −2.6 | −5.1 / −3.0 |
+
+¹ Deep WALE stays at 92–94 % from +2 to +15 dB on the poor channel and reaches 96 % at +20 dB: a few
+percent of transmissions are missed whatever the SNR.
+
+**Per delivered bit** (AWGN, at 50 %: the SNR plus 10·log10(3000 Hz × air time / payload bits), an
+Eb/N0 that counts the preamble's energy): Deep WALE 8.2 dB, Fast WALE 7.7, Mercury MFSK 5.2, MFSK500
+4.6, MFSK2K 4.5, DATAC16 7.8, PSKC 7.0.
+
+What it shows:
+
+- **Per transmission, WALE is the quick one.** Deep WALE gets 80 bits through at −9.4 dB AWGN in 1.5 s;
+  Mercury's MFSK floor needs 2.4 dB less but sends 13 s, and its shortest robust control frames
+  (PSKC 1.4 s, DATAC16 3.7 s) sit 0.5 dB worse and 2.8 dB better than Deep WALE. A link-setup PDU is
+  short, so WALE's short frame is what it is for.
+- **Per bit, Mercury's MFSK modes are about 3 dB more efficient** than either WALE waveform, which
+  is what long frames with a strong code buy; WALE's preamble is a large part of each transmission.
+- **On fading, Deep WALE's 50 % points hold up** (−8.2 good, −6.4 poor: 1.3 and 2.5 dB behind the
+  floor MFSK's), but it never gets clear of the few percent it misses on the poor channel (footnote 1), where
+  the MFSK modes and PSKC reach 95 %. Each miss costs a retry.
+- **Neither WALE waveform survives a 5 Hz Doppler spread**, which the standard doesn't ask of it;
+  Mercury's MFSK modes and PSKC do. On such a channel a link has to be set up with Mercury's own
+  calling, not WALE.
+- **Fast WALE fits where Mercury's data modes will run anyway**: it delivers 95 % at about 0 dB AWGN
+  and +6 dB good, about what Mercury's faster data modes need anyway (DATAC3: 90 % at +0.2 dB AWGN,
+  measured on Mercury's own channel model), in a sixth of Deep's air time.
+
+Not yet measured: the same comparison over the air, and false detections on noise alone.
