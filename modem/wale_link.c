@@ -28,7 +28,8 @@ struct wale_link {
     uint8_t  sound_status;
     bool     lbt_for_sound;
     double   req_snr_db;        /* the request we answer, as heard */
-    const char *end_text;       /* why, once our LSU_Term has gone */
+    wale_end end;               /* why, once our LSU_Term has gone */
+    const char *end_text;
 };
 
 const char *wale_state_name(wale_state s)
@@ -70,7 +71,7 @@ static void set_state(wale_link *l, wale_state s)
     emit(l, &ev);
 }
 
-static void ended(wale_link *l, const char *why)
+static void ended(wale_link *l, wale_end end, const char *why)
 {
     uint16_t peer = l->peer;
     bool we_called = l->we_called;
@@ -78,7 +79,7 @@ static void ended(wale_link *l, const char *why)
     l->we_called = false;
     set_state(l, WALE_IDLE);
     wale_event ev = { .kind = WALE_EV_ENDED, .peer = peer, .we_called = we_called,
-                      .text = why, .snr_db = NAN };
+                      .end = end, .text = why, .snr_db = NAN };
     emit(l, &ev);
 }
 
@@ -100,15 +101,16 @@ static void roles(const wale_link *l, uint16_t *caller, uint16_t *called)
     *called = l->we_called ? l->peer : l->cfg.self;
 }
 
-static void send_term(wale_link *l, uint8_t reason, unsigned capture_blocks, const char *why)
+static void send_term(wale_link *l, uint8_t reason, unsigned capture_blocks, wale_end end, const char *why)
 {
     wale_lsu t = { .type = WALE_LSU_TERM, .code = reason };
     roles(l, &t.caller, &t.called);
+    l->end = end;
     l->end_text = why;
     if (send_one(l, &t, l->waveform, capture_blocks))
         set_state(l, WALE_TERMINATING);
     else
-        ended(l, why);              /* could not key: over all the same */
+        ended(l, end, why);         /* could not key: over all the same */
 }
 
 wale_link *wale_link_new(const wale_link_cfg *cfg, const wale_link_ops *ops)
@@ -224,7 +226,7 @@ void wale_link_rx(wale_link *l, const wale_rx_event *ev, int64_t now_ms)
                     || (p.caller == l->peer && p.called == l->cfg.self);
         bool in_link = l->st == WALE_LINKED || l->st == WALE_WAITING || l->st == WALE_CONFIRMING;
         if (ours && in_link && l->peer)
-            ended(l, p.code == WALE_REASON_NO_MORE_TRAFFIC ? "the peer ended the link"
+            ended(l, WALE_END_BY_PEER, p.code == WALE_REASON_NO_MORE_TRAFFIC ? "the peer ended the link"
                    : p.code == WALE_REASON_NO_RESPONSE ? "the peer heard no response"
                    : "the peer ended the link (another reason)");
         else if (l->st == WALE_CAPTURED)
@@ -254,7 +256,7 @@ static void send_call(wale_link *l)
     if (send_one(l, &r, l->waveform, wale_capture_blocks_for(l->capture_ms)))
         set_state(l, WALE_CALLING);
     else
-        ended(l, "the radio would not key");
+        ended(l, WALE_END_NO_KEY, "the radio would not key");
 }
 
 static void send_sound(wale_link *l)
@@ -264,7 +266,7 @@ static void send_sound(wale_link *l)
     if (send_one(l, &s, l->cfg.waveform, wale_capture_blocks_for(l->capture_ms)))
         set_state(l, WALE_SOUNDING);
     else
-        ended(l, "the radio would not key");
+        ended(l, WALE_END_NO_KEY, "the radio would not key");
 }
 
 static void send_conf(wale_link *l)
@@ -275,7 +277,7 @@ static void send_conf(wale_link *l)
     if (send_one(l, &c, l->waveform, 0))
         set_state(l, WALE_ANSWERING);
     else
-        ended(l, "the radio would not key");
+        ended(l, WALE_END_NO_KEY, "the radio would not key");
 }
 
 void wale_link_tick(wale_link *l, int64_t now_ms)
@@ -290,7 +292,7 @@ void wale_link_tick(wale_link *l, int64_t now_ms)
         if (now_ms < l->lbt_from_ms + l->cfg.t_lbt_ms)
             break;
         if (l->heard_ms >= l->lbt_from_ms)
-            ended(l, l->lbt_for_sound ? "the channel is busy: no sounding" : "the channel is busy");
+            ended(l, WALE_END_BUSY, l->lbt_for_sound ? "the channel is busy: no sounding" : "the channel is busy");
         else if (l->lbt_for_sound)
             send_sound(l);
         else
@@ -298,7 +300,8 @@ void wale_link_tick(wale_link *l, int64_t now_ms)
         break;
     case WALE_WAITING:
         if (now_ms >= l->deadline_ms)
-            send_term(l, WALE_REASON_NO_RESPONSE, wale_capture_blocks_for(l->capture_ms), "no response");
+            send_term(l, WALE_REASON_NO_RESPONSE, wale_capture_blocks_for(l->capture_ms),
+                      WALE_END_NO_RESPONSE, "no response");
         break;
     case WALE_CONFIRMING:
         if (now_ms >= l->deadline_ms)
@@ -326,7 +329,7 @@ void wale_link_tx_done(wale_link *l, int64_t now_ms)
         break;
     }
     case WALE_TERMINATING:
-        ended(l, l->end_text ? l->end_text : "ended");
+        ended(l, l->end, l->end_text ? l->end_text : "ended");
         break;
     case WALE_SOUNDING:
         set_state(l, WALE_IDLE);
@@ -371,13 +374,14 @@ bool wale_link_terminate(wale_link *l, int64_t now_ms)
     {
     case WALE_LINKED:
         /* the peer is on the channel: no probe (wale_link.h) */
-        send_term(l, WALE_REASON_NO_MORE_TRAFFIC, 0, "we ended the link");
+        send_term(l, WALE_REASON_NO_MORE_TRAFFIC, 0, WALE_END_BY_US, "we ended the link");
         return true;
     case WALE_LBT:
-        ended(l, "cancelled");
+        ended(l, WALE_END_CANCELLED, "cancelled");
         return true;
     case WALE_WAITING:
-        send_term(l, WALE_REASON_NO_RESPONSE, wale_capture_blocks_for(l->capture_ms), "cancelled");
+        send_term(l, WALE_REASON_NO_RESPONSE, wale_capture_blocks_for(l->capture_ms),
+                  WALE_END_CANCELLED, "cancelled");
         return true;
     default:
         return false;

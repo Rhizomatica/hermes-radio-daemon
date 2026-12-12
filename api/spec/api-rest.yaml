@@ -2756,6 +2756,12 @@ paths:
         scan mode. AMD text with the word `^D` asks for a data link: once linked, the channel is
         Mercury's, for the caller's UUCP or NNCP call (the transport layer places these itself
         when ALE owns the radio, see `callNow`).
+
+        With `generation` 4g (or none, and `ale:generation = 4g`) the call is 4G ALE (WALE,
+        MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `ale:wale_waveform`, to
+        the station's 16-bit address from `ale:wale_address_file`; in scan mode it goes round the
+        channel list. Its traffic type carries what `^D`, `handoff` and `voice_mode` ask for; the
+        rest of the AMD text is not sent.
       x-hermes-role: operator
       requestBody:
         required: true
@@ -4304,8 +4310,8 @@ components:
         mode: {type: string, enum: [monitor, listen, scan]}
         state:
           type: string
-          enum: [OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR]
-          description: The link layer's; OFF in monitor mode.
+          enum: [OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR, CAPTURED, LBT, WAITING, CONFIRMING, ANSWERING, TERMINATING]
+          description: "The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING."
         self: {type: string, maxLength: 15}
         peer: {type: [string, "null"], maxLength: 15, description: "Called, calling or linked."}
         frequency_hz: {type: integer, format: int64}
@@ -4321,6 +4327,8 @@ components:
           oneOf: [{$ref: "#/components/schemas/Timestamp"}, {type: "null"}]
           description: "When others were last heard using the channel: ALE words, or a signal over the noise, while this station was in no call or link of its own. The caller waits `main:caller_busy_hold_s` after it before calling."
         samples_dropped: {type: integer, format: int64, description: RX audio the receivers fell behind on.}
+        generation: {type: string, enum: ["2g", "4g"], description: "Whose state this is: 2G (PC-ALE), or 4G (WALE) while a 4G call, link or sounding has the channel."}
+        calls_generation: {type: string, enum: ["2g", "4g"], description: "`ale:generation`: the calls and soundings this station places when they do not say."}
     AleEvent:
       type: object
       required: [id, at, kind]
@@ -4329,8 +4337,8 @@ components:
         at: {$ref: "#/components/schemas/Timestamp"}
         kind:
           type: string
-          enum: [word, state, call, linked, terminated, amd, channel, sounding]
-          description: "`sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes."
+          enum: [word, state, call, linked, terminated, amd, channel, sounding, wale_pdu]
+          description: "`sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes (4G: its status, TIS or TWAS). `wale_pdu`: a 4G PDU heard, any station's: `peer` its caller, `text` what it says."
         peer: {type: [string, "null"], maxLength: 15, description: "An address; a word's 3 characters."}
         text: {type: [string, "null"], maxLength: 90, description: "AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls)."}
         frequency_hz: {type: [integer, "null"], format: int64}
@@ -4338,11 +4346,17 @@ components:
         combined: {type: [integer, "null"], description: Words the combining receiver summed.}
         preamble: {type: [string, "null"], enum: [DATA, THRU, TO, TWAS, FROM, TIS, CMD, REP, null]}
         unanimous: {type: [integer, "null"], minimum: 0, maximum: 48, description: "A word's or a sounding's unanimous votes."}
+        generation: {type: string, enum: ["2g", "4g"], description: "2G (PC-ALE) or 4G (WALE)."}
     AleSoundArgs:
       type: object
       additionalProperties: false
       properties:
         twas: {type: boolean, default: false, description: "A TWAS sounding: here, but not taking calls."}
+        generation: {$ref: "#/components/schemas/AleGeneration"}
+    AleGeneration:
+      type: string
+      enum: ["2g", "4g"]
+      description: "2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G). Without it, `ale:generation`."
     AleStartArgs:
       type: object
       required: [mode]
@@ -4361,6 +4375,7 @@ components:
           enum: [data, voice]
           description: "What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer`."
         voice_mode: {type: string, enum: [ssb, rade], description: "With handoff voice: SSB (the default) or RADEv2."}
+        generation: {$ref: "#/components/schemas/AleGeneration"}
     DigiEntry:
       type: object
       required: [id, at, mode, dir, frequency_hz]

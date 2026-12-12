@@ -123,7 +123,8 @@ typedef struct {
 } wale_addr_table;
 
 /* Read a table: "NAME number" a line, the number decimal or 0x hex; blank
- * lines and lines from '#' are skipped. Names are kept in upper case.
+ * lines and lines from '#' are skipped. A name is 1 to 15 of A-Z 0-9 @ ?
+ * (an ALE address: the same name calls in 2G and 4G), kept in upper case.
  * Returns the entries read, or -1 with why in err (a line it cannot read,
  * a name or a number twice, a reserved number). */
 int wale_addr_load(wale_addr_table *t, const char *path, char *err, size_t err_len);

@@ -7,10 +7,14 @@
 #define _GNU_SOURCE
 #include "ale_link.h"
 
+#include <ctype.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include "ale_engine.h"
@@ -19,6 +23,10 @@
 #include "modem_audio.h"
 #include "radio_backend.h"
 #include "radiod_log.h"
+#include "wale_audio.h"
+#include "wale_link.h"
+#include "wale_pdu.h"
+#include "wale_rx.h"
 
 #define LOG_C "ale"
 
@@ -26,6 +34,9 @@ _Static_assert(MODEM_AUDIO_RATE == ALE_ENGINE_RATE, "modem_audio and the ALE eng
 _Static_assert(ALE_COMBINE_MAX <= ALE_ENGINE_MAX_KS, "ale:combine holds no more K values than the engine takes");
 _Static_assert(ALE_COMBINE_K_MIN >= 2 && ALE_COMBINE_K_MAX <= ALE_ENGINE_MAX_K, "ale:combine K values are ones the engine takes");
 _Static_assert(ALE_MODE_USB == MODE_USB && ALE_MODE_LSB == MODE_LSB, "ALE's sidebands are radio.h's modes");
+_Static_assert(WALE_AUDIO_RATE == MODEM_AUDIO_RATE, "WALE's audio is modem_audio's");
+_Static_assert(ALE_WALE_DEEP == WALE_WAVEFORM_DEEP && ALE_WALE_FAST == WALE_WAVEFORM_FAST,
+               "ale:wale_waveform's values are WALE's waveforms");
 
 /* RX audio between the sink (the radio's audio thread) and the worker. */
 #define ALE_RING_SECONDS     2
@@ -64,6 +75,26 @@ _Static_assert(ALE_MODE_USB == MODE_USB && ALE_MODE_LSB == MODE_LSB, "ALE's side
 /* An end of a data link the link layer refused (it was transmitting) is
  * tried again this often. */
 #define ALE_DATA_END_RETRY_MS     1000
+/* 4G (WALE): the receiver's input for one fed block, at its 9600 Hz. */
+#define WALE_RX_BLOCK             (ALE_FEED_BLOCK * WALE_RX_RATE / WALE_AUDIO_RATE + 1)
+/* A 4G transmission's peak, of full scale.  The sBitx: its full-scale tone
+ * (ALE_TX_GAIN_SBITX's), so the power set is the peak, as for 2G.  A Hamlib
+ * rig: PC-ALE's 2G peak, which the IC-7100 was tested at, so the rig's ALC
+ * stays out of the 8PSK's peaks. */
+#define WALE_TX_PEAK_SBITX        0.87
+#define WALE_TX_PEAK_HAMLIB       0.30
+/* Transmit audio kept queued ahead of what the radio has played (as PC-ALE's
+ * TX_LEAD_SAMPLES: less than a Hamlib rig's 333 ms TX ring). */
+#define WALE_TX_LEAD_SAMPLES      (WALE_AUDIO_RATE / 5)
+/* A capture probe heard holds the channel this long for its request: a
+ * probe for 16 channels at the default dwell (784 ms x 18 = 14.1 s) and a
+ * Deep request after it. */
+#define WALE_CAPTURED_MS          16000
+/* Channels a 4G call goes round (ale:channel_file); more are ignored. */
+#define WALE_CHANNELS_MAX         64
+#define CHANNEL_LINE_MAX          256
+#define CHANNEL_MODE_CHARS        7         /* "USB", "LSB" */
+#define CHANNEL_MODE_FMT          "7"
 
 static radio           *s_radio;
 static int16_t          s_ring[ALE_RING_SAMPLES];
@@ -102,9 +133,13 @@ static int64_t          s_rx_heard_ms;       /* when it last was (monotonic ms);
  * link of its own and not transmitting. The caller's busy rule reads it. */
 static int64_t          s_channel_heard_ms;
 
+static bool wale_in_call(void);
+
 /* Whether the link layer is in no call or link of its own. */
 static bool link_layer_idle(void)
 {
+    if (wale_in_call())
+        return false;
     if (!ale_engine_link_running(s_engine))
         return true;                            /* monitor: ALE has no calls */
     ale_link_state ls;
@@ -119,6 +154,51 @@ static int64_t          s_data_end_tried_ms; /* when a refused terminate was tri
 static bool             s_answer_pending;    /* a call from ale:answer, to accept */
 static ale_sounding_rx  s_soundings;         /* other stations' soundings, from the words */
 static char             s_answer_peer[ALE_ADDRESS_MAX + 1];
+/* The link up now (s_link_up): which ALE, with whom, where. */
+static uint8_t          s_link_gen;          /* ALE_GENERATION_*; 0 none */
+static char             s_link_peer[ALE_ADDRESS_MAX + 1];
+static uint32_t         s_link_hz;
+
+/* 4G: the receiver (always, as the 2G ones), the address table, and the
+ * link layer (while the link layer runs and this station has an address). */
+static wale_rx         *s_wrx;
+static wale_resampler  *s_wres;
+static wale_addr_table  s_wtab;
+static bool             s_wtab_ok;
+static uint16_t         s_wself;
+static wale_link       *s_wale;
+static struct
+{
+    int16_t *pcm;                   /* the transmission at 8 kHz */
+    size_t   n, fed;
+    bool     on;
+} s_wtx;
+/* our 4G call, over the channel list */
+static struct
+{
+    bool     active;
+    bool     retry;                 /* to try the next channel, from the worker */
+    uint16_t to;
+    uint8_t  traffic;
+    uint32_t capture_ms;
+    unsigned idx, left;             /* the channel tried; tries left after it */
+} s_wcall;
+static struct
+{
+    uint32_t hz;
+    uint8_t  mode;                  /* ALE_MODE_* */
+} s_wchan[WALE_CHANNELS_MAX];
+static unsigned         s_wchan_n;
+/* Samples fed to the 4G receiver (at its 9600 Hz), and where the last retune
+ * falls among them: what it decodes from before is another channel's. */
+static uint64_t         s_wrx_fed;
+static uint64_t         s_wrx_tuned_at;
+
+static bool own_tx(void);
+static void wale_update_status(ale_link_status *st);
+static bool wale_busy(void);
+static void wale_link_up(void);
+static void wale_link_down(void);
 
 /* ── events ── */
 static pthread_mutex_t    s_ev_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -151,6 +231,8 @@ static void push_event(const ale_link_event_rec *in)
     pthread_mutex_lock(&s_ev_mutex);
     ale_link_event_rec *r = &s_ev[s_ev_seq % ALE_LINK_EVENTS_MAX];
     *r = *in;
+    if (!r->generation)
+        r->generation = ALE_GENERATION_2G;
     r->seq = ++s_ev_seq;
     r->time_ms = wall_ms();
     pthread_mutex_unlock(&s_ev_mutex);
@@ -200,6 +282,8 @@ static void update_status(void)
     s_st.owner = s_radio->owner;
     s_st.handoff = s_link_up ? s_handoff : ALE_HANDOFF_NONE;
     s_st.channel_heard_ms = s_channel_heard_ms;
+    s_st.generation = ALE_GENERATION_2G;
+    wale_update_status(&s_st);
     pthread_mutex_unlock(&s_st_mutex);
 }
 
@@ -251,6 +335,8 @@ static void on_word(const ale_word_event *ev, void *user)
     push_event(&r);
     if (!s_link_up && link_layer_idle())
         s_channel_heard_ms = wall_ms();         /* someone else's ALE */
+    if (s_wale && !own_tx())
+        wale_link_heard(s_wale, mono_ms64());   /* busy, for 4G's LBT */
     ale_sounding s;
     if (!ev->combined   /* the combining receivers repeat the stock one's words */
         && ale_sounding_word(&s_soundings, ev->preamble, ev->text, ev->unanimous, ev->end_sample, &s))
@@ -325,6 +411,9 @@ static bool op_retune(uint32_t hz, uint8_t mode, void *user)
     (void) user;
     uint32_t t0 = mono_ms();
     bool ok = radio_backend_retune(s_radio, hz, mode == ALE_MODE_LSB ? MODE_LSB : MODE_USB);
+    /* what the 4G receiver decodes from before now (and its filters' delay)
+     * was the channel before */
+    s_wrx_tuned_at = s_wrx_fed + (uint64_t) ceil(wale_resampler_delay(s_wres));
     uint32_t ms = mono_ms() - t0;
     s_retunes++;
     s_retune_sum_ms += ms;
@@ -421,6 +510,7 @@ static int take_radio(uint8_t mode)
         return ALE_LINK_EINVAL;
     }
     s_listen_hz = p->freq;
+    wale_link_up();
     if (mode == ALE_START_SCAN && !ale_engine_scan(s_engine))
     {
         HLOGW(LOG_C, "no channels to scan in %s; listening on %u Hz", s_radio->ale_channel_file, p->freq);
@@ -436,6 +526,7 @@ static void release_radio(const char *why)
 {
     if (!ale_engine_link_running(s_engine))
         return;
+    wale_link_down();
     ale_engine_link_stop(s_engine);
     if (s_retunes)
         HLOGI(LOG_C, "%u retunes, %u ms on average, %u ms at most", s_retunes,
@@ -454,6 +545,8 @@ static void release_radio(const char *why)
         radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx);
     ale_engine_set_stock(s_engine, s_radio->ale_stock_receiver);
     s_link_up = s_we_called = s_call_data = s_data_ending = s_answer_pending = false;
+    s_link_gen = 0;
+    s_link_peer[0] = '\0';
     s_call_voice = ALE_AMD_VOICE_NONE;
     s_voice_from[0] = '\0';
     s_handoff = ALE_HANDOFF_NONE;
@@ -479,10 +572,54 @@ static void keep_listening(void)
         HLOGI(LOG_C, "back on %u Hz", s_listen_hz);
 }
 
-/* A link just up: to voice or data, others may key on the channel. */
-static void hand_over(const ale_link_state *ls)
+/* End the link up now: PC-ALE's or WALE's. */
+static bool end_link(void)
+{
+    if (s_link_gen == ALE_GENERATION_4G)
+        return s_wale && wale_link_terminate(s_wale, mono_ms64());
+    return ale_engine_terminate(s_engine);
+}
+
+/* A link just up: to voice or data (others may key on the channel), or
+ * nothing.  why: whose call, and what it asked for, for the log. */
+static void begin_handoff(uint8_t generation, uint8_t handoff, bool rade, const char *peer,
+                          uint32_t hz, const char *why)
 {
     s_link_up = true;
+    s_link_gen = generation;
+    s_handoff = handoff;
+    snprintf(s_link_peer, sizeof(s_link_peer), "%s", peer);
+    s_link_hz = hz;
+    const int64_t now = mono_ms64();
+    ale_data_begin(&s_data, now);
+    s_data_ending = false;
+    s_data_end_tried_ms = 0;
+    s_rx_heard_ms = 0;
+    if (handoff == ALE_HANDOFF_NONE)
+    {
+        HLOGI(LOG_C, "linked with %s on %u Hz (%s): ALE keeps the radio", peer, hz, why);
+        return;
+    }
+    s_radio->owner = RADIO_OWNER_ALE_CHANNEL;
+    /* ALE hears no words of its own meanwhile: radiod ends the link */
+    if (generation == ALE_GENERATION_2G)
+        ale_engine_set_link_idle_s(s_engine, ALE_DATA_LINK_IDLE_S);
+    if (handoff == ALE_HANDOFF_DATA)
+    {
+        HLOGI(LOG_C, "data on %u Hz with %s (%s): the channel is Mercury's until the session ends",
+              hz, peer, why);
+        return;
+    }
+    /* a voice link: it stays up while anyone talks (watch_voice) */
+    if (rade && radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx))
+        s_dv_by_ale = true;
+    HLOGI(LOG_C, "voice on %u Hz with %s (%s, %s): PTT is free", hz, peer,
+          s_dv_by_ale ? "RADEv2" : "SSB", why);
+}
+
+/* A PC-ALE link just up. */
+static void hand_over(const ale_link_state *ls)
+{
     const int64_t now = mono_ms64();
     const bool they_asked = s_data_from[0] && ale_address_same(s_data_from, ls->peer)
                             && now - s_data_from_ms < ALE_DATA_ASK_FRESH_MS;
@@ -494,40 +631,22 @@ static void hand_over(const ale_link_state *ls)
      * and a caller that asked for voice gets voice */
     const bool listed = !s_we_called && voice == ALE_AMD_VOICE_NONE
                         && ale_address_in_list(s_radio->ale_answer, ls->peer);
-    s_handoff = ale_handoff_is_data(s_call_data, they_asked, listed) ? ALE_HANDOFF_DATA
-              : voice != ALE_AMD_VOICE_NONE ? ALE_HANDOFF_VOICE : s_radio->ale_handoff;
-    if (s_handoff == ALE_HANDOFF_NONE)
-        return;
-    s_radio->owner = RADIO_OWNER_ALE_CHANNEL;
-    if (s_handoff == ALE_HANDOFF_DATA)
-    {
-        ale_engine_set_link_idle_s(s_engine, ALE_DATA_LINK_IDLE_S);
-        ale_data_begin(&s_data, mono_ms64());
-        s_data_ending = false;
-        s_data_end_tried_ms = 0;
-        HLOGI(LOG_C, "data on %u Hz with %s (%s): the channel is Mercury's until the session ends",
-              ls->hz, ls->peer, s_call_data ? "we called" : they_asked ? "they called, asking for data"
-              : "they called, from ale:answer");
-        return;
-    }
-    /* a voice link: the mode the call asked for, else ale:voice_mode; it
-     * stays up while anyone talks (watch_voice) */
+    const bool data = ale_handoff_is_data(s_call_data, they_asked, listed);
+    const uint8_t handoff = data ? ALE_HANDOFF_DATA
+                          : voice != ALE_AMD_VOICE_NONE ? ALE_HANDOFF_VOICE : s_radio->ale_handoff;
+    /* the mode the call asked for, else ale:voice_mode */
     const bool rade = voice == ALE_AMD_VOICE_RADE
                       || (voice == ALE_AMD_VOICE_NONE && s_radio->ale_voice_mode == ALE_VOICE_RADE);
-    if (rade && radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx))
-        s_dv_by_ale = true;
-    ale_engine_set_link_idle_s(s_engine, ALE_DATA_LINK_IDLE_S);
-    ale_data_begin(&s_data, now);
-    s_data_ending = false;
-    s_rx_heard_ms = 0;
-    HLOGI(LOG_C, "voice on %u Hz with %s (%s%s): PTT is free", ls->hz, ls->peer,
-          s_dv_by_ale ? "RADEv2" : "SSB", voice != ALE_AMD_VOICE_NONE ? ", as the call asked" : "");
+    const char *why = data ? (s_call_data ? "we called" : they_asked ? "they called, asking for data"
+                              : "they called, from ale:answer")
+                    : voice != ALE_AMD_VOICE_NONE ? "as the call asked" : "ale:handoff";
+    begin_handoff(ALE_GENERATION_2G, handoff, rade, ls->peer, ls->hz, why);
 }
 
 /* A voice link: ended when nobody has keyed here and nothing was heard for
  * ale:voice_idle_timeout_s (the peer's hang-up ends it sooner, with its
  * termination). */
-static void watch_voice(const ale_link_state *ls)
+static void watch_voice(void)
 {
     const uint32_t idle_ms = s_radio->ale_voice_idle_timeout_s * MS_PER_S;
     const ale_data_limits lim = { .start_timeout_ms = idle_ms, .idle_timeout_ms = idle_ms,
@@ -538,16 +657,16 @@ static void watch_voice(const ale_link_state *ls)
     int action = ale_data_check(&s_data, &lim, mono_ms64(), atomic_load(&s_radio->ptt_other_keyed), last);
     if (action == ALE_DATA_GO_ON || s_data_ending)
         return;
-    if (ale_engine_terminate(s_engine))
+    if (end_link())
     {
         s_data_ending = true;
-        HLOGI(LOG_C, "ending the voice link with %s: nobody keyed or was heard for %u s", ls->peer,
+        HLOGI(LOG_C, "ending the voice link with %s: nobody keyed or was heard for %u s", s_link_peer,
               s_radio->ale_voice_idle_timeout_s);
     }
 }
 
 /* A data link: ended once its session is over (ale_handoff.h). */
-static void watch_data(const ale_link_state *ls)
+static void watch_data(void)
 {
     int64_t now = mono_ms64();
     if (s_data_ending || now - s_data_end_tried_ms < ALE_DATA_END_RETRY_MS)
@@ -561,15 +680,39 @@ static void watch_data(const ale_link_state *ls)
                                 atomic_load(&s_radio->ptt_other_ms));
     if (action == ALE_DATA_GO_ON)
         return;
-    if (!ale_engine_terminate(s_engine))
+    if (!end_link())
     {
         if (!s_data_end_tried_ms)
-            HLOGW(LOG_C, "could not end the link with %s yet: trying again", ls->peer);
+            HLOGW(LOG_C, "could not end the link with %s yet: trying again", s_link_peer);
         s_data_end_tried_ms = now;
         return;
     }
     s_data_ending = true;
-    HLOGI(LOG_C, "ending the link with %s: %s", ls->peer, ale_data_end_reason(action));
+    HLOGI(LOG_C, "ending the link with %s: %s", s_link_peer, ale_data_end_reason(action));
+}
+
+/* A 4G link handed to nothing: PC-ALE's would end with no ALE word for
+ * ALE_LINK_IDLE_S (G.5.5.11.4's t_activity, Table G-II, is the same 30 s);
+ * a 4G one hears no words of its own, so it ends after that long. */
+static void watch_idle_4g(void)
+{
+    if (s_data_ending || mono_ms64() - s_data.up_ms < (int64_t) ALE_LINK_IDLE_S * MS_PER_S)
+        return;
+    if (end_link())
+    {
+        s_data_ending = true;
+        HLOGI(LOG_C, "ending the link with %s: nothing for %u s", s_link_peer, ALE_LINK_IDLE_S);
+    }
+}
+
+static void watch_link(void)
+{
+    if (s_handoff == ALE_HANDOFF_DATA)
+        watch_data();
+    else if (s_handoff == ALE_HANDOFF_VOICE)
+        watch_voice();
+    else if (s_link_gen == ALE_GENERATION_4G)
+        watch_idle_4g();
 }
 
 /* The link is down: back to ALE alone. */
@@ -582,14 +725,16 @@ static void take_back(void)
     }
     if (s_handoff != ALE_HANDOFF_NONE)
     {
-        ale_engine_set_link_idle_s(s_engine, ALE_LINK_IDLE_S);
+        if (s_link_gen == ALE_GENERATION_2G)
+            ale_engine_set_link_idle_s(s_engine, ALE_LINK_IDLE_S);
         HLOGI(LOG_C, "%s link over after %.0f s; ALE has the radio again",
               s_handoff == ALE_HANDOFF_DATA ? "data" : "voice",
               (double) (mono_ms64() - s_data.up_ms) / MS_PER_S);
-    }
-    if (s_handoff != ALE_HANDOFF_NONE)
         s_radio->owner = RADIO_OWNER_ALE_FULL;
+    }
     s_link_up = s_we_called = s_call_data = s_data_ending = false;
+    s_link_gen = 0;
+    s_link_peer[0] = '\0';
     s_call_voice = ALE_AMD_VOICE_NONE;
     s_handoff = ALE_HANDOFF_NONE;
     s_data_from[0] = s_voice_from[0] = '\0';
@@ -599,15 +744,18 @@ static void follow_handoff(void)
 {
     if (s_mode == ALE_START_MONITOR)
         return;
+    if (s_link_up && s_link_gen == ALE_GENERATION_4G)
+    {
+        watch_link();               /* WALE's events start and end it */
+        return;
+    }
     ale_link_state ls;
     ale_engine_link_get_state(s_engine, &ls);
     bool linked = !strcmp(ls.state, "LINKED");
     if (linked && !s_link_up && !ls.transmitting)
         hand_over(&ls);
-    else if (linked && s_link_up && s_handoff == ALE_HANDOFF_DATA)
-        watch_data(&ls);
-    else if (linked && s_link_up && s_handoff == ALE_HANDOFF_VOICE)
-        watch_voice(&ls);
+    else if (linked && s_link_up)
+        watch_link();
     else if (!linked && s_link_up)
         take_back();
 }
@@ -624,6 +772,526 @@ static void answer_listed(void)
         HLOGW(LOG_C, "could not answer %s: the call is gone", s_answer_peer);
 }
 
+/* ── 4G (WALE) ── */
+
+static void wname(uint16_t addr, char *out, size_t len)
+{
+    wale_addr_text(&s_wtab, addr, out, len);
+}
+
+static const char *waveform_name(int w)
+{
+    return w == WALE_WAVEFORM_FAST ? "Fast" : "Deep";
+}
+
+static const char *traffic_name(uint8_t t)
+{
+    switch (t)
+    {
+    case WALE_TRAFFIC_NONE:    return "no traffic";
+    case WALE_TRAFFIC_VOICE:   return "voice (SSB)";
+    case WALE_TRAFFIC_MERCURY: return "data (Mercury)";
+    case WALE_TRAFFIC_RADE:    return "voice (RADEv2)";
+    case WALE_TRAFFIC_LQA:     return "an LQA exchange";
+    default:                   return "other traffic";
+    }
+}
+
+/* The traffic a call's AMD tokens ask for (the 2G call's, ale_handoff.h). */
+static uint8_t traffic_of_amd(const char *amd)
+{
+    if (ale_amd_has_token(amd, ALE_TOKEN_DATA))
+        return WALE_TRAFFIC_MERCURY;
+    switch (ale_amd_voice(amd))
+    {
+    case ALE_AMD_VOICE_SSB:  return WALE_TRAFFIC_VOICE;
+    case ALE_AMD_VOICE_RADE: return WALE_TRAFFIC_RADE;
+    default:                 return WALE_TRAFFIC_NONE;
+    }
+}
+
+/* What the receivers hear now is not the channel: we transmit. */
+static bool own_tx(void)
+{
+    return s_wtx.on || s_radio->txrx_state == IN_TX;
+}
+
+static uint32_t channel_hz(void)
+{
+    if (ale_engine_link_running(s_engine))
+    {
+        ale_link_state ls;
+        ale_engine_link_get_state(s_engine, &ls);
+        return ls.hz;
+    }
+    return s_radio->profiles[s_radio->profile_active_idx].freq;
+}
+
+static void report_wale_pdu(const wale_rx_event *ev)
+{
+    ale_link_event_rec r;
+    memset(&r, 0, sizeof(r));
+    r.kind = ALE_LINK_EV_WALE;
+    r.generation = ALE_GENERATION_4G;
+    r.hz = channel_hz();
+    wale_lsu l;
+    if (!wale_lsu_parse(ev->pdu, &l))
+    {
+        snprintf(r.text, sizeof(r.text), "a PDU of protocol %u (%s, %.0f dB)",
+                 (unsigned) (ev->pdu[0] >> WALE_PDU_PROTO_SHIFT), waveform_name(ev->waveform), ev->snr_db);
+        push_event(&r);
+        HLOGI(LOG_C, "4G %s", r.text);
+        return;
+    }
+    char from[ALE_ADDRESS_MAX + 1], to[ALE_ADDRESS_MAX + 1];
+    wname(l.caller, from, sizeof(from));
+    wname(l.called, to, sizeof(to));
+    snprintf(r.peer, sizeof(r.peer), "%s", from);
+    switch (l.type)
+    {
+    case WALE_LSU_REQ:
+    case WALE_LSU_REQ1:
+        snprintf(r.text, sizeof(r.text), "%s to %s for %s", wale_lsu_name(l.type), to, traffic_name(l.code));
+        break;
+    case WALE_LSU_CONF:
+        snprintf(r.text, sizeof(r.text), "%s to %s, heard at %d dB", wale_lsu_name(l.type), to,
+                 wale_snr_db(l.code));
+        break;
+    case WALE_LSU_TERM:
+        snprintf(r.text, sizeof(r.text), "%s %s-%s, %s", wale_lsu_name(l.type), from, to,
+                 wale_reason_name(l.code));
+        break;
+    default:
+        snprintf(r.text, sizeof(r.text), "%s, status %u", wale_lsu_name(l.type), l.code);
+        break;
+    }
+    size_t len = strlen(r.text);
+    snprintf(r.text + len, sizeof(r.text) - len, " (%s, %.0f dB)", waveform_name(ev->waveform), ev->snr_db);
+    push_event(&r);
+    HLOGI(LOG_C, "4G from %s: %s", from, r.text);
+}
+
+static void on_wale_rx(const wale_rx_event *ev, void *user)
+{
+    (void) user;
+    if (own_tx())
+        return;
+    if (ev->sample < s_wrx_tuned_at)
+    {
+        HLOGD(LOG_C, "4G: %s from before the retune ignored", ev->kind == WALE_RX_PROBE ? "a probe" : "a PDU");
+        return;
+    }
+    if (!s_link_up && link_layer_idle())
+        s_channel_heard_ms = wall_ms();         /* someone else's 4G */
+    if (ev->kind == WALE_RX_PROBE)
+        HLOGI(LOG_C, "4G capture probe on %u Hz (%+.0f Hz, %.0f dB)", channel_hz(), ev->freq_hz, ev->snr_db);
+    else if (!ev->crc_ok)
+        HLOGD(LOG_C, "4G %s PDU %u failed its CRC", waveform_name(ev->waveform), ev->index);
+    else
+        report_wale_pdu(ev);
+    if (s_wale)
+        wale_link_rx(s_wale, ev, mono_ms64());
+}
+
+/* Feed the 4G receiver one block of RX audio. */
+static void wale_feed(const int16_t *pcm, size_t n)
+{
+    static float in[ALE_FEED_BLOCK], out[WALE_RX_BLOCK];
+    for (size_t i = 0; i < n; i++)
+        in[i] = (float) pcm[i] / PCM_MAX;
+    size_t m = wale_resample(s_wres, in, n, out, WALE_RX_BLOCK);
+    wale_rx_feed(s_wrx, out, m);
+    s_wrx_fed += m;
+}
+
+static void wale_tx_finish(void)
+{
+    free(s_wtx.pcm);
+    memset(&s_wtx, 0, sizeof(s_wtx));
+    if (s_wale)
+        wale_link_tx_done(s_wale, mono_ms64());
+}
+
+/* Keep the radio fed WALE_TX_LEAD_SAMPLES ahead; done once all has played. */
+static void wale_tx_pump(void)
+{
+    if (!s_wtx.on)
+        return;
+    if (!modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
+    {
+        HLOGW(LOG_C, "4G: the transmission was cut short");
+        wale_tx_finish();
+        return;
+    }
+    uint64_t played = modem_audio_tx_played();
+    uint64_t ahead = s_wtx.fed - (played < s_wtx.fed ? played : s_wtx.fed);
+    if (ahead < WALE_TX_LEAD_SAMPLES && s_wtx.fed < s_wtx.n)
+    {
+        size_t k = WALE_TX_LEAD_SAMPLES - (size_t) ahead;
+        if (k > s_wtx.n - s_wtx.fed)
+            k = s_wtx.n - s_wtx.fed;
+        modem_audio_tx_feed(s_wtx.pcm + s_wtx.fed, k);
+        s_wtx.fed += k;
+    }
+    if (s_wtx.fed == s_wtx.n && played >= s_wtx.n)
+    {
+        modem_audio_tx_end();       /* modem_audio_tx_poll unkeys */
+        wale_tx_finish();
+    }
+}
+
+static bool wale_transmit(const wale_tx_opts *o, const uint8_t (*pdus)[WALE_PDU_OCTETS], size_t n, void *user)
+{
+    (void) user;
+    if (s_wtx.on)
+        return false;
+    double peak = s_radio->backend_kind == RADIO_BACKEND_HAMLIB ? WALE_TX_PEAK_HAMLIB : WALE_TX_PEAK_SBITX;
+    size_t len;
+    int16_t *pcm = wale_render_8k(o, pdus, n, peak, s_radio->ale_tx_tail_ms, &len);
+    if (!pcm)
+    {
+        HLOGE(LOG_C, "4G: cannot render a transmission");
+        return false;
+    }
+    if (!modem_audio_tx_begin(ALE_LINK_PTT_ID))
+    {
+        free(pcm);
+        HLOGW(LOG_C, "4G: cannot key: another client holds PTT");
+        return false;
+    }
+    s_wtx.pcm = pcm;
+    s_wtx.n = len;
+    s_wtx.fed = 0;
+    s_wtx.on = true;
+    wale_lsu l;
+    char from[ALE_ADDRESS_MAX + 1] = "", to[ALE_ADDRESS_MAX + 1] = "";
+    if (wale_lsu_parse(pdus[0], &l))
+    {
+        wname(l.caller, from, sizeof(from));
+        wname(l.called, to, sizeof(to));
+    }
+    HLOGI(LOG_C, "4G: sending %s %s%s%s on %u Hz, %s WALE, %.1f s%s", wale_lsu_name(l.type), from,
+          l.type == WALE_LSU_STATUS ? "" : "-", l.type == WALE_LSU_STATUS ? "" : to, channel_hz(),
+          waveform_name(o->waveform), (double) len / WALE_AUDIO_RATE,
+          o->capture_blocks ? " with its capture probe" : "");
+    wale_tx_pump();
+    return true;
+}
+
+/* A call for us: answered as a 2G one would be without ale.accept, and only
+ * while PC-ALE is in no call of its own (it is held from here). */
+static bool wale_accept(uint16_t caller, uint8_t traffic, void *user)
+{
+    (void) traffic;
+    (void) user;
+    if (s_link_up || !ale_engine_hold(s_engine, true))
+        return false;
+    const char *name = wale_name_of(&s_wtab, caller);
+    return s_radio->ale_auto_respond || (name && ale_address_in_list(s_radio->ale_answer, name));
+}
+
+static void on_wale_event(const wale_event *ev, void *user)
+{
+    (void) user;
+    char peer[ALE_ADDRESS_MAX + 1];
+    wname(ev->peer, peer, sizeof(peer));
+    ale_link_event_rec r;
+    memset(&r, 0, sizeof(r));
+    r.generation = ALE_GENERATION_4G;
+    r.hz = channel_hz();
+    snprintf(r.peer, sizeof(r.peer), "%s", ev->peer ? peer : "");
+    switch (ev->kind)
+    {
+    case WALE_EV_STATE:
+        HLOGI(LOG_C, "4G state %s", wale_state_name(ev->state));
+        r.kind = ALE_EV_STATE;
+        snprintf(r.text, sizeof(r.text), "%s", wale_state_name(ev->state));
+        push_event(&r);
+        break;
+    case WALE_EV_CALL:
+        HLOGI(LOG_C, "4G call from %s for %s (%s WALE, %.0f dB): %s", peer, traffic_name(ev->traffic),
+              waveform_name(ev->waveform), ev->snr_db,
+              ev->answered ? "answering it" : "not answered (ale:answer, or busy)");
+        r.kind = ALE_EV_CALL;
+        snprintf(r.text, sizeof(r.text), "%s%s", traffic_name(ev->traffic), ev->answered ? "" : ", not answered");
+        push_event(&r);
+        break;
+    case WALE_EV_LINKED:
+    {
+        r.kind = ALE_EV_LINKED;
+        snprintf(r.text, sizeof(r.text), "%s WALE, %s", waveform_name(ev->waveform), traffic_name(ev->traffic));
+        push_event(&r);
+        if (ev->peer_snr_valid)
+            HLOGI(LOG_C, "4G linked with %s (%s WALE, %s; it heard us at %d dB)", peer,
+                  waveform_name(ev->waveform), traffic_name(ev->traffic), ev->peer_snr_db);
+        else
+            HLOGI(LOG_C, "4G linked with %s (%s WALE, %s)", peer, waveform_name(ev->waveform),
+                  traffic_name(ev->traffic));
+        s_wcall.active = false;
+        uint8_t handoff;
+        bool rade = false;
+        switch (ev->traffic)
+        {
+        case WALE_TRAFFIC_MERCURY: handoff = ALE_HANDOFF_DATA; break;
+        case WALE_TRAFFIC_VOICE:   handoff = ALE_HANDOFF_VOICE; break;
+        case WALE_TRAFFIC_RADE:    handoff = ALE_HANDOFF_VOICE; rade = true; break;
+        default:
+            handoff = s_radio->ale_handoff;
+            rade = s_radio->ale_voice_mode == ALE_VOICE_RADE;
+            break;
+        }
+        s_we_called = ev->we_called;
+        begin_handoff(ALE_GENERATION_4G, handoff, rade, peer, r.hz,
+                      ev->we_called ? "we called" : "they called");
+        break;
+    }
+    case WALE_EV_ENDED:
+        r.kind = ALE_EV_TERMINATED;
+        snprintf(r.text, sizeof(r.text), "%s", ev->text);
+        push_event(&r);
+        HLOGI(LOG_C, "4G %s with %s over: %s", s_link_up ? "link" : "call", peer, ev->text);
+        if (s_link_up && s_link_gen == ALE_GENERATION_4G)
+            take_back();
+        if (ev->we_called && s_wcall.active)
+        {
+            bool again = s_wcall.left > 0 && (ev->end == WALE_END_NO_RESPONSE || ev->end == WALE_END_BUSY);
+            if (again)
+                s_wcall.retry = true;           /* wale_follow */
+            else
+                s_wcall.active = false;
+        }
+        break;
+    case WALE_EV_SOUNDING:
+        r.kind = ALE_LINK_EV_SOUNDING;
+        snprintf(r.text, sizeof(r.text), "%s", ev->status == WALE_STATUS_NO_CALLS ? "TWAS" : "TIS");
+        push_event(&r);
+        HLOGI(LOG_C, "4G sounding from %s on %u Hz (%s WALE, %.0f dB): %s", peer, r.hz,
+              waveform_name(ev->waveform), ev->snr_db,
+              ev->status == WALE_STATUS_NO_CALLS ? "here, not taking calls" : "here, calls welcome");
+        break;
+    default:
+        break;
+    }
+}
+
+/* The capture probe a call or sounding of ours starts with (G.5.5.11.2):
+ * the dwell times the channels scanned plus 2. */
+static uint32_t wale_capture_ms(void)
+{
+    unsigned c = s_wchan_n ? s_wchan_n : 1;
+    return s_radio->ale_scan_dwell_ms * (c + 2);
+}
+
+/* ale:channel_file, for 4G calls: "rx_hz[:tx_hz] [USB|LSB] [label]" a line. */
+static void wale_load_channels(void)
+{
+    s_wchan_n = 0;
+    FILE *f = fopen(s_radio->ale_channel_file, "r");
+    if (!f)
+        return;
+    char line[CHANNEL_LINE_MAX];
+    while (fgets(line, sizeof(line), f) && s_wchan_n < WALE_CHANNELS_MAX)
+    {
+        char *hash = strchr(line, '#');
+        if (hash)
+            *hash = '\0';
+        char *p = line, *end;
+        while (isspace((unsigned char) *p))
+            p++;
+        unsigned long hz = strtoul(p, &end, 10);
+        if (end == p || !hz || hz > UINT32_MAX)
+            continue;
+        while (*end && !isspace((unsigned char) *end))
+            end++;                          /* past ":tx_hz", if any */
+        char mode[CHANNEL_MODE_CHARS + 1] = "";
+        sscanf(end, "%" CHANNEL_MODE_FMT "s", mode);
+        s_wchan[s_wchan_n].hz = (uint32_t) hz;
+        s_wchan[s_wchan_n].mode = !strcasecmp(mode, "LSB") ? ALE_MODE_LSB : ALE_MODE_USB;
+        s_wchan_n++;
+    }
+    fclose(f);
+}
+
+static void wale_load_table(void)
+{
+    char err[160];
+    int n = wale_addr_load(&s_wtab, s_radio->ale_wale_address_file, err, sizeof(err));
+    s_wtab_ok = n >= 0;
+    if (!s_wtab_ok)
+    {
+        s_wtab.n = 0;
+        HLOGW(LOG_C, "4G addresses: %s: 4G calls are logged, not placed or answered", err);
+        return;
+    }
+    s_wself = 0;
+    if (!wale_addr_of(&s_wtab, s_radio->ale_self, &s_wself))
+        HLOGW(LOG_C, "4G addresses: %s (ale:self_address) is not in %s: 4G calls are logged, "
+              "not placed or answered", s_radio->ale_self, s_radio->ale_wale_address_file);
+    else
+        HLOGI(LOG_C, "4G addresses: %d in %s; this station is %s, %u", n, s_radio->ale_wale_address_file,
+              s_radio->ale_self, s_wself);
+}
+
+/* The 4G link layer, beside PC-ALE's: while the link layer runs. */
+static void wale_link_up(void)
+{
+    wale_load_table();
+    wale_load_channels();
+    if (!s_wtab_ok || !s_wself)
+        return;
+    wale_link_cfg cfg = {
+        .self = s_wself,
+        .waveform = s_radio->ale_wale_waveform,
+        .t_lbt_ms = WALE_T_LBT_MS,
+        .t_tune_ms = WALE_T_TUNE_MS,
+        .t_response_ms = s_radio->ale_wale_response_ms,
+        .t_captured_ms = WALE_CAPTURED_MS,
+    };
+    wale_link_ops ops = { wale_transmit, wale_accept, on_wale_event, NULL };
+    s_wale = wale_link_new(&cfg, &ops);
+    if (!s_wale)
+        HLOGE(LOG_C, "4G: cannot start the link layer");
+}
+
+static void wale_link_down(void)
+{
+    if (s_wtx.on)
+    {
+        free(s_wtx.pcm);
+        memset(&s_wtx, 0, sizeof(s_wtx));
+    }
+    memset(&s_wcall, 0, sizeof(s_wcall));
+    wale_link_free(s_wale);
+    s_wale = NULL;
+}
+
+/* The status while 4G has the channel: its state, peer and link. */
+static void wale_update_status(ale_link_status *st)
+{
+    if (!wale_busy())
+        return;
+    st->generation = ALE_GENERATION_4G;
+    wale_state ws = wale_link_state(s_wale);
+    /* between the channels of a call going round the list: still calling */
+    snprintf(st->state, sizeof(st->state), "%s",
+             ws == WALE_IDLE && s_wcall.active ? wale_state_name(WALE_CALLING) : wale_state_name(ws));
+    st->peer[0] = '\0';
+    uint16_t peer = wale_link_peer(s_wale) ? wale_link_peer(s_wale) : s_wcall.active ? s_wcall.to : 0;
+    if (peer)
+        wname(peer, st->peer, sizeof(st->peer));
+    st->transmitting = s_wtx.on;
+    st->link_seconds = s_link_up ? (uint32_t) ((mono_ms64() - s_data.up_ms) / MS_PER_S) : 0;
+}
+
+/* Whether 4G is in a call or link of its own (a capture probe heard is not). */
+static bool wale_in_call(void)
+{
+    if (!s_wale)
+        return false;
+    wale_state st = wale_link_state(s_wale);
+    return st != WALE_IDLE && st != WALE_CAPTURED;
+}
+
+/* Whether 4G has the channel: PC-ALE is held meanwhile. */
+static bool wale_busy(void)
+{
+    return s_wale && (wale_link_state(s_wale) != WALE_IDLE || s_wtx.on || s_wcall.active
+                      || (s_link_up && s_link_gen == ALE_GENERATION_4G));
+}
+
+/* Drive the 4G link layer: timers, the transmitter, a call going round the
+ * channels, and PC-ALE's hold.  Before PC-ALE's tick, so a probe just heard
+ * stops a scan before it moves on. */
+static void wale_follow(void)
+{
+    if (!s_wale)
+        return;
+    const int64_t now = mono_ms64();
+    wale_link_tick(s_wale, now);
+    wale_tx_pump();
+    if (s_wcall.retry)
+    {
+        s_wcall.retry = false;
+        s_wcall.left--;
+        s_wcall.idx = (s_wcall.idx + 1) % s_wchan_n;
+        uint32_t hz = s_wchan[s_wcall.idx].hz;
+        char to[ALE_ADDRESS_MAX + 1];
+        wname(s_wcall.to, to, sizeof(to));
+        if (ale_engine_tune(s_engine, hz, s_wchan[s_wcall.idx].mode)
+            && wale_link_call(s_wale, s_wcall.to, s_wcall.traffic, s_wcall.capture_ms, now))
+            HLOGI(LOG_C, "4G: calling %s again, on %u Hz", to, hz);
+        else
+        {
+            s_wcall.active = false;
+            HLOGW(LOG_C, "4G: cannot call %s on %u Hz", to, hz);
+        }
+    }
+    bool busy = wale_busy();
+    if (busy && !ale_engine_held(s_engine))
+        ale_engine_hold(s_engine, true);    /* fails while PC-ALE is in a call: 4G waits */
+    else if (!busy && ale_engine_held(s_engine))
+    {
+        ale_engine_hold(s_engine, false);
+        if (s_mode == ALE_START_SCAN)
+            ale_engine_scan(s_engine);
+    }
+}
+
+/* Our 4G call to `to`, asking for what amd's tokens ask (data, voice). In
+ * scan mode it goes round the channel list from the channel we are on. */
+static int call_4g(const char *to, const char *amd)
+{
+    if (!s_wale)
+    {
+        HLOGW(LOG_C, "4G: cannot call: this station has no 4G address (ale:wale_address_file)");
+        return ALE_LINK_ENOTRUNNING;
+    }
+    uint16_t addr;
+    if (!wale_addr_of(&s_wtab, to, &addr))
+    {
+        HLOGW(LOG_C, "4G: %s is not in %s", to, s_radio->ale_wale_address_file);
+        return ALE_LINK_EINVAL;
+    }
+    wale_state st = wale_link_state(s_wale);
+    if (s_link_up || s_wcall.active || s_wtx.on || (st != WALE_IDLE && st != WALE_CAPTURED)
+        || !ale_engine_hold(s_engine, true))
+        return ALE_LINK_EBUSY;
+    const uint32_t hz = channel_hz();
+    unsigned idx = 0;
+    for (unsigned i = 0; i < s_wchan_n; i++)
+        if (s_wchan[i].hz == hz)
+            idx = i;
+    const uint8_t traffic = traffic_of_amd(amd);
+    const uint32_t capture = wale_capture_ms();
+    if (!wale_link_call(s_wale, addr, traffic, capture, mono_ms64()))
+        return ALE_LINK_EBUSY;
+    s_wcall.active = true;
+    s_wcall.retry = false;
+    s_wcall.to = addr;
+    s_wcall.traffic = traffic;
+    s_wcall.capture_ms = capture;
+    s_wcall.idx = idx;
+    s_wcall.left = s_mode == ALE_START_SCAN && s_wchan_n ? s_wchan_n - 1 : 0;
+    s_we_called = true;
+    s_call_data = traffic == WALE_TRAFFIC_MERCURY;
+    s_call_voice = ale_amd_voice(amd);
+    HLOGI(LOG_C, "4G: calling %s (%u) on %u Hz for %s, %s WALE, %.1f s capture probe%s", to, addr, hz,
+          traffic_name(traffic), waveform_name(s_radio->ale_wale_waveform), (double) capture / MS_PER_S,
+          s_wcall.left ? ", then round the channel list" : "");
+    return ALE_LINK_OK;
+}
+
+static int sound_4g(bool twas)
+{
+    if (!s_wale)
+        return ALE_LINK_ENOTRUNNING;
+    if (s_link_up || s_wcall.active || s_wtx.on || wale_link_state(s_wale) != WALE_IDLE
+        || !ale_engine_hold(s_engine, true))
+        return ALE_LINK_EBUSY;
+    return wale_link_sound(s_wale, twas ? WALE_STATUS_NO_CALLS : WALE_STATUS_NORMAL, wale_capture_ms(),
+                           mono_ms64()) ? ALE_LINK_OK : ALE_LINK_EBUSY;
+}
+
 /* ── the operator's actions: a mailbox to the worker ── */
 
 enum { CMD_NONE, CMD_MODE, CMD_CALL, CMD_ACCEPT, CMD_REJECT, CMD_TERMINATE, CMD_SOUND };
@@ -635,6 +1303,7 @@ static struct
 {
     int     op;
     uint8_t mode;                       /* CMD_MODE: ALE_START_*; CMD_SOUND: 1 for TWAS */
+    uint8_t gen;                        /* CMD_CALL, CMD_SOUND: ALE_GENERATION_* */
     char    to[ALE_ADDRESS_MAX + 1];
     char    amd[ALE_AMD_MAX + 1];
     int     result;
@@ -664,6 +1333,12 @@ static int run_command(void)
     }
     if (!ale_engine_link_running(s_engine))
         return ALE_LINK_ENOTRUNNING;
+    if (s_cmd.op == CMD_CALL && s_cmd.gen == ALE_GENERATION_4G)
+        return call_4g(s_cmd.to, s_cmd.amd);
+    if (s_cmd.op == CMD_SOUND && s_cmd.gen == ALE_GENERATION_4G)
+        return sound_4g(s_cmd.mode != 0);
+    if ((s_cmd.op == CMD_CALL || s_cmd.op == CMD_SOUND) && wale_busy())
+        return ALE_LINK_EBUSY;              /* 4G has the channel */
     bool ok = false;
     switch (s_cmd.op)
     {
@@ -674,6 +1349,11 @@ static int run_command(void)
         /* a data link ends once its channel is quiet (watch_data) */
         if (s_link_up && s_handoff == ALE_HANDOFF_DATA)
             ok = s_data.end_asked = true;
+        else if (wale_busy())
+        {
+            s_wcall.active = false;         /* a call going round the channels stops */
+            ok = wale_link_terminate(s_wale, mono_ms64());
+        }
         else
             ok = ale_engine_terminate(s_engine);
         break;
@@ -702,7 +1382,7 @@ static void serve_command(void)
     pthread_mutex_unlock(&s_cmd_mutex);
 }
 
-static int post(int op, uint8_t mode, const char *to, const char *amd)
+static int post(int op, uint8_t mode, uint8_t gen, const char *to, const char *amd)
 {
     if (!s_started)
         return ALE_LINK_ENOTRUNNING;
@@ -710,6 +1390,7 @@ static int post(int op, uint8_t mode, const char *to, const char *amd)
     pthread_mutex_lock(&s_cmd_mutex);
     s_cmd.op = op;
     s_cmd.mode = mode;
+    s_cmd.gen = gen ? gen : s_radio->ale_generation;
     snprintf(s_cmd.to, sizeof(s_cmd.to), "%s", to ? to : "");
     snprintf(s_cmd.amd, sizeof(s_cmd.amd), "%s", amd ? amd : "");
     s_cmd.done = false;
@@ -730,20 +1411,31 @@ int ale_link_set_mode(uint8_t mode)
 {
     if (mode > ALE_START_SCAN)
         return ALE_LINK_EINVAL;
-    return post(CMD_MODE, mode, NULL, NULL);
+    return post(CMD_MODE, mode, 0, NULL, NULL);
 }
 
-int ale_link_call(const char *to, const char *amd)
+static bool generation_valid(uint8_t gen)
 {
-    if (!ale_address_valid(to) || (amd && !ale_amd_valid(amd)))
-        return ALE_LINK_EINVAL;
-    return post(CMD_CALL, 0, to, amd);
+    return gen == 0 || gen == ALE_GENERATION_2G || gen == ALE_GENERATION_4G;
 }
 
-int ale_link_accept(void)    { return post(CMD_ACCEPT, 0, NULL, NULL); }
-int ale_link_reject(void)    { return post(CMD_REJECT, 0, NULL, NULL); }
-int ale_link_terminate(void) { return post(CMD_TERMINATE, 0, NULL, NULL); }
-int ale_link_sound(bool twas) { return post(CMD_SOUND, twas, NULL, NULL); }
+int ale_link_call(const char *to, const char *amd, uint8_t generation)
+{
+    if (!generation_valid(generation) || !ale_address_valid(to) || (amd && !ale_amd_valid(amd)))
+        return ALE_LINK_EINVAL;
+    return post(CMD_CALL, 0, generation, to, amd);
+}
+
+int ale_link_accept(void)    { return post(CMD_ACCEPT, 0, 0, NULL, NULL); }
+int ale_link_reject(void)    { return post(CMD_REJECT, 0, 0, NULL, NULL); }
+int ale_link_terminate(void) { return post(CMD_TERMINATE, 0, 0, NULL, NULL); }
+
+int ale_link_sound(bool twas, uint8_t generation)
+{
+    if (!generation_valid(generation))
+        return ALE_LINK_EINVAL;
+    return post(CMD_SOUND, twas, generation, NULL, NULL);
+}
 
 /* ── RX audio and the worker ── */
 
@@ -786,12 +1478,15 @@ static void *worker(void *arg)
             tail += n;
             atomic_store_explicit(&s_tail, tail, memory_order_release);
             ale_engine_feed(s_engine, block, n);
+            wale_feed(block, n);
             /* not while we transmit: what comes in then is not the channel */
-            if (s_radio->txrx_state != IN_TX && ale_rx_activity_block(&s_rx_activity, block, n))
+            if (!own_tx() && ale_rx_activity_block(&s_rx_activity, block, n))
             {
                 s_rx_heard_ms = mono_ms64();
                 if (!s_link_up && link_layer_idle())
                     s_channel_heard_ms = wall_ms();     /* a signal not ours */
+                if (s_wale)
+                    wale_link_heard(s_wale, s_rx_heard_ms);
             }
         }
 
@@ -799,6 +1494,7 @@ static void *worker(void *arg)
         if (ale_sounding_flush(&s_soundings, ale_engine_position(s_engine), &snd))
             report_sounding(&snd);
         uint32_t now = mono_ms();
+        wale_follow();
         ale_engine_tick(s_engine, now);
         answer_listed();
         if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
@@ -825,6 +1521,16 @@ static void *worker(void *arg)
     return NULL;
 }
 
+static void free_receivers(void)
+{
+    ale_engine_destroy(s_engine);
+    s_engine = NULL;
+    wale_rx_free(s_wrx);
+    s_wrx = NULL;
+    wale_resampler_free(s_wres);
+    s_wres = NULL;
+}
+
 bool ale_link_start(radio *radio_h, const cpu_set_t *cpus)
 {
     if (s_started)
@@ -844,6 +1550,16 @@ bool ale_link_start(radio *radio_h, const cpu_set_t *cpus)
     radio_h->owner = RADIO_OWNER_NONE;
     atomic_store(&radio_h->ale_stop_asked, false);
 
+    s_wrx = wale_rx_new(on_wale_rx, NULL);
+    s_wres = wale_rx_resampler_new();
+    if (!s_wrx || !s_wres)
+    {
+        HLOGE(LOG_C, "cannot create the 4G receiver");
+        free_receivers();
+        return false;
+    }
+    s_wrx_fed = s_wrx_tuned_at = 0;
+    wale_load_table();
     ale_sounding_reset(&s_soundings);
     atomic_store(&s_head, 0);
     atomic_store(&s_tail, 0);
@@ -851,8 +1567,7 @@ bool ale_link_start(radio *radio_h, const cpu_set_t *cpus)
     if (!modem_audio_init(radio_h) || !modem_audio_add_rx_sink(rx_sink, NULL))
     {
         HLOGE(LOG_C, "cannot attach to the RX audio");
-        ale_engine_destroy(s_engine);
-        s_engine = NULL;
+        free_receivers();
         return false;
     }
 
@@ -870,8 +1585,7 @@ bool ale_link_start(radio *radio_h, const cpu_set_t *cpus)
         s_started = false;
         atomic_store(&s_run, false);
         modem_audio_remove_rx_sink(rx_sink, NULL);
-        ale_engine_destroy(s_engine);
-        s_engine = NULL;
+        free_receivers();
         return false;
     }
     pthread_setname_np(s_tid, "ale");
@@ -881,8 +1595,9 @@ bool ale_link_start(radio *radio_h, const cpu_set_t *cpus)
     for (unsigned i = 0; i < radio_h->ale_combine_count; i++)
         len += (size_t) snprintf(ks + len, sizeof(ks) - len, "%s%u", i ? "," : "",
                                  radio_h->ale_combine[i]);
-    HLOGI(LOG_C, "receivers on: stock %s, combining K = %s; starting in %s",
+    HLOGI(LOG_C, "receivers on: stock %s, combining K = %s, 4G (WALE); calls placed in %s; starting in %s",
           radio_h->ale_stock_receiver ? "on" : "off", len ? ks : "none",
+          radio_h->ale_generation == ALE_GENERATION_4G ? "4G" : "2G",
           radio_h->ale_start == ALE_START_SCAN ? "scan" :
           radio_h->ale_start == ALE_START_LISTEN ? "listen" : "monitor");
     return true;
@@ -898,8 +1613,7 @@ void ale_link_stop(void)
     HLOGI(LOG_C, "stopped after %.0f s of RX audio (%llu samples dropped)",
           (double) ale_engine_position(s_engine) / ALE_ENGINE_RATE,
           (unsigned long long) atomic_load(&s_dropped));
-    ale_engine_destroy(s_engine);
-    s_engine = NULL;
+    free_receivers();
     s_started = false;
 }
 

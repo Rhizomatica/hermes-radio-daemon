@@ -22,6 +22,12 @@
  * What the link carries, and when it has gone quiet for too long (t_traffic,
  * t_activity), is the host's: the hand-off of modem/ale_handoff.h.
  *
+ * The standard says a capture probe "should" precede a termination in an
+ * asynchronous network, for stations gone back to scanning. A link's
+ * LSU_Term goes without one (its peer is on the channel, listening); an
+ * unanswered call's LSU_Term(NO_RESPONSE) has the call's probe. The Caller
+ * and Called fields of an LSU_Term are the link's, whoever sends it.
+ *
  * Not here: synchronous scanning, point-to-multipoint and one-way calls,
  * wideband channels (radiod's are 3 kHz), LQA exchanges, messages.
  *
@@ -69,6 +75,16 @@ typedef enum {
     WALE_EV_SOUNDING,   /* another station's sounding: peer, status */
 } wale_event_kind;
 
+/* Why a link or a call attempt ended (WALE_EV_ENDED). */
+typedef enum {
+    WALE_END_BY_US,         /* our LSU_Term(NO_MORE_TRAFFIC) */
+    WALE_END_BY_PEER,       /* the peer's LSU_Term */
+    WALE_END_NO_RESPONSE,   /* our call had no confirm: we sent LSU_Term(NO_RESPONSE) */
+    WALE_END_BUSY,          /* heard something during LBT: nothing sent */
+    WALE_END_NO_KEY,        /* the radio would not key */
+    WALE_END_CANCELLED,     /* wale_link_terminate before the link was up */
+} wale_end;
+
 typedef struct {
     wale_event_kind kind;
     wale_state state;       /* the state now */
@@ -82,7 +98,8 @@ typedef struct {
     int      peer_snr_db;   /* LINKED, we called: the SNR the peer measured of our request */
     bool     peer_snr_valid;
     const wale_lsu *pdu;    /* WALE_EV_PDU */
-    const char *text;       /* ENDED: why */
+    wale_end end;           /* ENDED: why */
+    const char *text;       /* ENDED: why, for people */
 } wale_event;
 
 typedef void (*wale_event_cb)(const wale_event *ev, void *user);

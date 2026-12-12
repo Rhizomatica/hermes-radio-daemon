@@ -161,8 +161,10 @@ static bool name_valid(const char *s)
     size_t n = strlen(s);
     if (n == 0 || n > WALE_NAME_MAX)
         return false;
+    /* an ALE address's characters (A.5.2.4.2), so the same name calls a
+     * station in 2G and 4G */
     for (size_t i = 0; i < n; i++)
-        if (!isalnum((unsigned char) s[i]) && s[i] != '-' && s[i] != '/' && s[i] != '@')
+        if (!isalnum((unsigned char) s[i]) && s[i] != '@' && s[i] != '?')
             return false;
     return true;
 }

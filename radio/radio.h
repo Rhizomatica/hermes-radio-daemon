@@ -115,6 +115,26 @@
 #define ALE_DATA_TIMEOUT_S_MIN           10
 #define ALE_DATA_TIMEOUT_S_MAX           3600
 
+/* 4G ALE (WALE, modem/wale_link.h).  ale:generation, the calls this
+ * station places: 2g (PC-ALE) or 4g (WALE, to stations in the address
+ * table); calls of both are answered whatever it says. */
+#define ALE_GENERATION_2G 2
+#define ALE_GENERATION_4G 4
+/* ale:wale_address_file: the network's WALE addresses, one "CALLSIGN
+ * number" a line (modem/wale_pdu.h); this station's is ale:self_address's */
+#define ALE_WALE_ADDRESS_FILE_DEFAULT "/etc/hermes/wale-addresses"
+/* ale:wale_waveform, our calls' and soundings': deep or fast (answers go in
+ * the call's) */
+#define ALE_WALE_DEEP 0
+#define ALE_WALE_FAST 1
+/* ale:wale_response_ms: how long a call waits for its confirm.  Table
+ * G-II's t_response is 2 s, 0.3 s more than T_confirm and a Deep LSU_Conf
+ * take on the air; a radio's key-up, the TX tail and the receiver's decoding
+ * take more than that, so 2 s more. */
+#define ALE_WALE_RESPONSE_MS_DEFAULT 4000
+#define ALE_WALE_RESPONSE_MS_MIN     1000
+#define ALE_WALE_RESPONSE_MS_MAX     30000
+
 /* each K: words combined, 2 to 16 (12.5 s of a 32-word call holds 32) */
 #define ALE_COMBINE_K_MIN    2
 #define ALE_COMBINE_K_MAX    16
@@ -634,6 +654,12 @@ typedef struct {
     uint32_t ale_voice_idle_timeout_s;
     bool     ale_sounding_twas;  /* ale:sounding = twas: automatic soundings are TWAS */
     uint32_t ale_tx_tail_ms;
+    /* 4G ALE: ale:generation, ale:wale_address_file, ale:wale_waveform,
+     * ale:wale_response_ms (ALE_GENERATION_*, ALE_WALE_*) */
+    uint8_t  ale_generation;
+    char     ale_wale_address_file[ALE_PATH_MAX];
+    uint8_t  ale_wale_waveform;
+    uint32_t ale_wale_response_ms;
     /* The /api/v2 REST API and the hermes.v1 websocket (api,
      * Go), on the websocket_url listener.  With sessions they answer any
      * authenticated client; without them loopback only. */

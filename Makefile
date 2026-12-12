@@ -214,11 +214,14 @@ ALE_SRCS   = modem/ale_engine.cpp \
                  LQA/lqa_analyzer.cpp Stores/ale_data_store.cpp Stores/address_book.cpp \
                  App/ale_controller.cpp)
 ALE_OBJS   = $(ALE_SRCS:.cpp=.o)
+# 4G ALE (WALE, MIL-STD-188-141D Appendix G): radiod's own C, beside PC-ALE.
+WALE_OBJS  = modem/wale_link.o modem/wale_pdu.o modem/wale_audio.o modem/wale_rx.o modem/wale_tx.o \
+             modem/wale_tables.o
 ALE_CXXFLAGS_INC = -I$(PCALE_DIR)/include -Imodem
 ALE_CXXFLAGS = -O2 -std=c++17 -Wall -MMD -MP $(ALE_CXXFLAGS_INC)
 ifeq ($(HAVE_ALE),1)
 CFLAGS          += -DHAVE_ALE=1
-DAEMON_TOP_OBJS += modem/ale_link.o modem/ale_handoff.o modem/ale_sounding.o $(ALE_OBJS)
+DAEMON_TOP_OBJS += modem/ale_link.o modem/ale_handoff.o modem/ale_sounding.o $(ALE_OBJS) $(WALE_OBJS)
 LDFLAGS         += -lstdc++
 $(ALE_OBJS): %.o: %.cpp
 	$(CXX) $(ALE_CXXFLAGS) $(ALE_WARN) -c $< -o $@
@@ -398,6 +401,8 @@ install: radio_daemon radio_client dec_beacon
 	  install -m 644 config/core.ini $(DESTDIR)$(sysconfdir)/hermes/core.ini
 	test -f $(DESTDIR)$(sysconfdir)/hermes/user.ini || \
 	  install -m 644 config/user.ini $(DESTDIR)$(sysconfdir)/hermes/user.ini
+	test -f $(DESTDIR)$(sysconfdir)/hermes/wale-addresses || \
+	  install -m 644 config/wale-addresses $(DESTDIR)$(sysconfdir)/hermes/wale-addresses
 	install -d $(DESTDIR)$(sysconfdir)/hermes/web
 	install -m 644 gui_interface/web/index.html $(DESTDIR)$(sysconfdir)/hermes/web/index.html
 	install -m 644 gui_interface/web/spectrum.html $(DESTDIR)$(sysconfdir)/hermes/web/spectrum.html

@@ -143,6 +143,7 @@ static void test_addr_table_errors(void)
         "B0AA 1 2\n",
         "B0AA\n",
         "B0 AA 1\n",
+        "B0-AA 1\n",
         "THISNAMEISTOOLONG 1\n",
     };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
