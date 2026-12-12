@@ -118,6 +118,8 @@ func (binding) AleState() AleState {
 		Mode:           "monitor",
 		Owner:          "none",
 		Handoff:        "none",
+		Generation:     AleGenerations[int(c.generation)],
+		CallsGeneration: AleGenerations[int(c.calls_generation)],
 	}
 	if int(c.mode) < len(AleModes) {
 		st.Mode = AleModes[c.mode]
@@ -156,6 +158,7 @@ func (binding) AleEvents(after uint64, max int) ([]AleEvent, uint64, error) {
 			FrequencyHz: uint32(e.frequency_hz),
 			Combined:    int(e.combined),
 			Unanimous:   int(e.unanimous),
+			Generation:  AleGenerations[int(e.generation)],
 		}
 		if int(e.preamble) < len(AlePreambles) {
 			ev.Preamble = AlePreambles[e.preamble]
@@ -174,15 +177,19 @@ func (binding) AleStop() error      { return codeErr(int(C.radiod_api_ale_stop()
 func (binding) AleAccept() error    { return codeErr(int(C.radiod_api_ale_accept())) }
 func (binding) AleReject() error    { return codeErr(int(C.radiod_api_ale_reject())) }
 func (binding) AleTerminate() error { return codeErr(int(C.radiod_api_ale_terminate())) }
-func (binding) AleSound(twas bool) error {
-	return codeErr(int(C.radiod_api_ale_sound(C.bool(twas))))
+func (binding) AleSound(twas bool, generation string) error {
+	cg := C.CString(generation)
+	defer C.free(unsafe.Pointer(cg))
+	return codeErr(int(C.radiod_api_ale_sound(C.bool(twas), cg)))
 }
-func (binding) AleCall(to, amd string) error {
+func (binding) AleCall(to, amd, generation string) error {
 	ct := C.CString(to)
 	defer C.free(unsafe.Pointer(ct))
 	ca := C.CString(amd)
 	defer C.free(unsafe.Pointer(ca))
-	return codeErr(int(C.radiod_api_ale_call(ct, ca)))
+	cg := C.CString(generation)
+	defer C.free(unsafe.Pointer(cg))
+	return codeErr(int(C.radiod_api_ale_call(ct, ca, cg)))
 }
 
 func (binding) DigiSend(text string) error {

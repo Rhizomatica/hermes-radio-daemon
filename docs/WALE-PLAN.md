@@ -146,7 +146,7 @@ Each phase is measured before the next.
 | 0 | **The specification, clean.** Our 141D PDF has scanned pages: the tables (TLC, capture probe, Walsh, the Deep scrambler's start, Fast's known block and scrambler polynomial) come only through OCR, which garbles them. Type them in by hand from the page images, cross-check against Johnson's book, and write them as C tables with their sources. | every table checked twice, by two different readings. **Done** 2026-12-08: §9 |
 | 1 | **TX and blocks, both waveforms:** CRC, encoder, interleaver, Walsh, both scramblers, modulator, both preambles, Fast's framing, capture probe. Unit tests per block (CRC against STANAG 5066's code; encoder against the polynomials). | a PDU on air at the right length and spectrum, checked on the Airspy. **Done** 2026-12-08: on air between two sBitx (§10) |
 | 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5). **Done** 2026-12-12: §11 |
-| 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it |
+| 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it. **Done** 2026-12-12: §12 (and the IC-7100 over Hamlib) |
 | 4 | **A peer.** A WALE-capable radio (Falcon III, Collins) to call and be called by, or recordings of real WALE calls to decode. | linked with a radio we didn't write |
 | 5 | Later, as needed: LQA (G.5.5.10) and with it `wale_waveform = auto`, synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
 
@@ -171,8 +171,9 @@ the only real proof of interoperability.
 
 1. ~~**Scope of the first version:** Deep WALE only, or Fast WALE too?~~ Both (2026-12-06): Fast
    shares nearly every part and the detector (§2.3); it adds the equaliser.
-2. **Addresses:** a per-network table of 16-bit numbers, or a rule from the callsign (a hash
-   collides; a table doesn't)?
+2. ~~**Addresses:** a per-network table of 16-bit numbers, or a rule from the callsign (a hash
+   collides; a table doesn't)?~~ A table only (2026-12-12): `ale:wale_address_file`, the same on
+   every station of a network; a station not in it can't be called or answered in 4G (§12).
 3. **A peer:** is there a WALE radio we can get time on?
 
 ## 8. Sources
@@ -369,4 +370,85 @@ core. Decoding is light beside it: the Viterbi decoder takes 0.4 ms a PDU on a P
 
 **Next (phase 3):** the 8 kHz input from `modem_audio` (a 5:6 resampler), the link layer of §3,
 both engines listening at once.
+
+## 12. Phase 3: the link layer
+
+**PDUs** (`modem/wale_pdu.c`, Figures G-13 to G-16): LSU_Req, LSU_Conf, LSU_Term and LSU_Status
+packed to and from their 12 octets (the CRC is the codec's). The protocol, type, V and M bits; the
+6-bit field (traffic type, SNR, reason or status) and EC; caller, called; the two sub-channel
+vectors. Ours are always EC 00 (3 kHz) with the vector of a 3 kHz channel (0x0180). Traffic types
+(Table G-XII): 1 analog voice (SSB), and in the vendor range 51 Mercury data and 52 RADEv2 voice.
+
+**Addresses:** `ale:wale_address_file` (default `/etc/hermes/wale-addresses`, an example in
+`config/`), "NAME number" a line. The names are ALE addresses (1–15 of A-Z 0-9 @ ?), so the same
+name calls a station in 2G and 4G; 0 and 0xFF00–0xFFFF (Fill_Req's) are refused, and so are
+duplicates of either. A station whose `ale:self_address` isn't in its table has no 4G: it neither
+calls nor answers, and says so at start. PDUs from numbers not in the table are shown as `#n`.
+
+**The state machine** (`modem/wale_link.c`, one channel, no radio and no clock of its own; its
+header gives the handshake in full):
+- caller: LBT (400 ms; anything heard and the channel is busy), capture probe and LSU_Req, then
+  `ale:wale_response_ms` (default 4 s) for the LSU_Conf; without it, LSU_Term(NO_RESPONSE) with the
+  call's probe. Table G-II's 2 s is T_confirm plus a Deep LSU_Conf with 0.3 s to spare; the
+  radios' key-up, the TX tail and the receiver's decoding take more.
+- called: a probe stops its scan for up to 16 s (a probe for 16 channels at the 2G dwell, and a
+  Deep request); an LSU_Req for it is answered T_confirm (t_tune + T_handshake) after the
+  request, in the request's waveform. t_tune is `ale:wale_tune_ms`, default 300 ms: Table G-II's
+  40 ms is a synthesiser's, and a radio keyed over CAT is still unkeying then (see the bench below); a request for another station, or a probe with nothing
+  after it, sends it back to scanning. A repeated request (our confirm lost) is answered again.
+- the capture probe lasts `ale:scan_dwell_ms` × (channels + 2), as G.5.5.4.1 gives it.
+- soundings: a probe and LSU_Status (3 = normal, or a vendor status 32 for TWAS).
+- the link ends with LSU_Term(NO_MORE_TRAFFIC) from either side, without a probe: its peer is on
+  the channel. Both the Caller and Called fields are the link's, whoever sends it.
+
+**In radiod** (`modem/ale_link.c`):
+- **Audio:** `modem/wale_audio.c` resamples `modem_audio`'s 8 kHz to the receiver's 9600 Hz (6:5)
+  and renders transmissions at 48 kHz down to 8 kHz, flat to 3 kHz and 83 dB down at 4 kHz. The
+  peak is the sBitx's full-scale tone (0.87, as 2G), or PC-ALE's 0.30 on a Hamlib rig.
+- **Both generations listen:** the WALE receiver is fed the same audio as PC-ALE's, always. While
+  4G is busy (a probe heard, a call, a link, a sounding) PC-ALE is held: its scan stops and its
+  words aren't taken. 4G waits while PC-ALE is in a call of its own. Our own transmissions, and
+  anything heard before a retune, aren't fed to the link layer.
+- **Calls:** `ale:generation` (`2g`, `4g`) says which our calls and soundings are; `ale.call`
+  and `ale.sound` may say otherwise (`generation`). In scan mode an unanswered 4G call goes round
+  `ale:channel_file`, one try a channel. Calls of both generations are answered, as `ale:auto_respond`
+  and `ale:answer` say.
+- **Hand-off:** the traffic type maps to it as AMD tokens do in 2G: Mercury data (51) → data,
+  voice (1) → SSB, RADEv2 (52) → RADE, anything else → `ale:handoff`. The hand-off, its owner
+  rules and its end on a quiet channel are 2G's (ALE-DESIGN §18, §20), shared code.
+- **API:** `generation` in `ale` state and events, `calls_generation`; WALE's own states while 4G
+  has the channel; a `wale_pdu` event for every 4G PDU heard. The web page `ale.html` has a 2G/4G
+  choice for calls and soundings.
+
+**Tests:** `test_wale_link` (18: the PDUs octet by octet, the table and its errors, Deep and Fast
+links between two machines, a call refused, nobody there, a lost confirm, a busy channel, a
+request for another station, a probe alone, soundings), `test_wale_audio` (7: the filters, and
+each waveform and a whole call through 8 kHz), and `test_wale_rx`'s M-bit stop.
+
+**Retunes and the end of our TX.** The audio still in radiod's ring when the radio retunes or
+unkeys, and the next 100 ms, belong to the channel before: the receiver is told
+(`wale_rx_retune`: what is under way is dropped, the search starts afresh), and the activity
+detector that listening before transmitting uses doesn't read them.
+
+**Bench** (2026-12-12; two sBitx and an IC-7100 over Hamlib, on dummy loads; all three scanning
+7050/7060/7070 kHz at the 784 ms dwell; the sBitx at 20 %, the IC-7100 at 10 %):
+
+| Calls | Linked | Time to link |
+|---|---|---|
+| sBitx → sBitx, Deep | 6/6 | 8.5 s |
+| sBitx → sBitx, Fast | 6/6 | 5.5 s |
+| sBitx → IC-7100, Deep | 6/6 from the sBitx it hears at +12 dB; 2/2 from the other (−7 dB), one on its second channel | 8.3–9.0 s; 25 s |
+| IC-7100 → sBitx, Deep | 4/4 | 8.7–9.0 s |
+| IC-7100 → sBitx, Fast | 0/4: that sBitx hears it at −7 dB, below Fast's range (Table G-IV: +1 dB) | |
+
+- A UUCP call over Mercury on a 4G link, in each waveform: Fast 2704 bytes (217 s), Deep 2027 bytes
+  (114 s); each link ended with LSU_Term once the call was over, and both stations went back to
+  scanning.
+- 10 minutes of all three scanning with no calls: no 4G event on any (one false probe was seen
+  before the retune fix, held its station's channel for 9 s).
+- Forward power at most 8.6 W on the sBitx (Mercury's data), 11.8 W on the IC-7100, SWR 1.0.
+- Found and fixed on the bench: a scanning station missed most visits to a channel carrying a
+  probe (the receiver's first report straddled the retune and was dropped, and its 0.5 s hold kept
+  back the rest); retries were refused as "channel busy" by the transients after our own TX and the
+  retune; the IC-7100 missed every confirm sent 140 ms after its request (hence `wale_tune_ms`).
 

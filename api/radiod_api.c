@@ -1152,6 +1152,8 @@ void radiod_api_ale_state_get(radiod_api_ale_state *out)
     out->channel_heard_ms = st.channel_heard_ms;
     out->auto_respond = s_radio && s_radio->ale_auto_respond;
     out->samples_dropped = st.samples_dropped;
+    out->generation = st.generation;
+    out->calls_generation = s_radio ? s_radio->ale_generation : ALE_GENERATION_2G;
 #endif
 }
 
@@ -1178,6 +1180,7 @@ int radiod_api_ale_events(uint64_t after, radiod_api_ale_event *out, int max, ui
         o->combined = rec[i].combined;
         o->preamble = rec[i].preamble;
         o->unanimous = rec[i].unanimous;
+        o->generation = rec[i].generation;
     }
     return (int) n;
 #else
@@ -1212,14 +1215,42 @@ int radiod_api_ale_stop(void)      { ALE_OR_ENOTSUP(ale_link_set_mode(ALE_START_
 int radiod_api_ale_accept(void)    { ALE_OR_ENOTSUP(ale_link_accept()); }
 int radiod_api_ale_reject(void)    { ALE_OR_ENOTSUP(ale_link_reject()); }
 int radiod_api_ale_terminate(void) { ALE_OR_ENOTSUP(ale_link_terminate()); }
-int radiod_api_ale_sound(bool twas) { ALE_OR_ENOTSUP(ale_link_sound(twas)); }
+#ifdef HAVE_ALE
+/* "2g", "4g", or none (ale:generation): ALE_GENERATION_*, 0, or -1 */
+static int ale_generation_of(const char *g)
+{
+    if (!g || !*g)
+        return 0;
+    if (!strcasecmp(g, "2g"))
+        return ALE_GENERATION_2G;
+    if (!strcasecmp(g, "4g"))
+        return ALE_GENERATION_4G;
+    return -1;
+}
+#endif
 
-int radiod_api_ale_call(const char *to, const char *amd)
+int radiod_api_ale_sound(bool twas, const char *generation)
 {
 #ifdef HAVE_ALE
-    return ale_rc(ale_link_call(to, amd));
+    int g = ale_generation_of(generation);
+    if (g < 0)
+        return RADIOD_API_EINVAL;
+    return ale_rc(ale_link_sound(twas, (uint8_t) g));
 #else
-    (void) to; (void) amd;
+    (void) twas; (void) generation;
+    return RADIOD_API_ENOTSUP;
+#endif
+}
+
+int radiod_api_ale_call(const char *to, const char *amd, const char *generation)
+{
+#ifdef HAVE_ALE
+    int g = ale_generation_of(generation);
+    if (g < 0)
+        return RADIOD_API_EINVAL;
+    return ale_rc(ale_link_call(to, amd, (uint8_t) g));
+#else
+    (void) to; (void) amd; (void) generation;
     return RADIOD_API_ENOTSUP;
 #endif
 }

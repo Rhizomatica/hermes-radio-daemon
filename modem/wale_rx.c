@@ -41,6 +41,7 @@
 #include <string.h>
 
 #include "wale_rx.h"
+#include "wale_pdu.h"
 
 /* ── Sizes and limits ──────────────────────────────────────────────── */
 
@@ -182,6 +183,7 @@ struct wale_rx {
     int peak_bin;
     bool probe_on;
     uint64_t probe_last;
+    uint64_t fresh;                /* the search reads nothing before this (wale_rx_retune) */
 
     /* the transmission being received */
     uint64_t t0;                   /* the preamble's first sample */
@@ -758,6 +760,8 @@ static void run(wale_rx *rx)
             uint64_t need = rx->scan + (uint64_t) COMMON_SYMS * SPS;
             if (need + (uint64_t) WALE_CAPTURE_LEN * SPS > end)
                 return;
+            if (rx->scan < rx->fresh)
+                rx->scan = (rx->fresh + 1) & ~(uint64_t) 1;
             uint64_t t = rx->scan;
             uint64_t back = t >= (uint64_t) COMMON_OFF * SPS ? t - (uint64_t) COMMON_OFF * SPS : 0;
             if (rx->c_next < back)
@@ -787,7 +791,9 @@ static void run(wale_rx *rx)
             for (int b = 0; b < N_BINS; b++)
             {
                 double c = ring_score(rx, t, wale_fast_preamble_fixed, WALE_FAST_FIXED, b);
-                double d = t >= (uint64_t) COMMON_OFF * SPS
+                /* Deep's whole fixed part starts COMMON_OFF earlier: only
+                 * once that is all after a retune */
+                double d = t >= (uint64_t) COMMON_OFF * SPS && t - (uint64_t) COMMON_OFF * SPS >= rx->fresh
                                ? ring_score(rx, t - (uint64_t) COMMON_OFF * SPS, wale_deep_preamble_fixed,
                                             WALE_DEEP_FIXED, b)
                                : 0.0;
@@ -855,13 +861,19 @@ static void run(wale_rx *rx)
             };
             ev.crc_ok = rx->waveform == WALE_WAVEFORM_DEEP ? deep_pdu(rx, ev.pdu) : fast_pdu(rx, ev.pdu);
             emit(rx, &ev);
-            /* M says more PDUs follow, but not how many: PDUs are read
-             * until one fails its CRC (the slot after the last), and the
-             * search goes on from where that slot starts, so a
-             * transmission right after is not missed */
+            /* The preamble's M says more PDUs follow, but not how many. A
+             * link setup PDU says it itself, in its own M bit (wale_pdu.h);
+             * other PDUs are read until one fails its CRC (the slot after
+             * the last). The search goes on from where the next slot
+             * starts, so a transmission right after is not missed. */
+            bool last = !rx->more;
             if (ev.crc_ok)
+            {
                 rx->pdu_index++;
-            if (!rx->more || !ev.crc_ok || rx->pdu_index >= WALE_TX_MAX_PDUS)
+                if (ev.pdu[0] >> WALE_PDU_PROTO_SHIFT == WALE_PROTO_LSU && !(ev.pdu[0] & WALE_PDU_M_BIT))
+                    last = true;
+            }
+            if (last || !ev.crc_ok || rx->pdu_index >= WALE_TX_MAX_PDUS)
             {
                 rx->scan = (rx->t0 + (uint64_t) slot_start(rx, rx->pdu_index) * SPS) & ~(uint64_t) 1;
                 rx->st = ST_SEARCH;
@@ -1014,6 +1026,18 @@ void wale_rx_feed(wale_rx *rx, const float *x, size_t n)
         }
     }
     run(rx);
+}
+
+void wale_rx_retune(wale_rx *rx, uint64_t from)
+{
+    if (from <= rx->fresh)
+        return;
+    rx->fresh = from;
+    rx->st = ST_SEARCH;
+    rx->peak = false;
+    rx->probe_on = false;
+    if (rx->scan < from)
+        rx->scan = (from + 1) & ~(uint64_t) 1;
 }
 
 void wale_rx_flush(wale_rx *rx)

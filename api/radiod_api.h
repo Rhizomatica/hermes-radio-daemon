@@ -510,7 +510,9 @@ typedef struct {
 typedef struct {
     bool     running;            /* built in, ale:enable_ale on */
     uint8_t  mode;               /* 0 monitor, 1 listen, 2 scan (ALE_START_*) */
-    char     state[16];          /* OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR */
+    char     state[16];          /* OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR;
+                                  * with generation 4: IDLE, CAPTURED, LBT, CALLING, WAITING,
+                                  * CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING */
     char     self[16];
     char     peer[16];           /* "" for none */
     uint32_t frequency_hz;
@@ -524,6 +526,8 @@ typedef struct {
     int64_t  channel_heard_ms;   /* others last heard using the channel, ms since the epoch; 0 never */
     bool     auto_respond;
     uint64_t samples_dropped;
+    uint8_t  generation;         /* whose state: 2 (2G), or 4 while 4G (WALE) has the channel */
+    uint8_t  calls_generation;   /* ale:generation: the calls placed, 2 or 4 */
 } radiod_api_ale_state;
 
 void radiod_api_ale_state_get(radiod_api_ale_state *out);
@@ -534,13 +538,14 @@ typedef struct {
     uint64_t seq;
     int64_t  time_ms;            /* since the epoch */
     uint8_t  kind;               /* 1 state, 2 call, 3 linked, 4 terminated, 5 amd, 6 channel, 100 word,
-                                  * 101 sounding (text TIS or TWAS) */
+                                  * 101 sounding (text TIS or TWAS), 102 a 4G PDU heard */
     char     peer[RADIOD_API_ALE_EVENT_PEER];
     char     text[RADIOD_API_ALE_EVENT_TEXT];
     uint32_t frequency_hz;
     uint8_t  combined;           /* a word's: 0 the stock receiver, else K */
     uint8_t  preamble;           /* a word's: 0 DATA .. 7 REP */
     uint8_t  unanimous;
+    uint8_t  generation;         /* 2 (2G) or 4 (4G, WALE) */
 } radiod_api_ale_event;
 
 /* Up to max events after seq `after`, oldest first; returns how many, or
@@ -552,11 +557,12 @@ int radiod_api_ale_events(uint64_t after, radiod_api_ale_event *out, int max, ui
  * scan), ENOTSUP (no ALE running). */
 int radiod_api_ale_start(const char *mode);           /* "listen" or "scan" */
 int radiod_api_ale_stop(void);
-int radiod_api_ale_call(const char *to, const char *amd);   /* amd may be NULL */
+/* generation: "2g", "4g", or NULL or "" for ale:generation */
+int radiod_api_ale_call(const char *to, const char *amd, const char *generation);   /* amd may be NULL */
 int radiod_api_ale_accept(void);
 int radiod_api_ale_reject(void);
 int radiod_api_ale_terminate(void);
-int radiod_api_ale_sound(bool twas);                 /* TWAS: "here, not taking calls" */
+int radiod_api_ale_sound(bool twas, const char *generation);   /* TWAS: "here, not taking calls" */
 
 /* ── station ── */
 

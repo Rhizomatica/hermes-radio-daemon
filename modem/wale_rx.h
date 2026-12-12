@@ -32,8 +32,8 @@ typedef enum {
 typedef struct {
     wale_rx_kind kind;
     uint64_t sample;        /* input sample where it starts (the preamble, or the probe) */
-    double freq_hz;         /* the carrier's offset from 1800 Hz */
-    double snr_db;          /* in 3 kHz, from the known symbols */
+    double freq_hz;         /* the carrier's offset from 1800 Hz (a PDU's; 0 for a probe) */
+    double snr_db;          /* in 3 kHz, from the known symbols (a PDU's; 0 for a probe) */
     /* WALE_RX_PDU only */
     int waveform;           /* WALE_WAVEFORM_DEEP or _FAST */
     bool more;              /* the preamble's M bit */
@@ -55,6 +55,13 @@ void wale_rx_feed(wale_rx *rx, const float *x, size_t n);
 
 /* Feed silence long enough to finish anything under way (end of a file). */
 void wale_rx_flush(wale_rx *rx);
+
+/* The input from sample `from` on (counted from the first sample fed) is
+ * another channel's, or the channel's again after our own transmission:
+ * what is under way is dropped, and the search starts afresh there. A
+ * probe or a preamble only partly in the new audio is not reported, and
+ * the probe heard before does not hold back the next report. */
+void wale_rx_retune(wale_rx *rx, uint64_t from);
 
 /* ── Blocks, exposed for the tests ─────────────────────────────────── */
 

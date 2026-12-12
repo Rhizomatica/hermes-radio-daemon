@@ -467,6 +467,7 @@ struct LinkHost : public pal::IAudioDriver, public pal::IRadio
     std::string peer;
     size_t tail_samples = 0;            /* ale_link_config.tx_tail_ms */
     bool call_waiting = false;          /* a call alerted, waiting for accept or reject */
+    bool held = false;                  /* ale_engine_hold: the channel is another's */
     Delivered combined_sent;
     uint64_t last_stock_word = 0;       /* stream position of the stock receiver's last word */
     bool heard_stock = false;
@@ -645,7 +646,7 @@ static uint32_t raw_of(const ALEWord &w)
 
 static void link_stock_word(ale_engine *e, const ALEWord &w)
 {
-    if (!e->link)
+    if (!e->link || e->link->held)
         return;
     e->link->last_stock_word = e->n;
     e->link->heard_stock = true;
@@ -654,7 +655,7 @@ static void link_stock_word(ale_engine *e, const ALEWord &w)
 
 static void link_combined_word(ale_engine *e, const ALEWord &w)
 {
-    if (!e->link)
+    if (!e->link || e->link->held)
         return;
     LinkHost &l = *e->link;
     const uint32_t raw = raw_of(w);
@@ -859,9 +860,33 @@ extern "C" void ale_engine_set_link_idle_s(ale_engine *e, uint32_t seconds)
         e->link->ctrl.set_link_idle_timeout_sec(seconds);
 }
 
-extern "C" void ale_engine_tick(ale_engine *e, uint32_t now_ms)
+extern "C" bool ale_engine_hold(ale_engine *e, bool on)
 {
     if (!e->link)
+        return false;
+    if (!on || e->link->held)
+    {
+        e->link->held = on;
+        return true;
+    }
+    if (!idle_or_scanning(e) || e->link->keyed)
+        return false;
+    ALEState before = e->link->ctrl.state();
+    e->link->ctrl.start_available();    /* no more scanning: idle here */
+    if (before != ALEState::IDLE)
+        e->link->event(ALE_EV_STATE, e->link->peer, ALEStateMachine::state_name(e->link->ctrl.state()));
+    e->link->held = true;
+    return true;
+}
+
+extern "C" bool ale_engine_held(const ale_engine *e)
+{
+    return e->link && e->link->held;
+}
+
+extern "C" void ale_engine_tick(ale_engine *e, uint32_t now_ms)
+{
+    if (!e->link || e->link->held)
         return;
     ALEState before = e->link->ctrl.state();
     e->link->ctrl.update(now_ms);
