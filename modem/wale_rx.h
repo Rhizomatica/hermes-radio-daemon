@@ -56,6 +56,13 @@ void wale_rx_feed(wale_rx *rx, const float *x, size_t n);
 /* Feed silence long enough to finish anything under way (end of a file). */
 void wale_rx_flush(wale_rx *rx);
 
+/* The input from sample `from` on (counted from the first sample fed) is
+ * another channel's, or the channel's again after our own transmission:
+ * what is under way is dropped, and the search starts afresh there. A
+ * probe or a preamble only partly in the new audio is not reported, and
+ * the probe heard before does not hold back the next report. */
+void wale_rx_retune(wale_rx *rx, uint64_t from);
+
 /* ── Blocks, exposed for the tests ─────────────────────────────────── */
 
 /* Soft tail-biting Viterbi decoding of the K = 9 code: soft[n] for coded

@@ -3905,7 +3905,7 @@ Every object the API sends or accepts. Field types link to other schemas.
 | --- | --- | --- | --- |
 | `id` | integer (int64) | yes |  |
 | `at` | [Timestamp](#schema-timestamp) | yes | ISO 8601, UTC |
-| `kind` | one of `word`, `state`, `call`, `linked`, `terminated`, `amd`, `channel`, `sounding`, `wale_pdu` | yes | `sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes (4G: its status, TIS or TWAS). `wale_pdu`: a 4G PDU heard, any station's: `peer` its caller, `text` what it says |
+| `kind` | one of `word`, `state`, `call`, `linked`, `terminated`, `amd`, `channel`, `sounding`, `wale_pdu` | yes | `sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes (4G: its status, TIS or TWAS). `wale_pdu`: a 4G PDU heard, any station's: `peer` the station that sent it (an LSU_Term's caller, as either end sends it), `text` what it says |
 | `peer` | string or null |  | An address; a word's 3 characters; max length 15 |
 | `text` | string or null |  | AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls); max length 90 |
 | `frequency_hz` | integer or null (int64) |  |  |

@@ -4338,7 +4338,7 @@ components:
         kind:
           type: string
           enum: [word, state, call, linked, terminated, amd, channel, sounding, wale_pdu]
-          description: "`sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes (4G: its status, TIS or TWAS). `wale_pdu`: a 4G PDU heard, any station's: `peer` its caller, `text` what it says."
+          description: "`sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes (4G: its status, TIS or TWAS). `wale_pdu`: a 4G PDU heard, any station's: `peer` the station that sent it (an LSU_Term's caller, as either end sends it), `text` what it says."
         peer: {type: [string, "null"], maxLength: 15, description: "An address; a word's 3 characters."}
         text: {type: [string, "null"], maxLength: 90, description: "AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls)."}
         frequency_hz: {type: [integer, "null"], format: int64}

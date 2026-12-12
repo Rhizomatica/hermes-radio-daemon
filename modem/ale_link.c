@@ -86,6 +86,12 @@ _Static_assert(ALE_WALE_DEEP == WALE_WAVEFORM_DEEP && ALE_WALE_FAST == WALE_WAVE
 /* Transmit audio kept queued ahead of what the radio has played (as PC-ALE's
  * TX_LEAD_SAMPLES: less than a Hamlib rig's 333 ms TX ring). */
 #define WALE_TX_LEAD_SAMPLES      (WALE_AUDIO_RATE / 5)
+/* After a retune, and after our own transmission, the radio's audio takes
+ * this long to be the channel's (the synthesiser, the T/R switch, the
+ * AGC): neither the activity detector nor the 4G receiver reads it. On the
+ * bench a retune or the end of our TX otherwise reads as a busy channel. */
+#define RX_SETTLE_MS              100
+#define RX_SETTLE_SAMPLES         (WALE_AUDIO_RATE * RX_SETTLE_MS / MS_PER_S)
 /* A capture probe heard holds the channel this long for its request: a
  * probe for 16 channels at the default dwell (784 ms x 18 = 14.1 s) and a
  * Deep request after it. */
@@ -193,6 +199,8 @@ static unsigned         s_wchan_n;
  * falls among them: what it decodes from before is another channel's. */
 static uint64_t         s_wrx_fed;
 static uint64_t         s_wrx_tuned_at;
+static uint64_t         s_rx_fresh;     /* ring position: audio from here is the channel's */
+static bool             s_rx_was_tx;
 
 static bool own_tx(void);
 static void wale_update_status(ale_link_status *st);
@@ -403,6 +411,22 @@ static void on_link_event(const ale_link_event *ev, void *user)
 
 /* ── the radio, as the engine drives it ── */
 
+/* Everything captured up to now, and RX_SETTLE_MS more, is not the channel
+ * as it is now: a retune, or our transmission over. The worker's thread. */
+static void rx_restart(void)
+{
+    uint64_t head = atomic_load_explicit(&s_head, memory_order_acquire);
+    uint64_t tail = atomic_load_explicit(&s_tail, memory_order_relaxed);
+    s_rx_fresh = head + RX_SETTLE_SAMPLES;
+    if (!s_wrx)
+        return;
+    /* what is still in the ring, and the settling, at the 4G receiver's
+     * rate, past what it has had; and its input filter's delay */
+    uint64_t ahead = (head - tail + RX_SETTLE_SAMPLES) * WALE_RX_RATE / WALE_AUDIO_RATE;
+    s_wrx_tuned_at = s_wrx_fed + ahead + (uint64_t) ceil(wale_resampler_delay(s_wres));
+    wale_rx_retune(s_wrx, s_wrx_tuned_at);
+}
+
 /* Retunes timed (the scan dwell has to be longer than them). */
 static uint32_t s_retunes, s_retune_max_ms, s_retune_sum_ms;
 
@@ -411,9 +435,7 @@ static bool op_retune(uint32_t hz, uint8_t mode, void *user)
     (void) user;
     uint32_t t0 = mono_ms();
     bool ok = radio_backend_retune(s_radio, hz, mode == ALE_MODE_LSB ? MODE_LSB : MODE_USB);
-    /* what the 4G receiver decodes from before now (and its filters' delay)
-     * was the channel before */
-    s_wrx_tuned_at = s_wrx_fed + (uint64_t) ceil(wale_resampler_delay(s_wres));
+    rx_restart();
     uint32_t ms = mono_ms() - t0;
     s_retunes++;
     s_retune_sum_ms += ms;
@@ -846,7 +868,10 @@ static void report_wale_pdu(const wale_rx_event *ev)
     char from[ALE_ADDRESS_MAX + 1], to[ALE_ADDRESS_MAX + 1];
     wname(l.caller, from, sizeof(from));
     wname(l.called, to, sizeof(to));
-    snprintf(r.peer, sizeof(r.peer), "%s", from);
+    /* who sent it: a confirm comes from the station called; a termination
+     * carries the link's addresses whichever end sends it (its caller is
+     * reported) */
+    snprintf(r.peer, sizeof(r.peer), "%s", l.type == WALE_LSU_CONF ? to : from);
     switch (l.type)
     {
     case WALE_LSU_REQ:
@@ -854,7 +879,7 @@ static void report_wale_pdu(const wale_rx_event *ev)
         snprintf(r.text, sizeof(r.text), "%s to %s for %s", wale_lsu_name(l.type), to, traffic_name(l.code));
         break;
     case WALE_LSU_CONF:
-        snprintf(r.text, sizeof(r.text), "%s to %s, heard at %d dB", wale_lsu_name(l.type), to,
+        snprintf(r.text, sizeof(r.text), "%s to %s, heard at %d dB", wale_lsu_name(l.type), from,
                  wale_snr_db(l.code));
         break;
     case WALE_LSU_TERM:
@@ -868,7 +893,10 @@ static void report_wale_pdu(const wale_rx_event *ev)
     size_t len = strlen(r.text);
     snprintf(r.text + len, sizeof(r.text) - len, " (%s, %.0f dB)", waveform_name(ev->waveform), ev->snr_db);
     push_event(&r);
-    HLOGI(LOG_C, "4G from %s: %s", from, r.text);
+    if (l.type == WALE_LSU_TERM)
+        HLOGI(LOG_C, "4G heard %s", r.text);
+    else
+        HLOGI(LOG_C, "4G from %s: %s", r.peer, r.text);
 }
 
 static void on_wale_rx(const wale_rx_event *ev, void *user)
@@ -1468,11 +1496,16 @@ static void *worker(void *arg)
 
     while (atomic_load(&s_run))
     {
+        bool tx = own_tx();
+        if (s_rx_was_tx && !tx)
+            rx_restart();       /* what follows our TX is the T/R switch's first */
+        s_rx_was_tx = tx;
         uint64_t head = atomic_load_explicit(&s_head, memory_order_acquire);
         uint64_t tail = atomic_load_explicit(&s_tail, memory_order_relaxed);
         while (tail < head)
         {
             size_t n = head - tail > ALE_FEED_BLOCK ? ALE_FEED_BLOCK : (size_t) (head - tail);
+            const bool settled = tail >= s_rx_fresh;
             for (size_t i = 0; i < n; i++)
                 block[i] = s_ring[(tail + i) % ALE_RING_SAMPLES];
             tail += n;
@@ -1480,7 +1513,7 @@ static void *worker(void *arg)
             ale_engine_feed(s_engine, block, n);
             wale_feed(block, n);
             /* not while we transmit: what comes in then is not the channel */
-            if (!own_tx() && ale_rx_activity_block(&s_rx_activity, block, n))
+            if (!own_tx() && settled && ale_rx_activity_block(&s_rx_activity, block, n))
             {
                 s_rx_heard_ms = mono_ms64();
                 if (!s_link_up && link_layer_idle())
@@ -1558,7 +1591,8 @@ bool ale_link_start(radio *radio_h, const cpu_set_t *cpus)
         free_receivers();
         return false;
     }
-    s_wrx_fed = s_wrx_tuned_at = 0;
+    s_wrx_fed = s_wrx_tuned_at = s_rx_fresh = 0;
+    s_rx_was_tx = false;
     wale_load_table();
     ale_sounding_reset(&s_soundings);
     atomic_store(&s_head, 0);

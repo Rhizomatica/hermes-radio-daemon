@@ -42,10 +42,15 @@ void tearDown(void) {}
 #define GAP_S           0.3
 #define OFFSET_HZ       40.0
 #define NOISE_S         20
+/* the retune test: a call's capture probe of this many blocks (0.8 s, a
+ * scan dwell's worth), the receiver tuned to it this far in */
+#define LONG_PROBE_BLOCKS 20
+#define RETUNE_S        0.5
 
 typedef struct {
     wale_rx_event ev[MAX_EVENTS];
     int n, probes;
+    uint64_t probe_at;      /* the last probe's start */
 } events;
 
 static void on_event(const wale_rx_event *ev, void *user)
@@ -54,6 +59,7 @@ static void on_event(const wale_rx_event *ev, void *user)
     if (ev->kind == WALE_RX_PROBE)
     {
         e->probes++;
+        e->probe_at = ev->sample;
         return;
     }
     if (e->n < MAX_EVENTS)
@@ -141,12 +147,12 @@ static void audio_silence(audio *a, double s)
         audio_put(a, 0.0f);
 }
 
-/* One transmission of n PDUs, through channel chan with a carrier offset,
- * appended at 9600 Hz. */
-static void audio_transmission(audio *a, int waveform, const uint8_t (*pdus)[WALE_PDU_OCTETS], size_t n,
-                               const char *chan, double offset)
+/* One transmission of n PDUs after a capture probe of `blocks`, through
+ * channel chan with a carrier offset, appended at 9600 Hz. */
+static void audio_probe_transmission(audio *a, int waveform, const uint8_t (*pdus)[WALE_PDU_OCTETS], size_t n,
+                                     const char *chan, double offset, unsigned blocks)
 {
-    wale_tx_opts o = { .waveform = waveform, .capture_blocks = 2 };
+    wale_tx_opts o = { .waveform = waveform, .capture_blocks = blocks };
     size_t ns_max = wale_tx_symbol_count(&o, n);
     uint8_t *sym = malloc(ns_max);
     size_t nt_max = wale_modulated_len(ns_max);
@@ -194,6 +200,12 @@ static void audio_transmission(audio *a, int waveform, const uint8_t (*pdus)[WAL
     free(bb);
     free(tx);
     free(sym);
+}
+
+static void audio_transmission(audio *a, int waveform, const uint8_t (*pdus)[WALE_PDU_OCTETS], size_t n,
+                               const char *chan, double offset)
+{
+    audio_probe_transmission(a, waveform, pdus, n, chan, offset, 2);
 }
 
 /* White noise over all of a, for snr_db in 3 kHz against a signal of
@@ -331,6 +343,44 @@ static void test_lsu_more_bit(void)
     }
 }
 
+/* A scanning station tunes to a channel halfway through a call's capture
+ * probe: what it heard before is dropped, and the probe is reported again
+ * from where the new audio starts (not held back by the report before),
+ * then the request decoded. */
+static void test_retune_mid_probe(void)
+{
+    uint8_t pdu[1][WALE_PDU_OCTETS];
+    for (int w = WALE_WAVEFORM_DEEP; w <= WALE_WAVEFORM_FAST; w++)
+    {
+        audio a = {0};
+        events e;
+        memset(&e, 0, sizeof e);
+        srand(SEED + 13);
+        test_pdu(pdu[0]);
+        audio_silence(&a, GAP_S);
+        audio_probe_transmission(&a, w, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, "awgn", 0.0,
+                                 LONG_PROBE_BLOCKS);
+        audio_silence(&a, GAP_S);
+        audio_noise(&a, TX_POWER, FAST_SNR_DB);
+        wale_rx *rx = wale_rx_new(on_event, &e);
+        TEST_ASSERT_NOT_NULL(rx);
+        const size_t at = (size_t) ((GAP_S + RETUNE_S) * WALE_RX_RATE);
+        wale_rx_feed(rx, a.x, at);
+        int before = e.probes;
+        TEST_ASSERT_TRUE(before >= 1);      /* heard already, as on the channel before */
+        wale_rx_retune(rx, at);
+        wale_rx_feed(rx, a.x + at, a.n - at);
+        wale_rx_flush(rx);
+        wale_rx_free(rx);
+        free(a.x);
+        TEST_ASSERT_EQUAL_INT(before + 1, e.probes);
+        TEST_ASSERT_TRUE(e.probe_at >= at);
+        TEST_ASSERT_EQUAL_INT(1, e.n);
+        TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+    }
+}
+
 /* Noise alone, and exact silence: no transmission found. */
 static void test_nothing(void)
 {
@@ -360,6 +410,7 @@ int main(void)
     RUN_TEST(test_fast_poor);
     RUN_TEST(test_sequence);
     RUN_TEST(test_lsu_more_bit);
+    RUN_TEST(test_retune_mid_probe);
     RUN_TEST(test_nothing);
     return UNITY_END();
 }

@@ -183,6 +183,7 @@ struct wale_rx {
     int peak_bin;
     bool probe_on;
     uint64_t probe_last;
+    uint64_t fresh;                /* the search reads nothing before this (wale_rx_retune) */
 
     /* the transmission being received */
     uint64_t t0;                   /* the preamble's first sample */
@@ -759,6 +760,8 @@ static void run(wale_rx *rx)
             uint64_t need = rx->scan + (uint64_t) COMMON_SYMS * SPS;
             if (need + (uint64_t) WALE_CAPTURE_LEN * SPS > end)
                 return;
+            if (rx->scan < rx->fresh)
+                rx->scan = (rx->fresh + 1) & ~(uint64_t) 1;
             uint64_t t = rx->scan;
             uint64_t back = t >= (uint64_t) COMMON_OFF * SPS ? t - (uint64_t) COMMON_OFF * SPS : 0;
             if (rx->c_next < back)
@@ -788,7 +791,9 @@ static void run(wale_rx *rx)
             for (int b = 0; b < N_BINS; b++)
             {
                 double c = ring_score(rx, t, wale_fast_preamble_fixed, WALE_FAST_FIXED, b);
-                double d = t >= (uint64_t) COMMON_OFF * SPS
+                /* Deep's whole fixed part starts COMMON_OFF earlier: only
+                 * once that is all after a retune */
+                double d = t >= (uint64_t) COMMON_OFF * SPS && t - (uint64_t) COMMON_OFF * SPS >= rx->fresh
                                ? ring_score(rx, t - (uint64_t) COMMON_OFF * SPS, wale_deep_preamble_fixed,
                                             WALE_DEEP_FIXED, b)
                                : 0.0;
@@ -1021,6 +1026,18 @@ void wale_rx_feed(wale_rx *rx, const float *x, size_t n)
         }
     }
     run(rx);
+}
+
+void wale_rx_retune(wale_rx *rx, uint64_t from)
+{
+    if (from <= rx->fresh)
+        return;
+    rx->fresh = from;
+    rx->st = ST_SEARCH;
+    rx->peak = false;
+    rx->probe_on = false;
+    if (rx->scan < from)
+        rx->scan = (from + 1) & ~(uint64_t) 1;
 }
 
 void wale_rx_flush(wale_rx *rx)
