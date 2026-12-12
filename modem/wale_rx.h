@@ -32,8 +32,8 @@ typedef enum {
 typedef struct {
     wale_rx_kind kind;
     uint64_t sample;        /* input sample where it starts (the preamble, or the probe) */
-    double freq_hz;         /* the carrier's offset from 1800 Hz */
-    double snr_db;          /* in 3 kHz, from the known symbols */
+    double freq_hz;         /* the carrier's offset from 1800 Hz (a PDU's; 0 for a probe) */
+    double snr_db;          /* in 3 kHz, from the known symbols (a PDU's; 0 for a probe) */
     /* WALE_RX_PDU only */
     int waveform;           /* WALE_WAVEFORM_DEEP or _FAST */
     bool more;              /* the preamble's M bit */

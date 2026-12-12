@@ -912,7 +912,7 @@ static void on_wale_rx(const wale_rx_event *ev, void *user)
     if (!s_link_up && link_layer_idle())
         s_channel_heard_ms = wall_ms();         /* someone else's 4G */
     if (ev->kind == WALE_RX_PROBE)
-        HLOGI(LOG_C, "4G capture probe on %u Hz (%+.0f Hz, %.0f dB)", channel_hz(), ev->freq_hz, ev->snr_db);
+        HLOGI(LOG_C, "4G capture probe on %u Hz", channel_hz());   /* (its offset and SNR are not measured) */
     else if (!ev->crc_ok)
         HLOGD(LOG_C, "4G %s PDU %u failed its CRC", waveform_name(ev->waveform), ev->index);
     else
