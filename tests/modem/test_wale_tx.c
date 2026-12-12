@@ -70,6 +70,38 @@ static void test_crc(void)
     }
 }
 
+/* G.5.2.2 gives STANAG 5066's C code for the CRC: the reflected
+ * polynomial, each octet least significant bit first, preset to all ones
+ * and inverted, the result's low octet first. Ours must fill the same
+ * octets. */
+#define CRC_STD_POLY_REFLECTED 0x9299u
+
+static uint16_t crc_standard(const uint8_t *data, int n)
+{
+    uint16_t crc = WALE_CRC_INIT;
+    for (int j = 0; j < n; j++)
+        for (unsigned i = 0x01; i <= 0x80; i <<= 1)
+        {
+            unsigned bit = (crc & 1u) ^ ((data[j] & i) ? 1u : 0u);
+            crc >>= 1;
+            if (bit)
+                crc ^= CRC_STD_POLY_REFLECTED;
+        }
+    return (uint16_t) ~crc;
+}
+
+static void test_crc_standard_code(void)
+{
+    for (int rep = 0; rep < REPS; rep++)
+    {
+        uint8_t pdu[WALE_PDU_OCTETS];
+        random_pdu(pdu);
+        uint16_t c = crc_standard(pdu, WALE_PDU_CRC_OCTET);
+        TEST_ASSERT_EQUAL_HEX8(c & 0xFFu, pdu[WALE_PDU_CRC_OCTET]);
+        TEST_ASSERT_EQUAL_HEX8(c >> 8, pdu[WALE_PDU_CRC_OCTET + 1]);
+    }
+}
+
 /* ── FEC ───────────────────────────────────────────────────────────── */
 
 /* The register procedure of G.5.1.1 is the circular code: pair n has bit
@@ -231,7 +263,7 @@ static void test_deep_pdu_round_trip(void)
 }
 
 /* Fast data: U K U K, the K blocks the probe twice, unscrambled; the data
- * descrambled back to 0 and 4. */
+ * descrambled back to 0 and 4, the scrambler starting again at each U. */
 static void test_fast_pdu_round_trip(void)
 {
     uint8_t il[WALE_CODED_BITS], sym[WALE_FAST_PDU_SYMBOLS];
@@ -244,9 +276,10 @@ static void test_fast_pdu_round_trip(void)
         TEST_ASSERT_EQUAL_UINT8_ARRAY(wale_fast_probe, sym + 224 + r * 16, 16);
     }
     wale_fast_scrambler s;
-    wale_fast_scrambler_reset(&s);
     for (int b = 0; b < WALE_CODED_BITS; b++)
     {
+        if (b % WALE_FAST_DATA_BLOCK == 0)
+            wale_fast_scrambler_reset(&s);   /* again at each data block */
         int at = b < 96 ? b : b + WALE_FAST_K_SYMBOLS;
         uint8_t x = (uint8_t) ((sym[at] + WALE_PSK_ORDER - wale_fast_scrambler_next(&s)) % WALE_PSK_ORDER);
         TEST_ASSERT_EQUAL_UINT8(il[b] ? 4 : 0, x);
@@ -380,10 +413,65 @@ static void test_modulator(void)
     TEST_ASSERT_TRUE_MESSAGE(10.0 * log10(outside / inside) < -30.0, "power outside the channel");
 }
 
+/* ── Recordings ────────────────────────────────────────────────────── */
+
+/* Two public sample recordings of another WALE implementation (the Signal
+ * Identification Wiki's "4G ALE WALE" page: an asynchronous call in Deep
+ * WALE, and a confirm in Fast WALE), demodulated with hard decisions. Every
+ * symbol of each was read without error, and the PDUs below are what the
+ * chain's own inverse decodes from them (exact codewords; their CRCs do not
+ * check, so their contents are protected or made up). Built again from
+ * those PDUs, this chain must give the recordings' symbols exactly; the
+ * symbols are kept as an FNV-1a hash of the sequence. */
+#define REC_DEEP_CAPTURE_BLOCKS 150          /* 6 s of capture probe: a 28-channel scan */
+#define REC_DEEP_SYMBOLS        18048        /* capture, preamble, 1 PDU */
+#define REC_DEEP_FNV1A          0x127d1f85u
+#define REC_FAST_SYMBOLS        576          /* preamble, K, 1 PDU */
+#define REC_FAST_FNV1A          0x8c4a344eu
+#define FNV1A_BASIS             2166136261u
+#define FNV1A_PRIME             16777619u
+
+static uint32_t fnv1a(const uint8_t *a, size_t n)
+{
+    uint32_t h = FNV1A_BASIS;
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ a[i]) * FNV1A_PRIME;
+    return h;
+}
+
+static void test_recordings(void)
+{
+    static const uint8_t deep_pdu[WALE_PDU_OCTETS] = {
+        0xe8, 0x89, 0xf5, 0x71, 0xea, 0xe1, 0xf7, 0xb5, 0x47, 0x97, 0xdc, 0x6f,
+    };
+    static const uint8_t fast_pdu[WALE_PDU_OCTETS] = {
+        0x58, 0xdb, 0xca, 0x41, 0x9a, 0x07, 0xc8, 0x54, 0x86, 0x2e, 0x5c, 0x36,
+    };
+    static uint8_t sym[REC_DEEP_SYMBOLS];
+    uint8_t il[WALE_CODED_BITS];
+
+    size_t n = wale_capture_blocks(sym, REC_DEEP_CAPTURE_BLOCKS);
+    n += wale_preamble(sym + n, WALE_WAVEFORM_DEEP, false, 0);
+    wale_deep_scrambler ds;
+    wale_deep_scrambler_reset(&ds);
+    wale_pdu_to_interleaved(deep_pdu, il);
+    n += wale_deep_pdu(sym + n, il, &ds);
+    TEST_ASSERT_EQUAL(REC_DEEP_SYMBOLS, n);
+    TEST_ASSERT_EQUAL_HEX32(REC_DEEP_FNV1A, fnv1a(sym, n));
+
+    n = wale_preamble(sym, WALE_WAVEFORM_FAST, false, 0);
+    n += wale_fast_k(sym + n);
+    wale_pdu_to_interleaved(fast_pdu, il);
+    n += wale_fast_pdu(sym + n, il);
+    TEST_ASSERT_EQUAL(REC_FAST_SYMBOLS, n);
+    TEST_ASSERT_EQUAL_HEX32(REC_FAST_FNV1A, fnv1a(sym, n));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_crc);
+    RUN_TEST(test_crc_standard_code);
     RUN_TEST(test_encoder_is_tail_biting);
     RUN_TEST(test_interleaver);
     RUN_TEST(test_fast_scrambler);
@@ -392,6 +480,7 @@ int main(void)
     RUN_TEST(test_deep_pdu_round_trip);
     RUN_TEST(test_fast_pdu_round_trip);
     RUN_TEST(test_transmissions);
+    RUN_TEST(test_recordings);
     RUN_TEST(test_call_peak);
     RUN_TEST(test_modulator);
     return UNITY_END();

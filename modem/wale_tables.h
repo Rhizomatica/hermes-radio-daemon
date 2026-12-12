@@ -120,10 +120,10 @@ extern const uint8_t wale_fast_probe[WALE_FAST_PROBE_LEN];
 
 /* G.5.1.8.3.2, Figure G-10: the Fast WALE data scrambler, x^9 + x^4 + 1,
  * nine cells set to 0 0 0 0 0 0 0 0 1 (the 1 in the last cell, x^0) at the
- * start of each data frame. The feedback (the last cell XOR the x^4 tap)
+ * start of each data frame, which is each 96-symbol data block (WALE-PLAN
+ * 9, point 2). The feedback (the last cell XOR the x^4 tap)
  * enters the first cell. Its symbol is the outputs at x^2, x^1 and x^0,
- * read here as x^2 the MSB (the figure draws them in that order but does
- * not say). It is shifted 3 times after each data symbol. */
+ * x^2 the MSB (the figure draws them in that order; recordings agree). It is shifted 3 times after each data symbol. */
 #define WALE_FAST_SCRAMBLER_BITS   9
 #define WALE_FAST_SCRAMBLER_INIT   0x001u   /* bit k: the cell x^k */
 #define WALE_FAST_SCRAMBLER_SHIFTS 3
