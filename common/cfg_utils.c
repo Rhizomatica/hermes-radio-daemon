@@ -823,6 +823,8 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     i = iniparser_getint(ini, "ale:wale_response_ms", ALE_WALE_RESPONSE_MS_DEFAULT);
     radio_h->ale_wale_response_ms = (uint32_t) (i >= ALE_WALE_RESPONSE_MS_MIN && i <= ALE_WALE_RESPONSE_MS_MAX
                                                 ? i : ALE_WALE_RESPONSE_MS_DEFAULT);
+    i = iniparser_getint(ini, "ale:wale_tune_ms", ALE_WALE_TUNE_MS_DEFAULT);
+    radio_h->ale_wale_tune_ms = (uint32_t) (i >= 0 && i <= ALE_WALE_TUNE_MS_MAX ? i : ALE_WALE_TUNE_MS_DEFAULT);
     s = iniparser_getstring(ini, "main:mercury_config", "/etc/mercury/mercury.ini");
     snprintf(radio_h->mercury_config, sizeof(radio_h->mercury_config), "%s", s);
     s = iniparser_getstring(ini, "main:mercury_args", "");

@@ -1171,7 +1171,7 @@ static void wale_link_up(void)
         .self = s_wself,
         .waveform = s_radio->ale_wale_waveform,
         .t_lbt_ms = WALE_T_LBT_MS,
-        .t_tune_ms = WALE_T_TUNE_MS,
+        .t_tune_ms = s_radio->ale_wale_tune_ms,
         .t_response_ms = s_radio->ale_wale_response_ms,
         .t_captured_ms = WALE_CAPTURED_MS,
     };

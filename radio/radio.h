@@ -134,6 +134,14 @@
 #define ALE_WALE_RESPONSE_MS_DEFAULT 4000
 #define ALE_WALE_RESPONSE_MS_MIN     1000
 #define ALE_WALE_RESPONSE_MS_MAX     30000
+/* ale:wale_tune_ms: t_tune, the network's longest time from a radio's last
+ * transmitted sample to its hearing the channel again; a station answers a
+ * call this plus T_handshake (100 ms) after it.  Table G-II's 40 ms is a
+ * synthesiser's; a radio keyed over CAT drains its audio and unkeys far
+ * later (an IC-7100 over Hamlib missed every 140 ms confirm on the bench).
+ * The same on every station of a network. */
+#define ALE_WALE_TUNE_MS_DEFAULT     300
+#define ALE_WALE_TUNE_MS_MAX         2000
 
 /* each K: words combined, 2 to 16 (12.5 s of a 32-word call holds 32) */
 #define ALE_COMBINE_K_MIN    2
@@ -655,11 +663,12 @@ typedef struct {
     bool     ale_sounding_twas;  /* ale:sounding = twas: automatic soundings are TWAS */
     uint32_t ale_tx_tail_ms;
     /* 4G ALE: ale:generation, ale:wale_address_file, ale:wale_waveform,
-     * ale:wale_response_ms (ALE_GENERATION_*, ALE_WALE_*) */
+     * ale:wale_response_ms, ale:wale_tune_ms (ALE_GENERATION_*, ALE_WALE_*) */
     uint8_t  ale_generation;
     char     ale_wale_address_file[ALE_PATH_MAX];
     uint8_t  ale_wale_waveform;
     uint32_t ale_wale_response_ms;
+    uint32_t ale_wale_tune_ms;
     /* The /api/v2 REST API and the hermes.v1 websocket (api,
      * Go), on the websocket_url listener.  With sessions they answer any
      * authenticated client; without them loopback only. */
