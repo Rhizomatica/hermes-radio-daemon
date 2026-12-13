@@ -591,3 +591,36 @@ point, 50 for the MFSK floor and MFSK500), AWGN, 50 % / 95 %:
   noise alone still gave no detection.
 
 Not done yet: the same over real antennas, where the links come near the thresholds.
+
+
+## 15. Live calls with the new receiver
+
+**Bench** (2026-12-13; the same two sBitx and IC-7100 on dummy loads, all three scanning
+7050/7060/7070 kHz at the 784 ms dwell; the sBitx at 20 %, the IC-7100 at 10 %; calls for no traffic,
+the link ended 2 s after it came up):
+
+| Calls | Deep | Fast |
+|---|---|---|
+| sBitx A ↔ sBitx B | 12/12 first try, 8.4–8.9 s | 10/10 first try, 5.8–6.1 s |
+| sBitx A ↔ IC-7100 | 7/7 first try, 8.6–9.4 s | 6/6 first try, 5.8–6.5 s |
+| sBitx B → IC-7100 | 3/3 first try, 8.5–8.8 s | 0/2: the confirm back is below Fast's range (as §12) |
+| IC-7100 → sBitx B | 10/10 with the fix below (1 on its second channel, 25.5 s) | |
+
+- **Found on the bench: a confirm that began before the caller was back on receive was dropped.**
+  The IC-7100, keyed over CAT, stays keyed 70–350 ms after its request's audio ends; when it stayed
+  past about 190 ms, the called station's confirm (sent T_confirm after the request) began before the
+  caller's receiver was back. The receiver found and decoded it (the detector needs only the
+  preamble's shared part after the retune), but the link layer dropped any PDU whose preamble began
+  before the retune: 5 of 10 first tries from the IC-7100 to sBitx B failed so, each linking on the
+  next channel at 25 s. In a recording of the IC-7100's receive audio, the failed confirm's preamble
+  began 69 ms after the radio was back (241–341 ms in the ones heard), and decoded offline. Now the
+  link layer takes such a PDU, and the receiver leaves the symbols before the retune out of the
+  header's evidence and the channel's estimate (a T/R transient there spoiled the taps). With the
+  called station answering 200 ms early (`ale:wale_tune_ms` = 100), the IC-7100's calls still linked
+  5 of 6 first try; in phase 3 it missed every confirm sent 140 ms after its request.
+- **Open:** sBitx B, which hears the IC-7100 at −5 dB, missed a whole capture probe and request on 2
+  of 20 first tries (no probe reported on either of its two visits to the channel). The other links,
+  6 dB and more above it, missed none. It may be the probe detector's margin at −5 dB in one dwell;
+  the retry on the next channel linked each time.
+- Forward power at most 6.7 W on the sBitx, 10.2 W on the IC-7100 (one 19.2 W reading as it keyed
+  up), SWR 1.0 throughout.
