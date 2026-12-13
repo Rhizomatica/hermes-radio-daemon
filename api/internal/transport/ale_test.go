@@ -50,7 +50,7 @@ func (a *fakeAle) AleState() rad.AleState {
 	return rad.AleState{Running: true, Mode: a.mode, State: a.state, Peer: a.peer}
 }
 
-func (a *fakeAle) AleCall(to, amd string) error {
+func (a *fakeAle) AleCall(to, amd, generation string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.state != "IDLE" && a.state != "SCANNING" {

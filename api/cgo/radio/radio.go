@@ -294,25 +294,35 @@ type AleState struct {
 	ChannelHeard   time.Time // others last heard using the channel; zero never
 	AutoRespond    bool
 	SamplesDropped uint64
+	// Generation is whose state this is: "2g", or "4g" while 4G (WALE)
+	// has the channel (its states: IDLE, CAPTURED, LBT, CALLING, WAITING,
+	// CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING).
+	Generation string
+	// CallsGeneration is ale:generation: the calls placed, "2g" or "4g".
+	CallsGeneration string
 }
 
 // AleEvent is one of ALE's events (radiod_api_ale_event).
 type AleEvent struct {
 	Seq         uint64
 	TimeMs      int64
-	Kind        string // word, state, call, linked, terminated, amd, channel
+	Kind        string // word, state, call, linked, terminated, amd, channel, sounding, wale_pdu
 	Peer        string
 	Text        string
 	FrequencyHz uint32
 	Combined    int // a word's: 0 the stock receiver, else K
 	Preamble    string
 	Unanimous   int
+	Generation  string // "2g" (PC-ALE) or "4g" (WALE)
 }
 
 // AleKinds are radiod's event kinds by number (ale_engine.h ALE_EV_*,
-// ale_link.h ALE_LINK_EV_WORD and ALE_LINK_EV_SOUNDING).
+// ale_link.h ALE_LINK_EV_WORD, ALE_LINK_EV_SOUNDING and ALE_LINK_EV_WALE).
 var AleKinds = map[int]string{1: "state", 2: "call", 3: "linked", 4: "terminated", 5: "amd", 6: "channel", 100: "word",
-	101: "sounding"}
+	101: "sounding", 102: "wale_pdu"}
+
+// AleGenerations are the ALE generations by number (ALE_GENERATION_*).
+var AleGenerations = map[int]string{2: "2g", 4: "4g"}
 
 // AlePreambles are the ALE word preambles by number.
 var AlePreambles = []string{"DATA", "THRU", "TO", "TWAS", "FROM", "TIS", "CMD", "REP"}
@@ -376,14 +386,16 @@ type Radio interface {
 	// AleStart starts listening ("listen") or scanning ("scan"); AleStop goes
 	// back to monitor. The others act on a call or link. ErrBusy when the
 	// state does not allow it, ErrInvalid (an address, text or mode; no self
-	// address, no channels), ErrNotSupported without ALE.
+	// address, no channels), ErrNotSupported without ALE. A call or a
+	// sounding is 2G or 4G as generation says ("2g", "4g"; "" for
+	// ale:generation).
 	AleStart(mode string) error
 	AleStop() error
-	AleCall(to, amd string) error
+	AleCall(to, amd, generation string) error
 	AleAccept() error
 	AleReject() error
 	AleTerminate() error
-	AleSound(twas bool) error // TWAS: "here, but not taking calls"
+	AleSound(twas bool, generation string) error // TWAS: "here, but not taking calls"
 
 	DigiSettings() DigiSettings
 	// SetDigi takes radiod's keys: cw_wpm, cw_pitch, rtty_baud, rtty_mark,

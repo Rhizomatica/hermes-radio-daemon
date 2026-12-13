@@ -52,6 +52,7 @@ type Stub struct {
 	aleEvents       []AleEvent
 	aleSounds       []bool // AleSound's: true for TWAS
 	aleLastAmd      string // AleCall's
+	aleLastGen      string // AleCall's generation
 	wfall           bool
 	logs            []string
 	Sent            map[int64][][]byte // frames by connection; 0 = broadcast
@@ -524,7 +525,10 @@ func (s *Stub) AleStop() error {
 	})
 }
 
-func (s *Stub) AleCall(to, amd string) error {
+func (s *Stub) AleCall(to, amd, generation string) error {
+	if generation != "" && generation != "2g" && generation != "4g" {
+		return ErrInvalid
+	}
 	return s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
@@ -533,9 +537,17 @@ func (s *Stub) AleCall(to, amd string) error {
 			return ErrBusy
 		}
 		a.State, a.Peer, a.Transmitting = "CALLING", to, true
-		s.aleLastAmd = amd
+		s.aleLastAmd, s.aleLastGen = amd, generation
 		return nil
 	})
+}
+
+// AleLastGeneration is the generation the last call asked for ("" for
+// ale:generation).
+func (s *Stub) AleLastGeneration() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.aleLastGen
 }
 
 // AleLastAmd is the AMD text of the last call placed.
@@ -564,7 +576,10 @@ func (s *Stub) aleFrom(want, to string) error {
 func (s *Stub) AleAccept() error    { return s.aleFrom("HANDSHAKE", "LINKED") }
 func (s *Stub) AleReject() error    { return s.aleFrom("HANDSHAKE", "IDLE") }
 func (s *Stub) AleTerminate() error { return s.aleFrom("LINKED", "IDLE") }
-func (s *Stub) AleSound(twas bool) error {
+func (s *Stub) AleSound(twas bool, generation string) error {
+	if generation != "" && generation != "2g" && generation != "4g" {
+		return ErrInvalid
+	}
 	return s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported

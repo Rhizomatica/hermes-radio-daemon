@@ -214,11 +214,14 @@ ALE_SRCS   = modem/ale_engine.cpp \
                  LQA/lqa_analyzer.cpp Stores/ale_data_store.cpp Stores/address_book.cpp \
                  App/ale_controller.cpp)
 ALE_OBJS   = $(ALE_SRCS:.cpp=.o)
+# 4G ALE (WALE, MIL-STD-188-141D Appendix G): radiod's own C, beside PC-ALE.
+WALE_OBJS  = modem/wale_link.o modem/wale_pdu.o modem/wale_audio.o modem/wale_rx.o modem/wale_tx.o \
+             modem/wale_tables.o
 ALE_CXXFLAGS_INC = -I$(PCALE_DIR)/include -Imodem
 ALE_CXXFLAGS = -O2 -std=c++17 -Wall -MMD -MP $(ALE_CXXFLAGS_INC)
 ifeq ($(HAVE_ALE),1)
 CFLAGS          += -DHAVE_ALE=1
-DAEMON_TOP_OBJS += modem/ale_link.o modem/ale_handoff.o modem/ale_sounding.o $(ALE_OBJS)
+DAEMON_TOP_OBJS += modem/ale_link.o modem/ale_handoff.o modem/ale_sounding.o $(ALE_OBJS) $(WALE_OBJS)
 LDFLAGS         += -lstdc++
 $(ALE_OBJS): %.o: %.cpp
 	$(CXX) $(ALE_CXXFLAGS) $(ALE_WARN) -c $< -o $@
@@ -230,15 +233,23 @@ endif
 ale_tool: utils/ale_tool.c modem/ale_engine.h $(ALE_OBJS)
 	$(CC) $(CFLAGS) -Imodem utils/ale_tool.c $(ALE_OBJS) -o ale_tool -lstdc++ -lm
 
+# A recording through a simulated HF channel at an SNR (utils/hf_chan.c):
+# the shared harness for comparing modems. Not installed.
+all: hf_chan
+hf_chan: utils/hf_chan.c utils/hf_channel.c utils/hf_channel.h
+	$(CC) $(CFLAGS) -Iutils utils/hf_chan.c utils/hf_channel.c -o hf_chan -lm
+
 # WALE transmissions offline (utils/wale_tool.c): not installed.
 all: wale_tool
-wale_tool: utils/wale_tool.c modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
-	$(CC) $(CFLAGS) -Imodem utils/wale_tool.c modem/wale_tx.c modem/wale_tables.c -o wale_tool -lm
+wale_tool: utils/wale_tool.c modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h \
+           modem/wale_rx.c modem/wale_rx.h modem/wale_audio.c modem/wale_audio.h
+	$(CC) $(CFLAGS) -Imodem utils/wale_tool.c modem/wale_tx.c modem/wale_tables.c modem/wale_rx.c \
+	    modem/wale_audio.c -o wale_tool -lm
 
 # The WALE receiver against the transmitter through simulated HF channels
 # (utils/wale_sim.c): the performance tables of MIL-STD-188-141D. Not installed.
 all: wale_sim
-wale_sim: utils/wale_sim.c utils/hf_channel.c utils/hf_channel.h modem/wale_rx.c modem/wale_rx.h modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
+wale_sim: utils/wale_sim.c utils/hf_channel.c utils/hf_channel.h modem/wale_rx.c modem/wale_rx.h modem/wale_pdu.h modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
 	$(CC) $(CFLAGS) -Imodem -Iutils utils/wale_sim.c utils/hf_channel.c modem/wale_rx.c modem/wale_tx.c modem/wale_tables.c -o wale_sim -lm
 
 # ── Go API layer (api), linked in as a C archive ──────
@@ -398,6 +409,8 @@ install: radio_daemon radio_client dec_beacon
 	  install -m 644 config/core.ini $(DESTDIR)$(sysconfdir)/hermes/core.ini
 	test -f $(DESTDIR)$(sysconfdir)/hermes/user.ini || \
 	  install -m 644 config/user.ini $(DESTDIR)$(sysconfdir)/hermes/user.ini
+	test -f $(DESTDIR)$(sysconfdir)/hermes/wale-addresses || \
+	  install -m 644 config/wale-addresses $(DESTDIR)$(sysconfdir)/hermes/wale-addresses
 	install -d $(DESTDIR)$(sysconfdir)/hermes/web
 	install -m 644 gui_interface/web/index.html $(DESTDIR)$(sysconfdir)/hermes/web/index.html
 	install -m 644 gui_interface/web/spectrum.html $(DESTDIR)$(sysconfdir)/hermes/web/spectrum.html
@@ -426,7 +439,7 @@ install: radio_daemon radio_client dec_beacon
 
 # ── clean ───────────────────────────────────────────────────────
 clean:
-	rm -f radio_daemon radio_client dec_beacon ale_tool wale_tool wale_sim ws_client dstar_crypt_sim rade_crypt_sim \
+	rm -f radio_daemon radio_client dec_beacon ale_tool wale_tool wale_sim hf_chan ws_client dstar_crypt_sim rade_crypt_sim \
 	      utils/dstar_crypt_sim.[od] utils/rade_crypt_sim.[od] utils/hf_channel.[od] \
 	      $(DAEMON_OBJS) $(DAEMON_OBJS:.o=.d) $(TEST_BINS) tests/modem/dec_beacon_t $(TEST_STAMP) \
 	      $(GO_API_LIB) $(GO_API_DIR)/libhermes_api.h .radiod_version

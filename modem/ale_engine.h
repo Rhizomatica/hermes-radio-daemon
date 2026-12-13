@@ -179,6 +179,12 @@ bool ale_engine_tune(ale_engine *e, uint32_t hz, uint8_t mode);
  * voice or data gets a longer one, and the host ends it itself. */
 #define ALE_LINK_IDLE_S   30
 void ale_engine_set_link_idle_s(ale_engine *e, uint32_t seconds);
+/* Hold the link layer while the channel is another's (a 4G call,
+ * modem/wale_link.h): it stops scanning and stays idle on the channel, hears
+ * no words and runs no timers until released.  False while it is in a call
+ * of its own or transmitting. */
+bool ale_engine_hold(ale_engine *e, bool on);
+bool ale_engine_held(const ale_engine *e);
 /* Drive the controller (timers, handshake) and the transmitter: often,
  * every few ms, from the feeding thread.  now_ms: a monotonic clock. */
 void ale_engine_tick(ale_engine *e, uint32_t now_ms);

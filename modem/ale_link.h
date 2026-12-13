@@ -24,6 +24,19 @@
  * In every mode, other stations' soundings are put together from the words
  * heard (modem/ale_sounding.h) and reported as ALE_LINK_EV_SOUNDING.
  *
+ * 4G (WALE, modem/wale_link.h): a WALE receiver listens beside the 2G ones,
+ * in every mode, and logs what it hears.  While the link layer runs, a 4G
+ * link layer runs beside PC-ALE's, with this station's 16-bit address from
+ * ale:wale_address_file.  A capture probe heard holds PC-ALE (no scanning,
+ * no words) for the request after it; a 4G call or link holds it until it
+ * is over.  4G calls for us are answered as 2G ones are without ale.accept
+ * (ale:auto_respond, ale:answer): the standard leaves 140 ms for the
+ * confirm.  ale:generation says whether the calls we place, and our
+ * soundings, are 2G or 4G (ale_link_call can say otherwise); in scan mode a
+ * 4G call goes round the channel list, as PC-ALE's do.  A 4G link's traffic
+ * type (Table G-XII) says what it is handed to: data (Mercury), voice in SSB
+ * or RADEv2, or nothing.
+ *
  * Data (docs/ALE-DESIGN.md 5.2): a call whose AMD carries ALE_TOKEN_DATA
  * (modem/ale_handoff.h), ours or the caller's, hands the link to Mercury:
  * others may key on the channel, and the caller's transport layer runs its
@@ -66,11 +79,15 @@ bool ale_link_running(void);
 
 /* The operator's actions, run on the worker; ALE_LINK_* */
 int ale_link_set_mode(uint8_t mode);                  /* ALE_START_*; monitor releases the radio */
-int ale_link_call(const char *to, const char *amd);   /* amd may be NULL or empty */
+/* A call (amd may be NULL or empty) and a sounding, in 2G or 4G
+ * (ALE_GENERATION_*; 0: ale:generation).  A 4G call asks for the traffic
+ * amd's tokens ask for (modem/ale_handoff.h); `to` must be in
+ * ale:wale_address_file. */
+int ale_link_call(const char *to, const char *amd, uint8_t generation);
 int ale_link_accept(void);
 int ale_link_reject(void);
 int ale_link_terminate(void);       /* a data link: once its channel is quiet */
-int ale_link_sound(bool twas);     /* TIS, or TWAS: "here, but not taking calls" */
+int ale_link_sound(bool twas, uint8_t generation);  /* TIS, or TWAS: "here, but not taking calls" */
 
 typedef struct
 {
@@ -87,6 +104,10 @@ typedef struct
     uint8_t  owner;                 /* RADIO_OWNER_* */
     uint8_t  handoff;               /* ALE_HANDOFF_*: what the link up now went to */
     int64_t  channel_heard_ms;      /* others last heard on the channel (wall ms; 0 never) */
+    uint8_t  generation;            /* whose state this is: ALE_GENERATION_2G, or _4G while 4G
+                                     * has the channel (WALE's states: IDLE, CAPTURED, LBT,
+                                     * CALLING, WAITING, CONFIRMING, ANSWERING, LINKED,
+                                     * TERMINATING, SOUNDING) */
     uint64_t samples_heard;
     uint64_t samples_dropped;
 } ale_link_status;
@@ -97,6 +118,7 @@ void ale_link_get_status(ale_link_status *out);
 #define ALE_LINK_EVENTS_MAX   256
 #define ALE_LINK_EV_WORD      100   /* a word a receiver decoded (besides ale_engine.h's ALE_EV_*) */
 #define ALE_LINK_EV_SOUNDING  101   /* another station's sounding: peer, text TIS or TWAS, unanimous */
+#define ALE_LINK_EV_WALE      102   /* a 4G PDU heard: peer its caller, text what it says */
 
 typedef struct
 {
@@ -109,6 +131,7 @@ typedef struct
     uint8_t  combined;              /* a word's receiver: 0 stock, else K */
     uint8_t  preamble;              /* a word's: ALE_PREAMBLE_* */
     uint8_t  unanimous;             /* a word's: 0..48 */
+    uint8_t  generation;            /* ALE_GENERATION_*: 2G (PC-ALE) or 4G (WALE) */
 } ale_link_event_rec;
 
 /* Up to max events after seq `after`; returns how many; *last the newest seq. */

@@ -121,6 +121,11 @@
       <option value="voice/rade">voice, RADEv2</option>
       <option value="data">data (Mercury)</option>
     </select>
+    <select id="gen" title="2G (PC-ALE) or 4G ALE (WALE): for calls and soundings">
+      <option value="">ale:generation</option>
+      <option value="2g">2G</option>
+      <option value="4g">4G (WALE)</option>
+    </select>
     <button type="submit" id="call">Call</button>
   </form>
   <div id="msg"></div>
@@ -160,6 +165,8 @@ var EVENTS_SHOWN = 500;                  // rows kept in the log
 var RECONNECT_MS = 2000;
 var LOGIN_AFTER_REFUSALS = 3;
 var VOTES_MAX = 48;
+// states in which ALE is busy on the air or in a handshake (2G and 4G)
+var BUSY_STATES = ['CALLING', 'HANDSHAKE', 'SOUNDING', 'CAPTURED', 'LBT', 'WAITING', 'CONFIRMING', 'ANSWERING', 'TERMINATING'];
 
 // ── session, as tune.html ────────────────────────────────────────────────
 function store(k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} }
@@ -287,9 +294,9 @@ function duration(s) {
 function showState() {
   var a = ale || {}, live = !!(ale && ale.running);
   $('mode').textContent = live ? a.mode : '–';
-  $('state').textContent = live ? a.state : '–';
+  $('state').textContent = live ? (a.generation === '4g' ? '4G ' : '') + a.state : '–';
   $('state').className = 'tag' + (a.state === 'LINKED' ? ' linked' :
-    (a.state === 'CALLING' || a.state === 'HANDSHAKE' || a.state === 'SOUNDING') ? ' busy' : '');
+    BUSY_STATES.indexOf(a.state) >= 0 ? ' busy' : '');
   $('txrx').textContent = a.transmitting ? 'TX' : 'RX';
   $('txrx').className = 'tag' + (a.transmitting ? ' tx' : '');
   $('owner').textContent = live ? 'radio: ' + (a.owner === 'ale_channel' ? 'ALE channel' : a.owner === 'ale' ? 'ALE' : 'anyone') : '–';
@@ -310,7 +317,9 @@ function showState() {
   $('call').disabled = !may('ale.call') || !idle;
   $('sound').disabled = !may('ale.sound') || !idle;
   $('soundtwas').disabled = $('sound').disabled;
-  $('terminate').disabled = !may('ale.terminate') || a.state !== 'LINKED';
+  // a 4G call can be cancelled before its link is up
+  $('terminate').disabled = !may('ale.terminate') ||
+    !(a.state === 'LINKED' || (a.generation === '4g' && (a.state === 'LBT' || a.state === 'WAITING')));
   $('accept').disabled = !may('ale.accept');
   $('reject').disabled = !may('ale.reject');
   if (!live || a.auto_respond) $('incoming').hidden = true;
@@ -328,8 +337,12 @@ function act(name, args) {
 $('monitor').addEventListener('click', function () { act('ale.stop'); });
 $('listen').addEventListener('click', function () { act('ale.start', {mode: 'listen'}); });
 $('scan').addEventListener('click', function () { act('ale.start', {mode: 'scan'}); });
-$('sound').addEventListener('click', function () { act('ale.sound'); });
-$('soundtwas').addEventListener('click', function () { act('ale.sound', {twas: true}); });
+function withGen(args) {
+  if ($('gen').value) args.generation = $('gen').value;
+  return args;
+}
+$('sound').addEventListener('click', function () { act('ale.sound', withGen({})); });
+$('soundtwas').addEventListener('click', function () { act('ale.sound', withGen({twas: true})); });
 $('terminate').addEventListener('click', function () { act('ale.terminate'); });
 $('accept').addEventListener('click', function () { $('incoming').hidden = true; act('ale.accept'); });
 $('reject').addEventListener('click', function () { $('incoming').hidden = true; act('ale.reject'); });
@@ -349,7 +362,7 @@ $('callform').addEventListener('submit', function (ev) {
   if (amd) args.amd = amd;
   if (h[0]) args.handoff = h[0];
   if (h[1]) args.voice_mode = h[1];
-  act('ale.call', args);
+  act('ale.call', withGen(args));
 });
 
 // ── events ───────────────────────────────────────────────────────────────
@@ -359,7 +372,12 @@ var seen = {};
 function chatter(kind) { return kind === 'word' || kind === 'channel'; }
 function clearEvents() { seen = {}; $('events').textContent = ''; }
 function describe(e) {
+  return (e.generation === '4g' ? '4G ' : '') + describe2(e);
+}
+function describe2(e) {
   var peer = e.peer || '?';
+  if (e.generation === '4g' && e.kind === 'call') return 'call from ' + peer + (e.text ? ': ' + e.text : '');
+  if (e.generation === '4g' && e.kind === 'linked') return 'linked with ' + peer + (e.text ? ': ' + e.text : '');
   switch (e.kind) {
   case 'word':
     return (e.preamble || '?') + ' ' + peer + '  ' + e.receiver +
@@ -371,6 +389,7 @@ function describe(e) {
   case 'amd': return 'AMD from ' + peer + ': ' + (e.text || '');
   case 'sounding': return 'sounding from ' + peer + ' (' + (e.text === 'TWAS' ? 'TWAS: not taking calls' : 'TIS: calls welcome') + ')' + (e.unanimous != null ? ', ' + e.unanimous + '/48' : '');
   case 'channel': return 'tuned to ' + (e.frequency_hz ? (e.frequency_hz / 1000) + ' kHz' : '?');
+  case 'wale_pdu': return 'from ' + peer + ': ' + (e.text || '');
   default: return e.kind;
   }
 }
@@ -390,7 +409,8 @@ function addEvent(e, live) {
   box.insertBefore(row, box.firstChild);
   while (box.children.length > EVENTS_SHOWN) box.removeChild(box.lastChild);
 
-  if (live && e.kind === 'call' && ale && !ale.auto_respond) {
+  // 4G calls are answered at once or not at all (no accept)
+  if (live && e.kind === 'call' && e.generation !== '4g' && ale && !ale.auto_respond) {
     $('caller').textContent = e.peer || '?';
     $('calleramd').textContent = e.text ? 'AMD: ' + e.text : '';
     $('incoming').hidden = false;

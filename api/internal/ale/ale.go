@@ -1,7 +1,7 @@
-// Package ale serves ALE 2G (api-rest.yaml tag ale; hermes.v1 ale.*):
-// its state, its events, and the operator's actions (listening, scanning,
-// calls, accept, reject, terminate, sounding). radiod's modem/ale_link.c
-// does the work; this package validates and answers.
+// Package ale serves ALE, 2G and 4G (WALE) (api-rest.yaml tag ale; hermes.v1
+// ale.*): its state, its events, and the operator's actions (listening,
+// scanning, calls, accept, reject, terminate, sounding). radiod's
+// modem/ale_link.c does the work; this package validates and answers.
 package ale
 
 import (
@@ -45,6 +45,8 @@ type State struct {
 	ChannelHeardAt *string `json:"channel_heard_at"`
 	AutoRespond    bool    `json:"auto_respond"`
 	SamplesDropped uint64  `json:"samples_dropped"`
+	Generation     string  `json:"generation"`
+	CallsGen       string  `json:"calls_generation"`
 }
 
 // Event is AleEvent (api-rest.yaml).
@@ -59,6 +61,7 @@ type Event struct {
 	Combined    *int    `json:"combined"`
 	Preamble    *string `json:"preamble"`
 	Unanimous   *int    `json:"unanimous"`
+	Generation  string  `json:"generation"`
 }
 
 func str(s string) *string {
@@ -74,6 +77,13 @@ func stateOf(s rad.AleState) State {
 		FrequencyHz: s.FrequencyHz, Sideband: "LSB", Transmitting: s.Transmitting,
 		LinkSeconds: s.LinkSeconds, Votes: s.Votes, Channels: s.Channels, Owner: s.Owner, Handoff: s.Handoff,
 		AutoRespond: s.AutoRespond, SamplesDropped: s.SamplesDropped,
+		Generation: s.Generation, CallsGen: s.CallsGeneration,
+	}
+	if out.Generation == "" {
+		out.Generation = "2g"
+	}
+	if out.CallsGen == "" {
+		out.CallsGen = "2g"
 	}
 	if s.USB {
 		out.Sideband = "USB"
@@ -102,8 +112,12 @@ func eventOf(e rad.AleEvent) Event {
 		ID:   e.Seq,
 		At:   time.UnixMilli(e.TimeMs).UTC().Format(time.RFC3339Nano),
 		Kind: e.Kind,
-		Peer: str(e.Peer),
-		Text: str(e.Text),
+		Peer:       str(e.Peer),
+		Text:       str(e.Text),
+		Generation: e.Generation,
+	}
+	if out.Generation == "" {
+		out.Generation = "2g"
 	}
 	if e.FrequencyHz != 0 {
 		hz := e.FrequencyHz
@@ -181,9 +195,10 @@ func (h handlers) start(args jsontext.Value) error {
 func (h handlers) call(args jsontext.Value) error {
 	var a struct {
 		To        *string `json:"to"`
-		Amd       *string `json:"amd"`
-		Handoff   *string `json:"handoff"`
-		VoiceMode *string `json:"voice_mode"`
+		Amd        *string `json:"amd"`
+		Handoff    *string `json:"handoff"`
+		VoiceMode  *string `json:"voice_mode"`
+		Generation *string `json:"generation"`
 	}
 	if err := decode(args, &a); err != nil {
 		return err
@@ -217,18 +232,39 @@ func (h handlers) call(args jsontext.Value) error {
 			}
 		}
 	}
-	return h.r.AleCall(*a.To, amd)
+	gen, err := generationOf(a.Generation)
+	if err != nil {
+		return err
+	}
+	return h.r.AleCall(*a.To, amd, gen)
+}
+
+// generationOf is a call's or sounding's generation: "2g", "4g", or ""
+// (none given) for the station's ale:generation.
+func generationOf(g *string) (string, error) {
+	if g == nil {
+		return "", nil
+	}
+	if *g != "2g" && *g != "4g" {
+		return "", fieldError{"generation", "2g or 4g"}
+	}
+	return *g, nil
 }
 
 // sound: TIS by default, TWAS ("here, but not taking calls") on request.
 func (h handlers) sound(args jsontext.Value) error {
 	var a struct {
-		Twas bool `json:"twas"`
+		Twas       bool    `json:"twas"`
+		Generation *string `json:"generation"`
 	}
 	if err := decode(args, &a); err != nil {
 		return err
 	}
-	return h.r.AleSound(a.Twas)
+	gen, err := generationOf(a.Generation)
+	if err != nil {
+		return err
+	}
+	return h.r.AleSound(a.Twas, gen)
 }
 
 // The tokens a call's AMD carries for its hand-off (modem/ale_handoff.h).

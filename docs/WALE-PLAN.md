@@ -146,7 +146,7 @@ Each phase is measured before the next.
 | 0 | **The specification, clean.** Our 141D PDF has scanned pages: the tables (TLC, capture probe, Walsh, the Deep scrambler's start, Fast's known block and scrambler polynomial) come only through OCR, which garbles them. Type them in by hand from the page images, cross-check against Johnson's book, and write them as C tables with their sources. | every table checked twice, by two different readings. **Done** 2026-12-08: §9 |
 | 1 | **TX and blocks, both waveforms:** CRC, encoder, interleaver, Walsh, both scramblers, modulator, both preambles, Fast's framing, capture probe. Unit tests per block (CRC against STANAG 5066's code; encoder against the polynomials). | a PDU on air at the right length and spectrum, checked on the Airspy. **Done** 2026-12-08: on air between two sBitx (§10) |
 | 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5). **Done** 2026-12-12: §11 |
-| 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it |
+| 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it. **Done** 2026-12-12: §12 (and the IC-7100 over Hamlib) |
 | 4 | **A peer.** A WALE-capable radio (Falcon III, Collins) to call and be called by, or recordings of real WALE calls to decode. | linked with a radio we didn't write |
 | 5 | Later, as needed: LQA (G.5.5.10) and with it `wale_waveform = auto`, synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
 
@@ -171,8 +171,9 @@ the only real proof of interoperability.
 
 1. ~~**Scope of the first version:** Deep WALE only, or Fast WALE too?~~ Both (2026-12-06): Fast
    shares nearly every part and the detector (§2.3); it adds the equaliser.
-2. **Addresses:** a per-network table of 16-bit numbers, or a rule from the callsign (a hash
-   collides; a table doesn't)?
+2. ~~**Addresses:** a per-network table of 16-bit numbers, or a rule from the callsign (a hash
+   collides; a table doesn't)?~~ A table only (2026-12-12): `ale:wale_address_file`, the same on
+   every station of a network; a station not in it can't be called or answered in 4G (§12).
 3. **A peer:** is there a WALE radio we can get time on?
 
 ## 8. Sources
@@ -324,10 +325,14 @@ through a callback:
   have (−12 dB Deep, −6 dB Fast; noise measures about −16 dB).
 - **Preamble:** frequency and phase fitted on the known Walsh symbols; the 4 exceptional di-bits
   read coherently (waveform, M, counter); the channel's taps (2 ms of delay spread and more) and the
-  noise measured on the whole preamble.
+  noise measured on the whole preamble. (Since §14: the di-bits are decided together, among the
+  values a preamble can carry, and Deep against Fast also weighs Deep's 9 fixed di-bits before the
+  shared part.)
 - **Deep:** a RAKE over those taps, the 16 Walsh words' correlations per 64-symbol group (the 4
   repeats summed after descrambling), max-log soft bits; each decision refreshes the taps, so the
-  RAKE follows fading through the 1.28 s of a PDU.
+  RAKE follows fading through the 1.28 s of a PDU. (Since §13: the taps reach 8 symbols each side of
+  the timed path, and each tap's correlations are combined without their phase, weighted by its
+  power.)
 - **Fast:** the second half of each K block, against the Frank sequence, is a cyclic correlation:
   it gives the channel's taps directly. Taps are interpolated between K blocks, and a max-log
   BCJR (an MLSE equaliser with soft output, 32 states over the strongest 6 taps) gives each bit's
@@ -370,3 +375,219 @@ core. Decoding is light beside it: the Viterbi decoder takes 0.4 ms a PDU on a P
 **Next (phase 3):** the 8 kHz input from `modem_audio` (a 5:6 resampler), the link layer of §3,
 both engines listening at once.
 
+## 12. Phase 3: the link layer
+
+**PDUs** (`modem/wale_pdu.c`, Figures G-13 to G-16): LSU_Req, LSU_Conf, LSU_Term and LSU_Status
+packed to and from their 12 octets (the CRC is the codec's). The protocol, type, V and M bits; the
+6-bit field (traffic type, SNR, reason or status) and EC; caller, called; the two sub-channel
+vectors. Ours are always EC 00 (3 kHz) with the vector of a 3 kHz channel (0x0180). Traffic types
+(Table G-XII): 1 analog voice (SSB), and in the vendor range 51 Mercury data and 52 RADEv2 voice.
+
+**Addresses:** `ale:wale_address_file` (default `/etc/hermes/wale-addresses`, an example in
+`config/`), "NAME number" a line. The names are ALE addresses (1–15 of A-Z 0-9 @ ?), so the same
+name calls a station in 2G and 4G; 0 and 0xFF00–0xFFFF (Fill_Req's) are refused, and so are
+duplicates of either. A station whose `ale:self_address` isn't in its table has no 4G: it neither
+calls nor answers, and says so at start. PDUs from numbers not in the table are shown as `#n`.
+
+**The state machine** (`modem/wale_link.c`, one channel, no radio and no clock of its own; its
+header gives the handshake in full):
+- caller: LBT (400 ms; anything heard and the channel is busy), capture probe and LSU_Req, then
+  `ale:wale_response_ms` (default 4 s) for the LSU_Conf; without it, LSU_Term(NO_RESPONSE) with the
+  call's probe. Table G-II's 2 s is T_confirm plus a Deep LSU_Conf with 0.3 s to spare; the
+  radios' key-up, the TX tail and the receiver's decoding take more.
+- called: a probe stops its scan for up to 16 s (a probe for 16 channels at the 2G dwell, and a
+  Deep request); an LSU_Req for it is answered T_confirm (t_tune + T_handshake) after the
+  request, in the request's waveform. t_tune is `ale:wale_tune_ms`, default 300 ms: Table G-II's
+  40 ms is a synthesiser's, and a radio keyed over CAT is still unkeying then (see the bench below); a request for another station, or a probe with nothing
+  after it, sends it back to scanning. A repeated request (our confirm lost) is answered again.
+- the capture probe lasts `ale:scan_dwell_ms` × (channels + 2), as G.5.5.4.1 gives it.
+- soundings: a probe and LSU_Status (3 = normal, or a vendor status 32 for TWAS).
+- the link ends with LSU_Term(NO_MORE_TRAFFIC) from either side, without a probe: its peer is on
+  the channel. Both the Caller and Called fields are the link's, whoever sends it.
+
+**In radiod** (`modem/ale_link.c`):
+- **Audio:** `modem/wale_audio.c` resamples `modem_audio`'s 8 kHz to the receiver's 9600 Hz (6:5)
+  and renders transmissions at 48 kHz down to 8 kHz, flat to 3 kHz and 83 dB down at 4 kHz. The
+  peak is the sBitx's full-scale tone (0.87, as 2G), or PC-ALE's 0.30 on a Hamlib rig.
+- **Both generations listen:** the WALE receiver is fed the same audio as PC-ALE's, always. While
+  4G is busy (a probe heard, a call, a link, a sounding) PC-ALE is held: its scan stops and its
+  words aren't taken. 4G waits while PC-ALE is in a call of its own. Our own transmissions, and
+  anything heard before a retune, aren't fed to the link layer.
+- **Calls:** `ale:generation` (`2g`, `4g`) says which our calls and soundings are; `ale.call`
+  and `ale.sound` may say otherwise (`generation`). In scan mode an unanswered 4G call goes round
+  `ale:channel_file`, one try a channel. Calls of both generations are answered, as `ale:auto_respond`
+  and `ale:answer` say.
+- **Hand-off:** the traffic type maps to it as AMD tokens do in 2G: Mercury data (51) → data,
+  voice (1) → SSB, RADEv2 (52) → RADE, anything else → `ale:handoff`. The hand-off, its owner
+  rules and its end on a quiet channel are 2G's (ALE-DESIGN §18, §20), shared code.
+- **API:** `generation` in `ale` state and events, `calls_generation`; WALE's own states while 4G
+  has the channel; a `wale_pdu` event for every 4G PDU heard. The web page `ale.html` has a 2G/4G
+  choice for calls and soundings.
+
+**Tests:** `test_wale_link` (18: the PDUs octet by octet, the table and its errors, Deep and Fast
+links between two machines, a call refused, nobody there, a lost confirm, a busy channel, a
+request for another station, a probe alone, soundings), `test_wale_audio` (7: the filters, and
+each waveform and a whole call through 8 kHz), and `test_wale_rx`'s M-bit stop.
+
+**Retunes and the end of our TX.** The audio still in radiod's ring when the radio retunes or
+unkeys, and the next 100 ms, belong to the channel before: the receiver is told
+(`wale_rx_retune`: what is under way is dropped, the search starts afresh), and the activity
+detector that listening before transmitting uses doesn't read them.
+
+**Bench** (2026-12-12; two sBitx and an IC-7100 over Hamlib, on dummy loads; all three scanning
+7050/7060/7070 kHz at the 784 ms dwell; the sBitx at 20 %, the IC-7100 at 10 %):
+
+| Calls | Linked | Time to link |
+|---|---|---|
+| sBitx → sBitx, Deep | 6/6 | 8.5 s |
+| sBitx → sBitx, Fast | 6/6 | 5.5 s |
+| sBitx → IC-7100, Deep | 6/6 from the sBitx it hears at +12 dB; 2/2 from the other (−7 dB), one on its second channel | 8.3–9.0 s; 25 s |
+| IC-7100 → sBitx, Deep | 4/4 | 8.7–9.0 s |
+| IC-7100 → sBitx, Fast | 0/4: that sBitx hears it at −7 dB, below Fast's range (Table G-IV: +1 dB) | |
+
+- A UUCP call over Mercury on a 4G link, in each waveform: Fast 2704 bytes (217 s), Deep 2027 bytes
+  (114 s); each link ended with LSU_Term once the call was over, and both stations went back to
+  scanning.
+- 10 minutes of all three scanning with no calls: no 4G event on any (one false probe was seen
+  before the retune fix, held its station's channel for 9 s).
+- Forward power at most 8.6 W on the sBitx (Mercury's data), 11.8 W on the IC-7100, SWR 1.0.
+- Found and fixed on the bench: a scanning station missed most visits to a channel carrying a
+  probe (the receiver's first report straddled the retune and was dropped, and its 0.5 s hold kept
+  back the rest); retries were refused as "channel busy" by the transients after our own TX and the
+  retune; the IC-7100 missed every confirm sent 140 ms after its request (hence `wale_tune_ms`).
+
+
+## 13. Robustness next to Mercury's modes
+
+WALE and Mercury's most robust modes were put through the same simulated channels at the same SNRs,
+so their curves can be read side by side.
+
+**Harness.** `utils/hf_chan.c` puts an 8 kHz recording through one of `utils/hf_channel.c`'s channels
+(the definitions `wale_sim` uses: MIL-STD-188-110D Appendix E, fading bandwidth = 2σ of a Gaussian
+Doppler spectrum, as ITU-R F.1487) with white noise at an SNR in 3 kHz: the signal's mean power, measured
+on the bare transmission, over the noise power in 3 kHz. `utils/chan_sweep.sh` runs one transmission
+through it at each SNR, seed 1 to 100, and counts what the receiver prints 1 for; each receiver decodes
+the whole file, acquisition included, and checks the exact payload (`wale_tool rx` for WALE). Every
+transmission was a bare burst, without capture probe or silence. Channels: AWGN; "good" (2 paths,
+0.5 ms, 0.1 Hz); "poor" (CCIR Poor, 2 ms, 1 Hz); and 2 paths, 5 ms, 5 Hz (MIL-STD-188-110D Table XVI,
+outside WALE's Tables G-III and G-IV).
+
+**Results** (100 trials a point; SNR in dB, in 3 kHz, for 50 % / 95 % delivery, interpolated between
+points; "n/r": not reached, the best delivery in brackets). Payload bits exclude the CRC-16 every frame
+carries; air time is the whole burst, preamble included.
+
+| Mode | Payload bits | Air time (s) | AWGN | Good | Poor | 5 ms, 5 Hz |
+|---|---|---|---|---|---|---|
+| Deep WALE | 80 | 1.53 | −9.7 / −8.1 | −8.6 / −2.0 | −7.2 / 0.0 | −4.3 / −0.6 |
+| Fast WALE | 80 | 0.25 | −1.9 / −0.3 | −0.7 / +5.4 | +0.2 / +7.6 | n/r (52 %) |
+| Mercury MFSK (1 kHz) | 784 | 13.12 | −11.8 / −10.4 | −9.5 / −3.2 | −8.9 / −5.8 | below −8 / −5.0 |
+| Mercury MFSK500 | 784 | 26.24 | −15.4 / −14.2 | −12.7 / −8.2 | −12.5 / −10.0 | below −12 / −9.6 |
+| Mercury MFSK2K | 784 | 6.56 | −9.5 / −8.7 | −6.7 / −1.7 | −6.4 / −3.5 | −6.0 / −4.1 |
+| Mercury DATAC16 | 112 | 3.74 | −12.2 / −10.0 | −10.4 / 0.0 | −7.8 / n/r (94 %) | −1.3 / n/r (65 %) |
+| Mercury PSKC | 112 | 1.44 | −8.9 / −7.8 | −8.1 / −1.5 | −7.2 / −2.6 | −5.1 / −3.0 |
+
+The WALE rows are from the receiver after the fixes below and §14's header decision. Before the fixes, Deep WALE stayed at 92–94 % from
++2 to +15 dB on the poor channel (−6.4 dB at 50 %), and neither waveform got through the 5 Hz channel
+(Deep 17 %, Fast 36 % at best).
+
+**What lost those transmissions** (Deep at +15 dB on the poor channel, each miss traced Walsh group
+by Walsh group against the transmitted words):
+
+- *The window of taps was one-sided.* The receiver times itself on the strongest path in the
+  preamble, which on a two-path channel is often the later one; the RAKE looked only 2 symbols before
+  it (Fast's estimate 4), and the earlier path, 4.8 symbols before, was left outside. When the timed
+  path faded and the earlier one took over, it was pure interference, and wrong words won with more
+  energy than the right one. Now both look 8 symbols each way (`RAKE_PRE`, `K_PRE`).
+- *Deep's taps were followed coherently from past decisions.* A fade that left their phases wrong
+  made every decision after it wrong, for the rest of the PDU. Each tap's Walsh correlations are now
+  combined without their phase, weighted by the tap's power against the noise; the taps are still
+  updated from the decisions, but only their power is used. This is also what makes 5 Hz fading
+  workable.
+- *An early detection on part of the preamble used up the transmission.* A detection a few Walsh
+  symbols early can pass the gate at about −12 dB; its PDU failed its CRC, and the search went on
+  after the whole slot, past the real preamble. After a failed first PDU the search now goes on from
+  just after the detection.
+- The SNR, the noise and the gate on them still count the taps from 2 symbols before the timed path
+  only (`SNR_PRE`): with all 8, the earliest taps catch the preamble's sidelobes off the data at a
+  transmission's end, and about 10 % of transmissions left a junk event behind them.
+
+On AWGN and the good channel these fixes changed nothing (within 2 % at every point); §14's header
+decision then moved Deep 0.3–0.7 dB at 50 % and 0.9–2.0 dB at 95 %, on every channel. In 10 minutes of noise
+alone, neither receiver reported anything.
+
+**Per delivered bit** (AWGN, at 50 %: the SNR plus 10·log10(3000 Hz × air time / payload bits), an
+Eb/N0 that counts the preamble's energy): Deep WALE 7.9 dB, Fast WALE 7.7, Mercury MFSK 5.2, MFSK500
+4.6, MFSK2K 4.5, DATAC16 7.8, PSKC 7.0.
+
+What it shows:
+
+- **Per transmission, WALE is the quick one.** Deep WALE gets 80 bits through at −9.7 dB AWGN in 1.5 s;
+  Mercury's MFSK floor needs 2.1 dB less but sends 13 s, and its shortest robust control frames
+  (PSKC 1.4 s, DATAC16 3.7 s) sit 0.8 dB worse and 2.5 dB better than Deep WALE. A link-setup PDU is
+  short, so WALE's short frame is what it is for.
+- **Per bit, Mercury's MFSK modes are about 3 dB more efficient** than either WALE waveform, which
+  is what long frames with a strong code buy; WALE's preamble is a large part of each transmission.
+- **On fading, Deep WALE holds up**: −8.6 dB (good) and −7.2 dB (poor) at 50 %, 0.9 and 1.7 dB behind
+  the floor MFSK's in a ninth of its air time, and 95 % from −2.0 and 0.0 dB.
+- **On the 5 ms / 5 Hz channel Deep WALE gets through** (−4.3 dB at 50 %, 95 % from −0.6 dB), which
+  the standard doesn't ask of it: better than DATAC16, 0.8 dB behind PSKC at 50 % and 2.4 dB at 95 %. Fast WALE doesn't
+  (52 % at best): its equaliser follows the channel from K block to K block, 53 ms apart.
+- **Fast WALE fits where Mercury's data modes will run anyway**: it delivers 95 % at about 0 dB AWGN
+  and +6 dB good, about what Mercury's faster data modes need anyway (DATAC3: 90 % at +0.2 dB AWGN,
+  measured on Mercury's own channel model), in a sixth of Deep's air time.
+
+The same comparison over the air: §14.
+
+## 14. Over the air
+
+**Setup.** Two sBitx stations and an IC-7100, all on dummy loads, on 7050 kHz LSB; the sBitx at 20 %
+power, with their receive passband at 0–3500 Hz. One file carried every mode of §13, each burst
+scaled to the same peak (0.7 of full scale, as a transmitter's peak limit would leave them), in 20
+interleaved cycles (the MFSK floor and MFSK500 in every second one) with 1 s gaps: 785 s. One sBitx
+played it through its audio loopback while the other sBitx (its receive audio) and the IC-7100 (its
+loopback) recorded; then the other sBitx sent it. The tools are in `utils/`: `ota_mk_tx.py` builds
+the file, `ota_cut_rx.py` finds each burst in a recording, cuts it out and measures the link's SNR
+against the noise in the gaps, and `ota_sweep.sh` adds white noise to each received burst with
+`hf_chan` at stepped SNRs (the power measured on that burst) and runs the mode's receiver on it.
+
+**The links** (SNR in 3 kHz as received; at the same peak the MFSK bursts arrive about 3 dB above the
+PSK ones, their crest factor being lower):
+
+| Link | Real SNR | Carrier offset |
+|---|---|---|
+| sBitx A → IC-7100 | 32–37 dB (WALE's decoder measures 12–14 dB: the radio chain's own distortion) | −15 Hz |
+| sBitx A → sBitx B | 4–8 dB | +3 Hz |
+| sBitx B → IC-7100 | 7–11 dB | |
+| sBitx B → sBitx A | 0–4 dB | |
+
+As received, every burst of every mode decoded on all four links (20 of 20, and 10 of 10 for the
+MFSK floor and MFSK500). None of the links was near a threshold: the dummy loads leak too much.
+
+**Thresholds** on the sBitx A → IC-7100 recordings with noise added (5 seeds a burst: 100 trials a
+point, 50 for the MFSK floor and MFSK500), AWGN, 50 % / 95 %:
+
+| Mode | Over the air | Simulation (§13) | Eb/N0 at 50 %, over the air |
+|---|---|---|---|
+| Deep WALE | −9.3 / −7.6 | −9.7 / −8.1 | 8.3 dB |
+| Fast WALE | −1.0 / +0.9 | −1.9 / −0.3 | 8.7 dB |
+| Mercury MFSK (1 kHz) | −11.5 / −9.5 | −11.8 / −10.4 | 5.5 dB |
+| Mercury MFSK500 | −14.7 / −13.1 | −15.4 / −14.2 | 5.3 dB |
+| Mercury MFSK2K | −9.3 / −7.8 | −9.5 / −8.7 | 4.7 dB |
+| Mercury DATAC16 | −11.9 / −9.6 | −12.2 / −10.0 | 8.1 dB |
+| Mercury PSKC | −8.5 / −7.3 | −8.9 / −7.8 | 7.4 dB |
+
+- **The real radios cost every mode a little**: 0.2–0.9 dB at 50 % and 0.4–1.2 dB at 95 %, Fast WALE
+  the most. Per bit, Mercury's MFSK modes stay about 3 dB ahead of both WALE waveforms, as in
+  simulation.
+- **The bench found a receiver fault simulation had not.** On these recordings Deep WALE stayed at
+  97 % from −7 dB up. The 4 exceptional di-bits were decided one at a time: a value no preamble
+  carries (M = 3) dropped the transmission, and the waveform di-bit read as Fast lost it. They are now
+  decided together, among the values a preamble can carry, and Deep against Fast also weighs Deep's 9
+  fixed di-bits before the shared part, a Walsh symbol at a time without their phase, added to the
+  di-bits' evidence as log-likelihood ratios with the signal and noise powers measured on the shared
+  part. (Taking those 9 coherently, with the phase fitted on the shared part, lost transmissions on
+  the 5 Hz channel: the phase doesn't reach back 120 ms through fading.) With it Deep WALE delivers
+  100 % from −7 dB on the bench, and in simulation it gained on every channel (§13); 10 minutes of
+  noise alone still gave no detection.
+
+Not done yet: the same over real antennas, where the links come near the thresholds.
