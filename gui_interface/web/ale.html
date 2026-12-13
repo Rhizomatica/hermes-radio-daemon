@@ -166,7 +166,7 @@ var RECONNECT_MS = 2000;
 var LOGIN_AFTER_REFUSALS = 3;
 var VOTES_MAX = 48;
 // states in which ALE is busy on the air or in a handshake (2G and 4G)
-var BUSY_STATES = ['CALLING', 'HANDSHAKE', 'SOUNDING', 'CAPTURED', 'LBT', 'WAITING', 'CONFIRMING', 'ANSWERING', 'TERMINATING'];
+var BUSY_STATES = ['CALLING', 'HANDSHAKE', 'SOUNDING', 'CAPTURED', 'LBT', 'WAITING', 'RINGING', 'CONFIRMING', 'ANSWERING', 'TERMINATING'];
 
 // ── session, as tune.html ────────────────────────────────────────────────
 function store(k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} }
@@ -394,7 +394,15 @@ function describe2(e) {
   }
 }
 // A live call event (not the history) asks the operator, until the
-// handshake ends: a state other than HANDSHAKE, a link, or its end.
+// handshake ends: a state other than HANDSHAKE, a link, or its end. A 4G
+// call asks only once it rings (the state RINGING after its call event),
+// and for a few seconds: as long as its caller still waits.
+var lastCall4g = null;
+function showIncoming(e) {
+  $('caller').textContent = e.peer || '?';
+  $('calleramd').textContent = e.text ? 'AMD: ' + e.text : '';
+  $('incoming').hidden = false;
+}
 function addEvent(e, live) {
   if (!e || seen[e.id]) return;
   seen[e.id] = true;
@@ -409,11 +417,12 @@ function addEvent(e, live) {
   box.insertBefore(row, box.firstChild);
   while (box.children.length > EVENTS_SHOWN) box.removeChild(box.lastChild);
 
-  // 4G calls are answered at once or not at all (no accept)
   if (live && e.kind === 'call' && e.generation !== '4g' && ale && !ale.auto_respond) {
-    $('caller').textContent = e.peer || '?';
-    $('calleramd').textContent = e.text ? 'AMD: ' + e.text : '';
-    $('incoming').hidden = false;
+    showIncoming(e);
+  } else if (live && e.kind === 'call') {
+    lastCall4g = e;
+  } else if (live && e.kind === 'state' && e.text === 'RINGING' && lastCall4g) {
+    showIncoming(lastCall4g);
   } else if (e.kind === 'linked' || e.kind === 'terminated' || (e.kind === 'state' && e.text !== 'HANDSHAKE')) {
     $('incoming').hidden = true;
   }

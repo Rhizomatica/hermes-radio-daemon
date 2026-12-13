@@ -188,6 +188,7 @@ static struct
     uint8_t  traffic;
     uint32_t capture_ms;
     unsigned idx, left;             /* the channel tried; tries left after it */
+    char     text[ALE_AMD_MAX + 1]; /* the AMD sent with it, its hand-off tokens left out */
 } s_wcall;
 static struct
 {
@@ -855,6 +856,28 @@ static void report_wale_pdu(const wale_rx_event *ev)
     r.generation = ALE_GENERATION_4G;
     r.hz = channel_hz();
     wale_lsu l;
+    wale_msg_pdu m;
+    wale_msg_hdr h;
+    if (wale_msg_parse(ev->pdu, &m))
+    {
+        snprintf(r.text, sizeof(r.text), "%s message PDU, %u to come (%s, %.0f dB)",
+                 m.proto == WALE_PROTO_TEXT ? "a text" : "a binary", (unsigned) m.countdown,
+                 waveform_name(ev->waveform), ev->snr_db);
+        push_event(&r);
+        HLOGD(LOG_C, "4G %s", r.text);
+        return;
+    }
+    if (wale_msg_hdr_parse(ev->pdu, &h))
+    {
+        char from[ALE_ADDRESS_MAX + 1], to[ALE_ADDRESS_MAX + 1];
+        wname(h.sender, from, sizeof(from));
+        wname(h.recipient, to, sizeof(to));
+        snprintf(r.peer, sizeof(r.peer), "%s", from);
+        snprintf(r.text, sizeof(r.text), "Msg_Hdr to %s (%s, %.0f dB)", to, waveform_name(ev->waveform), ev->snr_db);
+        push_event(&r);
+        HLOGI(LOG_C, "4G from %s: %s", r.peer, r.text);
+        return;
+    }
     if (!wale_lsu_parse(ev->pdu, &l))
     {
         snprintf(r.text, sizeof(r.text), "a PDU of protocol %u (%s, %.0f dB)",
@@ -1003,16 +1026,19 @@ static bool wale_transmit(const wale_tx_opts *o, const uint8_t (*pdus)[WALE_PDU_
     return true;
 }
 
-/* A call for us: answered as a 2G one would be without ale.accept, and only
- * while PC-ALE is in no call of its own (it is held from here). */
-static bool wale_accept(uint16_t caller, uint8_t traffic, void *user)
+/* A call for us, as a 2G one: answered at once with ale:auto_respond or a
+ * caller in ale:answer, else it rings for ale.accept or ale.reject; and
+ * only while PC-ALE is in no call of its own (it is held from here). */
+static wale_answer wale_accept(uint16_t caller, uint8_t traffic, void *user)
 {
     (void) traffic;
     (void) user;
     if (s_link_up || !ale_engine_hold(s_engine, true))
-        return false;
+        return WALE_ANSWER_NO;
     const char *name = wale_name_of(&s_wtab, caller);
-    return s_radio->ale_auto_respond || (name && ale_address_in_list(s_radio->ale_answer, name));
+    if (s_radio->ale_auto_respond || (name && ale_address_in_list(s_radio->ale_answer, name)))
+        return WALE_ANSWER_YES;
+    return WALE_ANSWER_ASK;
 }
 
 static void on_wale_event(const wale_event *ev, void *user)
@@ -1034,13 +1060,37 @@ static void on_wale_event(const wale_event *ev, void *user)
         push_event(&r);
         break;
     case WALE_EV_CALL:
-        HLOGI(LOG_C, "4G call from %s for %s (%s WALE, %.0f dB): %s", peer, traffic_name(ev->traffic),
-              waveform_name(ev->waveform), ev->snr_db,
-              ev->answered ? "answering it" : "not answered (ale:answer, or busy)");
+        HLOGI(LOG_C, "4G call from %s for %s (%s WALE, %.0f dB)%s%s: %s", peer, traffic_name(ev->traffic),
+              waveform_name(ev->waveform), ev->snr_db, ev->text[0] ? " with AMD: " : "", ev->text,
+              ev->answered ? "answering it" : ev->ringing ? "ale.accept answers it"
+              : "not answered (busy)");
+        /* as 2G's: its text is the call's AMD */
         r.kind = ALE_EV_CALL;
-        snprintf(r.text, sizeof(r.text), "%s%s", traffic_name(ev->traffic), ev->answered ? "" : ", not answered");
+        snprintf(r.text, sizeof(r.text), "%s", ev->text);
         push_event(&r);
         break;
+    case WALE_EV_MESSAGE:
+    {
+        char to[ALE_ADDRESS_MAX + 1] = "";
+        if (ev->to)
+            wname(ev->to, to, sizeof(to));
+        if (ev->binary)
+        {
+            /* not AMD: a 4G PDU event says what it was */
+            r.kind = ALE_LINK_EV_WALE;
+            snprintf(r.text, sizeof(r.text), "a binary message of %zu octets%s%s%s", ev->len,
+                     to[0] ? " to " : "", to, ev->lost ? ", part of it lost" : "");
+            push_event(&r);
+            HLOGI(LOG_C, "4G from %s: %s", peer, r.text);
+            break;
+        }
+        r.kind = ALE_EV_AMD;
+        snprintf(r.text, sizeof(r.text), "%.*s", ALE_AMD_MAX, ev->text);
+        push_event(&r);
+        HLOGI(LOG_C, "4G AMD from %s%s%s: %s%s", peer, to[0] ? " to " : "", to, ev->text,
+              ev->lost ? " (PDUs lost: ~)" : "");
+        break;
+    }
     case WALE_EV_LINKED:
     {
         r.kind = ALE_EV_LINKED;
@@ -1171,6 +1221,7 @@ static void wale_link_up(void)
         .t_tune_ms = s_radio->ale_wale_tune_ms,
         .t_response_ms = s_radio->ale_wale_response_ms,
         .t_captured_ms = WALE_CAPTURED_MS,
+        .t_accept_ms = s_radio->ale_accept_timeout_s * MS_PER_S,
     };
     wale_link_ops ops = { wale_transmit, wale_accept, on_wale_event, NULL };
     s_wale = wale_link_new(&cfg, &ops);
@@ -1243,7 +1294,7 @@ static void wale_follow(void)
         char to[ALE_ADDRESS_MAX + 1];
         wname(s_wcall.to, to, sizeof(to));
         if (ale_engine_tune(s_engine, hz, s_wchan[s_wcall.idx].mode)
-            && wale_link_call(s_wale, s_wcall.to, s_wcall.traffic, s_wcall.capture_ms, now))
+            && wale_link_call(s_wale, s_wcall.to, s_wcall.traffic, s_wcall.text, s_wcall.capture_ms, now))
             HLOGI(LOG_C, "4G: calling %s again, on %u Hz", to, hz);
         else
         {
@@ -1262,8 +1313,9 @@ static void wale_follow(void)
     }
 }
 
-/* Our 4G call to `to`, asking for what amd's tokens ask (data, voice). In
- * scan mode it goes round the channel list from the channel we are on. */
+/* Our 4G call to `to`, asking for what amd's tokens ask (data, voice) in
+ * its traffic type, the rest of amd as its text message. In scan mode it
+ * goes round the channel list from the channel we are on. */
 static int call_4g(const char *to, const char *amd)
 {
     if (!s_wale)
@@ -1288,8 +1340,11 @@ static int call_4g(const char *to, const char *amd)
             idx = i;
     const uint8_t traffic = traffic_of_amd(amd);
     const uint32_t capture = wale_capture_ms();
-    if (!wale_link_call(s_wale, addr, traffic, capture, mono_ms64()))
+    char text[ALE_AMD_MAX + 1];
+    ale_amd_without_handoff(amd, text, sizeof(text));
+    if (!wale_link_call(s_wale, addr, traffic, text, capture, mono_ms64()))
         return ALE_LINK_EBUSY;
+    snprintf(s_wcall.text, sizeof(s_wcall.text), "%s", text);
     s_wcall.active = true;
     s_wcall.retry = false;
     s_wcall.to = addr;
@@ -1300,9 +1355,9 @@ static int call_4g(const char *to, const char *amd)
     s_we_called = true;
     s_call_data = traffic == WALE_TRAFFIC_MERCURY;
     s_call_voice = ale_amd_voice(amd);
-    HLOGI(LOG_C, "4G: calling %s (%u) on %u Hz for %s, %s WALE, %.1f s capture probe%s", to, addr, hz,
+    HLOGI(LOG_C, "4G: calling %s (%u) on %u Hz for %s, %s WALE, %.1f s capture probe%s%s%s", to, addr, hz,
           traffic_name(traffic), waveform_name(s_radio->ale_wale_waveform), (double) capture / MS_PER_S,
-          s_wcall.left ? ", then round the channel list" : "");
+          s_wcall.left ? ", then round the channel list" : "", text[0] ? ", AMD: " : "", text);
     return ALE_LINK_OK;
 }
 
@@ -1368,8 +1423,14 @@ static int run_command(void)
     switch (s_cmd.op)
     {
     case CMD_CALL:      ok = ale_engine_call(s_engine, s_cmd.to, s_cmd.amd[0] ? s_cmd.amd : NULL); break;
-    case CMD_ACCEPT:    ok = ale_engine_accept(s_engine); break;
-    case CMD_REJECT:    ok = ale_engine_reject(s_engine); break;
+    case CMD_ACCEPT:
+    case CMD_REJECT:
+        /* a 4G call ringing, else PC-ALE's */
+        if (s_wale && wale_link_state(s_wale) == WALE_RINGING)
+            ok = wale_link_answer(s_wale, s_cmd.op == CMD_ACCEPT, mono_ms64());
+        else
+            ok = s_cmd.op == CMD_ACCEPT ? ale_engine_accept(s_engine) : ale_engine_reject(s_engine);
+        break;
     case CMD_TERMINATE:
         /* a data link ends once its channel is quiet (watch_data) */
         if (s_link_up && s_handoff == ALE_HANDOFF_DATA)

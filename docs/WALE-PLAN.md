@@ -107,7 +107,8 @@ number), as the hand-off already maps callsigns to stations.
 
 **Left out of the first version:** synchronous scanning and its time distribution (G.5.7), the
 wideband sub-channel negotiation (G.5.5.3: we use 3 kHz channels), point-to-multipoint and
-one-way setup, the message protocols (G.5.6), and linking protection (G.5.8, NATO HALFLOOP).
+one-way setup, sending binary or stand-alone messages (G.5.6; a call's text message is in, §16),
+and linking protection (G.5.8, NATO HALFLOOP).
 The PDU fields they use are sent as the standard says for "none".
 
 ## 4. How it fits radiod
@@ -624,3 +625,46 @@ the link ended 2 s after it came up):
   the retry on the next channel linked each time.
 - Forward power at most 6.7 W on the sBitx, 10.2 W on the IC-7100 (one 19.2 W reading as it keyed
   up), SWR 1.0 throughout.
+
+## 16. The ALE API, 2G and 4G alike
+
+The operator's calls work in both generations: `ale.call` with AMD text, `ale.accept`, `ale.reject`,
+`ale.terminate` and `ale.sound`, and the events report a 4G call as a 2G one.
+
+**AMD in a 4G call** (G.5.6): the LSU_Req's M bit is set and a text message follows it in the same
+transmission: Text_Msg PDUs of 8 characters, each 7-bit ASCII with odd parity, with a countdown of
+the PDUs still to come, SOM and EOM, and the last one's padding. The hand-off tokens (`^D`, `^V:…`)
+are left out, as the traffic type says them; the rest goes. 2G's longest AMD (90 characters) is 12
+PDUs, so a call is at most 13 (the transmitter's limit is 16): in Deep WALE 1.28 s a PDU, in Fast
+0.11 s.
+
+- **The station called reads the whole transmission before it answers:** T_confirm counts from its
+  last PDU, not from the LSU_Req, or the confirm would go out while the caller still transmits.
+  Its scan is held meanwhile (CAPTURED).
+- **A message PDU lost to its CRC:** the receiver reads on while the last good PDU's countdown says
+  more come (before, it stopped at the first failure), and its 8 characters are reported as `~`
+  (G.5.6.3's "distinctive error indication"; `~` is not in ALE's character set). The last one lost:
+  the countdown before it said it was coming, so the call is answered once its slot has gone by.
+  The first one lost leaves the count unknown, and the receiver stops there: the call is answered
+  once nothing more has been heard for a PDU's air time and 0.5 s, which is early for a message of
+  more than two PDUs (the caller is still sending, misses the confirm, and tries again).
+- **Reported as 2G's:** the `call` event's text is the AMD, and an `amd` event carries it too. Any
+  station's message heard is reported, a call's or one sent stand-alone after a Msg_Hdr (G.5.6.2);
+  a binary message as a `wale_pdu` event with its length.
+
+**Answering by hand:** without `ale:auto_respond`, and from a caller not in `ale:answer`, a 4G call
+rings (state RINGING) until `ale.accept` or `ale.reject`, as a 2G call waits for them. A 4G caller
+waits only `ale:wale_response_ms` + `ale:wale_tune_ms` after its transmission for the confirm, so
+the call rings for that, less the confirm's own air time and 300 ms for key-up and decoding: with
+the defaults about 2.5 s in Deep WALE, 3.7 s in Fast (or `ale:accept_timeout_s`, if sooner). That
+suits a program answering through the API more than a person; a network that answers by hand can
+give its callers a longer `ale:wale_response_ms`. `ale.reject` sends LSU_Term with a vendor reason,
+32 (REFUSED, Table G-XIV's 1xxxxx), in place of the confirm: the caller ends the call and does not
+try the next channel, as after 2G's TWAS. A call not answered in time is dropped without a reply,
+as 2G's.
+
+**Tests:** `test_wale_link` (28: the message PDUs, parity and padding; calls with AMD in each
+waveform, the confirm after the whole transmission; a message PDU lost, and the last one; 2G's
+longest AMD; ringing calls accepted at the end of the window in each waveform, refused, and not
+answered; a stand-alone message), `test_wale_rx` (21: a spoiled message PDU stepped over, in each
+waveform), `test_ale_handoff` (the tokens left out). Not yet on the air.

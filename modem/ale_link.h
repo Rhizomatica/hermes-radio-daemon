@@ -106,8 +106,8 @@ typedef struct
     int64_t  channel_heard_ms;      /* others last heard on the channel (wall ms; 0 never) */
     uint8_t  generation;            /* whose state this is: ALE_GENERATION_2G, or _4G while 4G
                                      * has the channel (WALE's states: IDLE, CAPTURED, LBT,
-                                     * CALLING, WAITING, CONFIRMING, ANSWERING, LINKED,
-                                     * TERMINATING, SOUNDING) */
+                                     * CALLING, WAITING, RINGING, CONFIRMING, ANSWERING,
+                                     * LINKED, TERMINATING, SOUNDING) */
     uint64_t samples_heard;
     uint64_t samples_dropped;
 } ale_link_status;

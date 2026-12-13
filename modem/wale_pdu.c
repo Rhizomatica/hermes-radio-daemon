@@ -109,6 +109,113 @@ bool wale_lsu_parse(const uint8_t pdu[WALE_PDU_OCTETS], wale_lsu *l)
     return true;
 }
 
+/* ── messages ── */
+
+#define OCT_MSG_CONTROL   0
+#define OCT_MSG_COUNTDOWN 1
+#define OCT_MSG_DATA      2
+#define OCT_HDR_ZERO      1     /* Msg_Hdr: all 0 */
+#define OCT_HDR_SENDER    2
+#define OCT_HDR_RECIPIENT 4
+#define OCT_HDR_PURPOSE   6
+#define TEXT_CHAR_MASK    0x7Fu
+#define PARITY_BIT        0x80u
+
+bool wale_msg_pack(const wale_msg_pdu *m, uint8_t pdu[WALE_PDU_OCTETS])
+{
+    if ((m->proto != WALE_PROTO_TEXT && m->proto != WALE_PROTO_BINARY) || m->padding > WALE_MSG_PAD_MASK)
+        return false;
+    memset(pdu, 0, WALE_PDU_OCTETS);
+    pdu[OCT_MSG_CONTROL] = (uint8_t) (m->proto << PROTO_SHIFT | m->padding << WALE_MSG_PAD_SHIFT
+                                      | (m->som ? WALE_MSG_SOM : 0) | (m->eom ? WALE_MSG_EOM : 0));
+    pdu[OCT_MSG_COUNTDOWN] = m->countdown;
+    memcpy(pdu + OCT_MSG_DATA, m->data, WALE_MSG_OCTETS);
+    wale_crc_fill(pdu);
+    return true;
+}
+
+bool wale_msg_parse(const uint8_t pdu[WALE_PDU_OCTETS], wale_msg_pdu *m)
+{
+    memset(m, 0, sizeof(*m));
+    m->proto = (uint8_t) (pdu[OCT_MSG_CONTROL] >> PROTO_SHIFT);
+    if (m->proto != WALE_PROTO_TEXT && m->proto != WALE_PROTO_BINARY)
+        return false;
+    m->padding = (uint8_t) (pdu[OCT_MSG_CONTROL] >> WALE_MSG_PAD_SHIFT & WALE_MSG_PAD_MASK);
+    m->som = pdu[OCT_MSG_CONTROL] & WALE_MSG_SOM;
+    m->eom = pdu[OCT_MSG_CONTROL] & WALE_MSG_EOM;
+    m->countdown = pdu[OCT_MSG_COUNTDOWN];
+    memcpy(m->data, pdu + OCT_MSG_DATA, WALE_MSG_OCTETS);
+    return true;
+}
+
+bool wale_msg_hdr_pack(const wale_msg_hdr *h, uint8_t pdu[WALE_PDU_OCTETS])
+{
+    memset(pdu, 0, WALE_PDU_OCTETS);
+    /* Figure G-28 draws its first octet 011 000 01: the M bit is set, as
+     * the message follows */
+    pdu[OCT_HEAD] = (uint8_t) (WALE_PROTO_UTILITY << PROTO_SHIFT | WALE_UTIL_MSG_HDR << TYPE_SHIFT | M_BIT);
+    pdu[OCT_HDR_ZERO] = 0;
+    put16(pdu + OCT_HDR_SENDER, h->sender);
+    put16(pdu + OCT_HDR_RECIPIENT, h->recipient);
+    memcpy(pdu + OCT_HDR_PURPOSE, h->purpose, WALE_MSG_PURPOSE_OCTETS);
+    wale_crc_fill(pdu);
+    return true;
+}
+
+bool wale_msg_hdr_parse(const uint8_t pdu[WALE_PDU_OCTETS], wale_msg_hdr *h)
+{
+    memset(h, 0, sizeof(*h));
+    if (pdu[OCT_HEAD] >> PROTO_SHIFT != WALE_PROTO_UTILITY
+        || (pdu[OCT_HEAD] >> TYPE_SHIFT & TYPE_MASK) != WALE_UTIL_MSG_HDR)
+        return false;
+    h->sender = get16(pdu + OCT_HDR_SENDER);
+    h->recipient = get16(pdu + OCT_HDR_RECIPIENT);
+    memcpy(h->purpose, pdu + OCT_HDR_PURPOSE, WALE_MSG_PURPOSE_OCTETS);
+    return true;
+}
+
+static uint8_t odd_parity(uint8_t c)
+{
+    unsigned ones = 0;
+    for (uint8_t v = c; v; v >>= 1)
+        ones += v & 1u;
+    return ones % 2 ? c : (uint8_t) (c | PARITY_BIT);
+}
+
+char wale_text_char(uint8_t octet)
+{
+    uint8_t c = octet & TEXT_CHAR_MASK;
+    return odd_parity(c) == octet ? (char) c : WALE_TEXT_LOST;
+}
+
+size_t wale_msg_split(uint8_t proto, const uint8_t *msg, size_t len,
+                      uint8_t (*pdus)[WALE_PDU_OCTETS], size_t max)
+{
+    if (proto != WALE_PROTO_TEXT && proto != WALE_PROTO_BINARY)
+        return 0;
+    size_t n = (len + WALE_MSG_OCTETS - 1) / WALE_MSG_OCTETS;
+    if (n == 0 || n > max || n > WALE_MSG_MAX_PDUS)
+        return 0;
+    for (size_t i = 0; i < len; i++)
+        if (proto == WALE_PROTO_TEXT && msg[i] > TEXT_CHAR_MASK)
+            return 0;
+    for (size_t p = 0; p < n; p++)
+    {
+        /* the padding: NUL characters for text, 0 octets for binary */
+        wale_msg_pdu m = { .proto = proto, .som = p == 0, .eom = p == n - 1,
+                           .countdown = (uint8_t) (n - 1 - p) };
+        if (proto == WALE_PROTO_TEXT)
+            memset(m.data, odd_parity(0), WALE_MSG_OCTETS);
+        size_t at = p * WALE_MSG_OCTETS, k = len - at < WALE_MSG_OCTETS ? len - at : WALE_MSG_OCTETS;
+        for (size_t i = 0; i < k; i++)
+            m.data[i] = proto == WALE_PROTO_TEXT ? odd_parity(msg[at + i]) : msg[at + i];
+        if (m.eom)
+            m.padding = (uint8_t) (WALE_MSG_OCTETS - k);
+        wale_msg_pack(&m, pdus[p]);
+    }
+    return n;
+}
+
 uint8_t wale_snr_field(double snr_db)
 {
     double v = floor(snr_db + 0.5) + WALE_SNR_OFFSET_DB;
@@ -144,6 +251,7 @@ const char *wale_reason_name(uint8_t reason)
     case WALE_REASON_NOT_EQUIPPED:    return "NOT_EQUIPPED";
     case WALE_REASON_RELINK:          return "RELINK";
     case WALE_REASON_PREEMPTED:       return "PREEMPTED";
+    case WALE_REASON_REFUSED:         return "REFUSED";
     default:                          return "reserved";
     }
 }

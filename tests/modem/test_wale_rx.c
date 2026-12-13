@@ -81,10 +81,17 @@ static void on_event(const wale_rx_event *ev, void *user)
         e->ev[e->n++] = *ev;
 }
 
+/* Random PDUs carry a reserved protocol (Table G-XI): neither link setup
+ * nor a message, whose M bit or countdown would say where a transmission
+ * ends, so the receiver reads on until a CRC fails. */
+#define TEST_PROTO       7
+#define PROTO_LOW_MASK   0x1Fu
+
 static void test_pdu(uint8_t pdu[WALE_PDU_OCTETS])
 {
     for (int k = 0; k < WALE_PDU_CRC_OCTET; k++)
         pdu[k] = (uint8_t) rand();
+    pdu[0] = (uint8_t) (TEST_PROTO << WALE_PDU_PROTO_SHIFT | (pdu[0] & PROTO_LOW_MASK));
     wale_crc_fill(pdu);
 }
 
@@ -380,6 +387,43 @@ static void test_fast_offset(void) { one_waveform(WALE_WAVEFORM_FAST, "awgn", FA
 static void test_deep_poor(void)   { one_waveform(WALE_WAVEFORM_DEEP, "mpp", POOR_DEEP_SNR_DB, 0.0); }
 static void test_fast_poor(void)   { one_waveform(WALE_WAVEFORM_FAST, "mpp", POOR_FAST_SNR_DB, 0.0); }
 
+/* A request and its text message, the middle message PDU spoiled (its CRC
+ * wrong): the countdown before it says more come, so the receiver steps
+ * over it and reads the last; then the slot after, which fails. */
+#define MSG_TEXT        "MESSAGE ONE OF THREE PDU"   /* 24 characters: 3 message PDUs */
+#define MSG_PDUS        3
+#define MSG_SPOILED     2       /* the second message PDU */
+#define MSG_EVENTS      (1 + MSG_PDUS + 1)
+static void message_steps_over(int waveform)
+{
+    uint8_t pdus[1 + MSG_PDUS][WALE_PDU_OCTETS];
+    wale_lsu r = { .type = WALE_LSU_REQ, .more = true, .caller = 1, .called = 2 };
+    TEST_ASSERT_TRUE(wale_lsu_pack(&r, pdus[0]));
+    TEST_ASSERT_EQUAL_size_t(MSG_PDUS, wale_msg_split(WALE_PROTO_TEXT, (const uint8_t *) MSG_TEXT,
+                                                      strlen(MSG_TEXT), pdus + 1, MSG_PDUS));
+    pdus[MSG_SPOILED][WALE_PDU_CRC_OCTET] ^= 1;
+    audio a = {0};
+    events e;
+    audio_silence(&a, GAP_S);
+    audio_transmission(&a, waveform, (const uint8_t (*)[WALE_PDU_OCTETS]) pdus, 1 + MSG_PDUS, "awgn", 0.0);
+    audio_silence(&a, GAP_S);
+    audio_noise(&a, TX_POWER, waveform == WALE_WAVEFORM_DEEP ? DEEP_SNR_DB : FAST_SNR_DB);
+    receive(&a, &e);
+    free(a.x);
+    TEST_ASSERT_EQUAL_INT(MSG_EVENTS, e.n);
+    const bool ok[MSG_EVENTS] = { true, true, false, true, false };
+    for (int i = 0; i < e.n; i++)
+    {
+        TEST_ASSERT_EQUAL_UINT(i, e.ev[i].index);
+        TEST_ASSERT_EQUAL(ok[i], e.ev[i].crc_ok);
+        if (ok[i])
+            TEST_ASSERT_EQUAL_UINT8_ARRAY(pdus[i], e.ev[i].pdu, WALE_PDU_OCTETS);
+    }
+}
+
+static void test_deep_message_steps_over(void) { message_steps_over(WALE_WAVEFORM_DEEP); }
+static void test_fast_message_steps_over(void) { message_steps_over(WALE_WAVEFORM_FAST); }
+
 /* Several PDUs in one transmission, then the other waveform right after:
  * all of them, in order, and nothing else. */
 static void test_sequence(void)
@@ -575,6 +619,8 @@ int main(void)
     RUN_TEST(test_header_waveform_damaged);
     RUN_TEST(test_header_more_damaged);
     RUN_TEST(test_sequence);
+    RUN_TEST(test_deep_message_steps_over);
+    RUN_TEST(test_fast_message_steps_over);
     RUN_TEST(test_lsu_more_bit);
     RUN_TEST(test_retune_mid_probe);
     RUN_TEST(test_partial_preamble_after_silence);

@@ -512,7 +512,7 @@ typedef struct {
     uint8_t  mode;               /* 0 monitor, 1 listen, 2 scan (ALE_START_*) */
     char     state[16];          /* OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR;
                                   * with generation 4: IDLE, CAPTURED, LBT, CALLING, WAITING,
-                                  * CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING */
+                                  * RINGING, CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING */
     char     self[16];
     char     peer[16];           /* "" for none */
     uint32_t frequency_hz;

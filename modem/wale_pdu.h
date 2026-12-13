@@ -62,6 +62,10 @@
 #define WALE_REASON_NOT_EQUIPPED    2
 #define WALE_REASON_RELINK          3
 #define WALE_REASON_PREEMPTED       4
+/* 32 to 63 are for vendors: radiod's "the call is refused" (ale.reject),
+ * sent by the station called in place of its LSU_Conf, as 2G's TWAS
+ * reply. */
+#define WALE_REASON_REFUSED         32
 
 /* G.5.5.1.8, Table G-XV: a station's status after this transmission. 32 to
  * 63 are for vendors: radiod's TWAS sounding ("here, but not taking
@@ -101,6 +105,62 @@ int     wale_snr_db(uint8_t field);
 
 const char *wale_lsu_name(uint8_t type);
 const char *wale_reason_name(uint8_t reason);
+
+/* ── messages (G.5.6) ──────────────────────────────────────────────── */
+
+/* Table G-XI: the protocol field of the other PDUs. */
+#define WALE_PROTO_TEXT     0     /* Figure G-29: Text_Msg */
+#define WALE_PROTO_BINARY   1     /* Figure G-30: Binary_Msg */
+#define WALE_PROTO_UTILITY  3     /* Figure G-28: Msg_Hdr (type 0), and G.5.7's */
+#define WALE_UTIL_MSG_HDR   0
+
+/* A message PDU carries 8 octets of the message; a message is at most 256
+ * of them (the countdown is one octet), 2048 octets. Octet 0: the
+ * protocol, then the control field (Figure G-31): padding (the unused
+ * octets of the last PDU) in bits 4-2, SOM in 1, EOM in 0; octet 1 the
+ * countdown, the PDUs that follow in the message. */
+#define WALE_MSG_OCTETS      8
+#define WALE_MSG_MAX_PDUS    256
+#define WALE_MSG_PAD_SHIFT   2
+#define WALE_MSG_PAD_MASK    0x7u
+#define WALE_MSG_SOM         0x2u
+#define WALE_MSG_EOM         0x1u
+
+/* G.5.6.3: a text octet is 7-bit ASCII, its top bit set for odd parity.
+ * A character lost (a parity error, or a PDU that failed its CRC) is
+ * shown as this, which is not in ALE's 64-character set. */
+#define WALE_TEXT_LOST       '~'
+
+typedef struct {
+    uint8_t proto;          /* WALE_PROTO_TEXT or _BINARY */
+    bool    som, eom;
+    uint8_t padding;        /* unused octets at the end of data (eom only) */
+    uint8_t countdown;      /* PDUs after this one in the message */
+    uint8_t data[WALE_MSG_OCTETS];
+} wale_msg_pdu;
+
+/* Figure G-28: a stand-alone message's header. */
+#define WALE_MSG_PURPOSE_OCTETS 4
+typedef struct {
+    uint16_t sender, recipient;
+    uint8_t  purpose[WALE_MSG_PURPOSE_OCTETS];   /* locally defined */
+} wale_msg_hdr;
+
+bool wale_msg_pack(const wale_msg_pdu *m, uint8_t pdu[WALE_PDU_OCTETS]);
+/* False if it is not a Text_Msg or Binary_Msg PDU. */
+bool wale_msg_parse(const uint8_t pdu[WALE_PDU_OCTETS], wale_msg_pdu *m);
+bool wale_msg_hdr_pack(const wale_msg_hdr *h, uint8_t pdu[WALE_PDU_OCTETS]);
+bool wale_msg_hdr_parse(const uint8_t pdu[WALE_PDU_OCTETS], wale_msg_hdr *h);
+
+/* A message as PDUs: text (7-bit ASCII, each octet given odd parity) or
+ * binary, len octets (1 or more). Returns the PDUs written, or 0 if len is
+ * 0 or they would be more than max (or WALE_MSG_MAX_PDUS), or a text
+ * character is not 7-bit. */
+size_t wale_msg_split(uint8_t proto, const uint8_t *msg, size_t len,
+                      uint8_t (*pdus)[WALE_PDU_OCTETS], size_t max);
+
+/* One text octet: the character, or WALE_TEXT_LOST on a parity error. */
+char wale_text_char(uint8_t octet);
 
 /* ── addresses ─────────────────────────────────────────────────────── */
 

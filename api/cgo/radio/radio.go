@@ -296,7 +296,7 @@ type AleState struct {
 	SamplesDropped uint64
 	// Generation is whose state this is: "2g", or "4g" while 4G (WALE)
 	// has the channel (its states: IDLE, CAPTURED, LBT, CALLING, WAITING,
-	// CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING).
+	// RINGING, CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING).
 	Generation string
 	// CallsGeneration is ale:generation: the calls placed, "2g" or "4g".
 	CallsGeneration string
