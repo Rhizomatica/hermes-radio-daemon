@@ -195,10 +195,9 @@ static struct
     uint8_t  mode;                  /* ALE_MODE_* */
 } s_wchan[WALE_CHANNELS_MAX];
 static unsigned         s_wchan_n;
-/* Samples fed to the 4G receiver (at its 9600 Hz), and where the last retune
- * falls among them: what it decodes from before is another channel's. */
+/* Samples fed to the 4G receiver (at its 9600 Hz): a retune is placed among
+ * them (wale_rx_retune). */
 static uint64_t         s_wrx_fed;
-static uint64_t         s_wrx_tuned_at;
 static uint64_t         s_rx_fresh;     /* ring position: audio from here is the channel's */
 static bool             s_rx_was_tx;
 
@@ -423,8 +422,7 @@ static void rx_restart(void)
     /* what is still in the ring, and the settling, at the 4G receiver's
      * rate, past what it has had; and its input filter's delay */
     uint64_t ahead = (head - tail + RX_SETTLE_SAMPLES) * WALE_RX_RATE / WALE_AUDIO_RATE;
-    s_wrx_tuned_at = s_wrx_fed + ahead + (uint64_t) ceil(wale_resampler_delay(s_wres));
-    wale_rx_retune(s_wrx, s_wrx_tuned_at);
+    wale_rx_retune(s_wrx, s_wrx_fed + ahead + (uint64_t) ceil(wale_resampler_delay(s_wres)));
 }
 
 /* Retunes timed (the scan dwell has to be longer than them). */
@@ -902,13 +900,12 @@ static void report_wale_pdu(const wale_rx_event *ev)
 static void on_wale_rx(const wale_rx_event *ev, void *user)
 {
     (void) user;
+    /* Nothing found before the last retune is reported (wale_rx_retune),
+     * but a Deep PDU's sample is its preamble's start, which may be from
+     * before it: a reply that began before our radio was back on receive,
+     * read from its shared part on. */
     if (own_tx())
         return;
-    if (ev->sample < s_wrx_tuned_at)
-    {
-        HLOGD(LOG_C, "4G: %s from before the retune ignored", ev->kind == WALE_RX_PROBE ? "a probe" : "a PDU");
-        return;
-    }
     if (!s_link_up && link_layer_idle())
         s_channel_heard_ms = wall_ms();         /* someone else's 4G */
     if (ev->kind == WALE_RX_PROBE)
@@ -1591,7 +1588,7 @@ bool ale_link_start(radio *radio_h, const cpu_set_t *cpus)
         free_receivers();
         return false;
     }
-    s_wrx_fed = s_wrx_tuned_at = s_rx_fresh = 0;
+    s_wrx_fed = s_rx_fresh = 0;
     s_rx_was_tx = false;
     wale_load_table();
     ale_sounding_reset(&s_soundings);

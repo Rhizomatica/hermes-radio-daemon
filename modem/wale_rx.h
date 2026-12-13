@@ -59,8 +59,11 @@ void wale_rx_flush(wale_rx *rx);
 /* The input from sample `from` on (counted from the first sample fed) is
  * another channel's, or the channel's again after our own transmission:
  * what is under way is dropped, and the search starts afresh there. A
- * probe or a preamble only partly in the new audio is not reported, and
- * the probe heard before does not hold back the next report. */
+ * probe, or a preamble whose shared part (Fast's whole preamble, Deep's
+ * last 9 Walsh symbols) is only partly in the new audio, is not reported;
+ * a Deep preamble that began before `from` is, read from `from` on, so its
+ * event's sample may be earlier than `from`. The probe heard before does
+ * not hold back the next report. */
 void wale_rx_retune(wale_rx *rx, uint64_t from);
 
 /* ── Blocks, exposed for the tests ─────────────────────────────────── */

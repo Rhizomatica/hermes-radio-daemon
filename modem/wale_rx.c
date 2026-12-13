@@ -431,6 +431,18 @@ static double coherent(const wale_rx *rx, int n0, const float complex *ref, int 
     return crealf(c);
 }
 
+/* The first symbol of the transmission at t0 whose samples are all from
+ * after the last retune. The detector asks that only of the shared part: a
+ * Deep preamble may have begun on the channel before, or while our own
+ * transmission was ending, and what was heard then is left out of the
+ * header's evidence and of the channel's estimate. */
+static int clean_from(const wale_rx *rx)
+{
+    if (rx->fresh <= rx->t0)
+        return 0;
+    return (int) ((rx->fresh - rx->t0 + SPS - 1) / SPS);
+}
+
 /* The detection at t (the common part's first sample) in bin b: read the
  * preamble, measure the channel, start on the data. */
 static bool start_transmission(wale_rx *rx, uint64_t t, int b)
@@ -441,6 +453,8 @@ static bool start_transmission(wale_rx *rx, uint64_t t, int b)
     rx->t0 = t >= (uint64_t) COMMON_OFF * SPS ? t - (uint64_t) COMMON_OFF * SPS : 0;
     if (t < (uint64_t) COMMON_OFF * SPS)
         return false;
+    if (clean_from(rx) > COMMON_OFF)
+        return false;   /* the shared part not all after the retune (the detector sees to it) */
     wale_preamble(pre, WALE_WAVEFORM_DEEP, false, 0);
 
     /* frequency and phase from the 5 shared di-bits (Walsh symbols 9-13) */
@@ -481,7 +495,7 @@ static bool start_transmission(wale_rx *rx, uint64_t t, int b)
     /* per Walsh symbol: noise power L*N, and L^2*S more with the signal */
     const double len = WALE_WALSH_CHIPS, gain = len * s / nz;
     double llr = 0.0;
-    for (int k = 0; k < WALE_DEEP_FIXED - WALE_FAST_FIXED; k++)
+    for (int k = (clean_from(rx) + WALE_WALSH_CHIPS - 1) / WALE_WALSH_CHIPS; k < WALE_DEEP_FIXED - WALE_FAST_FIXED; k++)
     {
         float complex c = 0;
         for (int j = 0; j < WALE_WALSH_CHIPS; j++)
@@ -504,21 +518,26 @@ static bool start_transmission(wale_rx *rx, uint64_t t, int b)
         rx->t0 = t;
         npre = (int) wale_preamble(pre, WALE_WAVEFORM_FAST, rx->more, 0);
     }
+    /* the preamble from its first symbol after the retune (the shared part
+     * always is), and the taps' reach before it */
+    const int clean = clean_from(rx);
+    const int ws0 = (clean + WALE_WALSH_CHIPS - 1) / WALE_WALSH_CHIPS;
+    const int n_tap0 = clean + RAKE_PRE, n_err0 = clean > RAKE_POST ? clean : RAKE_POST;
     int n_ws = npre / WALE_WALSH_CHIPS;
-    fit_phase(rx, pre, 0, n_ws, &slope, &ph0);
+    fit_phase(rx, pre, ws0, n_ws - ws0, &slope, &ph0);
     rx->freq += slope * WALE_SYMBOL_RATE / (2.0 * M_PI);
 
     /* the channel's taps over the preamble, and the noise left */
     for (int d = -RAKE_PRE; d <= RAKE_POST; d++)
     {
         float complex h = 0;
-        for (int n = 0; n < npre; n++)
+        for (int n = n_tap0; n < npre; n++)
             h += Z(rx, n + d) * conjf(phasor(pre[n]));
-        rx->rake[d + RAKE_PRE] = h / (float) npre;
+        rx->rake[d + RAKE_PRE] = h / (float) (npre - n_tap0);
     }
     double noise = 0.0, es = 0.0;
     int cnt = 0;
-    for (int n = RAKE_POST; n < npre - SNR_PRE; n++)
+    for (int n = n_err0; n < npre - SNR_PRE; n++)
     {
         float complex model = 0;
         for (int d = -SNR_PRE; d <= RAKE_POST; d++)
