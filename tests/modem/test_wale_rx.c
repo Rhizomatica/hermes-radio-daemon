@@ -55,6 +55,12 @@ void tearDown(void) {}
 #define RETUNE_S        0.5
 /* the damaged-header tests: an SNR where a whole header decodes every time */
 #define HEADER_SNR_DB   10.0
+/* The partial-preamble tests: the receiver back this many symbols into a
+ * Deep preamble (among its 288 before the shared part), and before that a
+ * T/R transient this far over the signal, this long. */
+#define CUT_SYMS        200
+#define TRANSIENT_DB    20.0
+#define TRANSIENT_S     0.05
 
 typedef struct {
     wale_rx_event ev[MAX_EVENTS];
@@ -491,6 +497,52 @@ static void test_retune_mid_probe(void)
     }
 }
 
+/* A confirm that began while our request's last audio drained: the radio's
+ * receiver back (the retune) CUT_SYMS into its Deep preamble, and before
+ * that silence (a muted receiver) or a T/R transient. What came before is
+ * left out, the PDU decodes, and its event starts before the retune. */
+static void partial_preamble(bool transient)
+{
+    uint8_t pdu[1][WALE_PDU_OCTETS];
+    audio a = {0};
+    events e;
+    srand(SEED + 19);
+    test_pdu(pdu[0]);
+    audio_silence(&a, GAP_S);
+    audio_transmission(&a, WALE_WAVEFORM_DEEP, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, "awgn", 0.0);
+    audio_silence(&a, GAP_S);
+    audio_noise(&a, TX_POWER, HEADER_SNR_DB);
+    receive(&a, &e);                    /* where the preamble starts */
+    TEST_ASSERT_EQUAL_INT(1, e.n);
+    TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+    const size_t at = (size_t) e.ev[0].sample + (size_t) CUT_SYMS * WALE_RX_SPS;
+    if (transient)
+    {
+        double sigma = sqrt(TX_POWER * pow(10.0, TRANSIENT_DB / 10.0));
+        for (size_t i = at - (size_t) (TRANSIENT_S * WALE_RX_RATE); i < at; i++)
+            a.x[i] = (float) (sigma * hf_channel_gauss());
+    }
+    else
+        memset(a.x, 0, at * sizeof *a.x);
+    memset(&e, 0, sizeof e);
+    wale_rx *rx = wale_rx_new(on_event, &e);
+    TEST_ASSERT_NOT_NULL(rx);
+    wale_rx_feed(rx, a.x, at);
+    wale_rx_retune(rx, at);
+    wale_rx_feed(rx, a.x + at, a.n - at);
+    wale_rx_flush(rx);
+    wale_rx_free(rx);
+    free(a.x);
+    TEST_ASSERT_EQUAL_INT(1, e.n);
+    TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+    TEST_ASSERT_EQUAL_INT(WALE_WAVEFORM_DEEP, e.ev[0].waveform);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+    TEST_ASSERT_TRUE(e.ev[0].sample < at);
+}
+
+static void test_partial_preamble_after_silence(void) { partial_preamble(false); }
+static void test_partial_preamble_after_transient(void) { partial_preamble(true); }
+
 /* Noise alone, and exact silence: no transmission found. */
 static void test_nothing(void)
 {
@@ -525,6 +577,8 @@ int main(void)
     RUN_TEST(test_sequence);
     RUN_TEST(test_lsu_more_bit);
     RUN_TEST(test_retune_mid_probe);
+    RUN_TEST(test_partial_preamble_after_silence);
+    RUN_TEST(test_partial_preamble_after_transient);
     RUN_TEST(test_nothing);
     return UNITY_END();
 }
