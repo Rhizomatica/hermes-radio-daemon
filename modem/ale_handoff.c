@@ -97,6 +97,30 @@ int ale_amd_voice(const char *amd)
     return ALE_AMD_VOICE_NONE;
 }
 
+void ale_amd_without_handoff(const char *amd, char *out, size_t len)
+{
+    if (!len)
+        return;
+    size_t o = 0;
+    const char *p = amd ? amd : "";
+    while (*p)
+    {
+        while (*p == ' ')
+            p++;
+        const char *w = p;
+        while (*p && *p != ' ')
+            p++;
+        size_t n = (size_t) (p - w);
+        if (!n || word_is(w, n, ALE_TOKEN_DATA) || word_starts(w, n, ALE_TOKEN_VOICE))
+            continue;
+        if (o && o + 1 < len)
+            out[o++] = ' ';
+        for (size_t i = 0; i < n && o + 1 < len; i++)
+            out[o++] = w[i];
+    }
+    out[o] = '\0';
+}
+
 bool ale_rx_activity_block(ale_rx_activity *a, const int16_t *pcm, size_t n)
 {
     if (!n)

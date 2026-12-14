@@ -1,6 +1,6 @@
 /* Unit tests for modem/wale_pdu.c and modem/wale_link.c: the link setup
- * PDUs, the address table, and two link layers calling each other over a
- * channel that delivers each transmission after its air time.
+ * and message PDUs, the address table, and two link layers calling each
+ * other over a channel that delivers each PDU at the end of its air time.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -26,10 +26,20 @@ void tearDown(void) {}
 /* a call's probe: three channels at a 200 ms dwell (G.5.5.11.2) */
 #define CAPTURE_MS      (WALE_D_MIN_MS * (3 + 2))
 #define T_CAPTURED_MS   8000
-#define MAX_PDUS        4
+#define MAX_PDUS        WALE_TX_MAX_PDUS
 #define MS_PER_S        1000
-/* long enough for any exchange here (a Deep call, its timeout and term) */
-#define RUN_MS          20000
+/* long enough for any exchange here (a Deep call with a message, its
+ * timeout and term) */
+#define RUN_MS          40000
+/* an AMD of 19 characters: 3 message PDUs, the last with 5 octets of padding */
+#define AMD_TEXT        "HELLO FROM B0AA 73"
+#define AMD_PDUS        3
+#define LONGEST_AMD     90      /* 2G's: 12 message PDUs */
+#define LETTERS         26
+/* Figure G-28: Msg_Hdr's first octet, 011 000 01 */
+#define MSG_HDR_OCTET0  0x61
+/* the confirm's TLC block before it (wale_link.c) */
+#define TLC_BLOCKS      1
 
 /* ── PDUs ──────────────────────────────────────────────────────────── */
 
@@ -113,6 +123,66 @@ static void test_snr_field(void)
 
 static wale_addr_table table;
 
+static void test_msg_pdus(void)
+{
+    uint8_t pdus[MAX_PDUS][WALE_PDU_OCTETS];
+    const char *t = AMD_TEXT;
+    size_t n = wale_msg_split(WALE_PROTO_TEXT, (const uint8_t *) t, strlen(t), pdus, MAX_PDUS);
+    TEST_ASSERT_EQUAL_size_t(AMD_PDUS, n);
+    for (size_t i = 0; i < n; i++)
+    {
+        TEST_ASSERT_TRUE(wale_crc_ok(pdus[i]));
+        wale_msg_pdu m;
+        TEST_ASSERT_TRUE(wale_msg_parse(pdus[i], &m));
+        TEST_ASSERT_EQUAL_UINT8(WALE_PROTO_TEXT, m.proto);
+        TEST_ASSERT_EQUAL(i == 0, m.som);
+        TEST_ASSERT_EQUAL(i == n - 1, m.eom);
+        TEST_ASSERT_EQUAL_UINT8(n - 1 - i, m.countdown);
+        size_t k = i == n - 1 ? WALE_MSG_OCTETS - m.padding : WALE_MSG_OCTETS;
+        for (size_t j = 0; j < k; j++)
+        {
+            uint8_t o = m.data[j];
+            unsigned ones = 0;
+            for (uint8_t v = o; v; v >>= 1)
+                ones += v & 1u;
+            TEST_ASSERT_EQUAL_UINT(1, ones % 2);        /* odd parity */
+            TEST_ASSERT_EQUAL_CHAR(t[i * WALE_MSG_OCTETS + j], wale_text_char(o));
+        }
+    }
+    wale_msg_pdu last;
+    wale_msg_parse(pdus[n - 1], &last);
+    TEST_ASSERT_EQUAL_UINT8(AMD_PDUS * WALE_MSG_OCTETS - strlen(t), last.padding);
+    /* a parity error is shown as lost */
+    TEST_ASSERT_EQUAL_CHAR(WALE_TEXT_LOST, wale_text_char('A'));        /* 'A' has even parity */
+    /* binary: as it is */
+    const uint8_t bin[] = { 0x00, 0xFF, 0x80, 0x7F };
+    TEST_ASSERT_EQUAL_size_t(1, wale_msg_split(WALE_PROTO_BINARY, bin, sizeof bin, pdus, MAX_PDUS));
+    wale_msg_pdu b;
+    TEST_ASSERT_TRUE(wale_msg_parse(pdus[0], &b));
+    TEST_ASSERT_EQUAL_UINT8(WALE_PROTO_BINARY, b.proto);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(bin, b.data, sizeof bin);
+    /* refused: nothing, too long, not 7-bit, not a message protocol */
+    TEST_ASSERT_EQUAL_size_t(0, wale_msg_split(WALE_PROTO_TEXT, (const uint8_t *) t, 0, pdus, MAX_PDUS));
+    TEST_ASSERT_EQUAL_size_t(0, wale_msg_split(WALE_PROTO_TEXT, (const uint8_t *) t, strlen(t), pdus, AMD_PDUS - 1));
+    TEST_ASSERT_EQUAL_size_t(0, wale_msg_split(WALE_PROTO_TEXT, bin, sizeof bin, pdus, MAX_PDUS));
+    TEST_ASSERT_EQUAL_size_t(0, wale_msg_split(WALE_PROTO_LSU, bin, sizeof bin, pdus, MAX_PDUS));
+    /* a link setup PDU is not a message */
+    wale_lsu r = { .type = WALE_LSU_REQ, .caller = ADDR_A, .called = ADDR_B };
+    uint8_t lsu[WALE_PDU_OCTETS];
+    wale_lsu_pack(&r, lsu);
+    TEST_ASSERT_FALSE(wale_msg_parse(lsu, &b));
+    /* Msg_Hdr: Figure G-28's first octet, and back */
+    wale_msg_hdr h = { .sender = ADDR_A, .recipient = ADDR_B, .purpose = { 1, 2, 3, 4 } }, h2;
+    TEST_ASSERT_TRUE(wale_msg_hdr_pack(&h, lsu));
+    TEST_ASSERT_EQUAL_HEX8(MSG_HDR_OCTET0, lsu[0]);
+    TEST_ASSERT_TRUE(wale_crc_ok(lsu));
+    TEST_ASSERT_TRUE(wale_msg_hdr_parse(lsu, &h2));
+    TEST_ASSERT_EQUAL_UINT16(ADDR_A, h2.sender);
+    TEST_ASSERT_EQUAL_UINT16(ADDR_B, h2.recipient);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(h.purpose, h2.purpose, WALE_MSG_PURPOSE_OCTETS);
+    TEST_ASSERT_FALSE(wale_msg_hdr_parse(pdus[0], &h2));
+}
+
 static void test_addr_table(void)
 {
     char err[128];
@@ -161,18 +231,27 @@ struct station {
     wale_link *l;
     station *other;
     bool takes_calls;       /* accept() */
+    bool rings;             /* accept() asks: wale_link_answer answers */
     bool can_key;
     bool deaf;              /* hears nothing */
     /* the transmission on the air */
     bool tx;
     bool probe_out;
+    size_t delivered;       /* PDUs of it heard so far */
+    uint32_t lose;          /* PDUs (by index) the other station hears fail their CRC */
     int64_t tx_start, tx_end;
     wale_tx_opts opts;
     uint8_t pdus[MAX_PDUS][WALE_PDU_OCTETS];
     size_t n;
     unsigned transmissions;
     /* what happened */
-    unsigned calls, calls_answered, linked, ended, soundings, captured;
+    unsigned calls, calls_answered, calls_ringing, linked, ended, soundings, captured, messages, ringing;
+    char call_text[WALE_MSG_TEXT_MAX + 1];
+    char msg_text[WALE_MSG_TEXT_MAX + 1];
+    uint16_t msg_from, msg_to;
+    unsigned msg_lost;
+    int64_t ringing_at, idle_at;
+    wale_end last_end;
     wale_event last_linked;
     char last_ended[64];
     uint16_t sounding_from;
@@ -192,6 +271,7 @@ static bool st_transmit(const wale_tx_opts *o, const uint8_t (*pdus)[WALE_PDU_OC
     TEST_ASSERT_TRUE(n <= MAX_PDUS);
     s->tx = true;
     s->probe_out = false;
+    s->delivered = 0;
     s->opts = *o;
     memcpy(s->pdus, pdus, n * WALE_PDU_OCTETS);
     s->n = n;
@@ -202,12 +282,12 @@ static bool st_transmit(const wale_tx_opts *o, const uint8_t (*pdus)[WALE_PDU_OC
     return true;
 }
 
-static bool st_accept(uint16_t caller, uint8_t traffic, void *user)
+static wale_answer st_accept(uint16_t caller, uint8_t traffic, void *user)
 {
     (void) caller;
     (void) traffic;
     station *s = user;
-    return s->takes_calls;
+    return s->rings ? WALE_ANSWER_ASK : s->takes_calls ? WALE_ANSWER_YES : WALE_ANSWER_NO;
 }
 
 static void st_event(const wale_event *ev, void *user)
@@ -218,6 +298,15 @@ static void st_event(const wale_event *ev, void *user)
     case WALE_EV_CALL:
         s->calls++;
         s->calls_answered += ev->answered;
+        s->calls_ringing += ev->ringing;
+        snprintf(s->call_text, sizeof s->call_text, "%s", ev->text);
+        break;
+    case WALE_EV_MESSAGE:
+        s->messages++;
+        snprintf(s->msg_text, sizeof s->msg_text, "%s", ev->text);
+        s->msg_from = ev->peer;
+        s->msg_to = ev->to;
+        s->msg_lost = ev->lost;
         break;
     case WALE_EV_LINKED:
         s->linked++;
@@ -225,6 +314,7 @@ static void st_event(const wale_event *ev, void *user)
         break;
     case WALE_EV_ENDED:
         s->ended++;
+        s->last_end = ev->end;
         snprintf(s->last_ended, sizeof s->last_ended, "%s", ev->text);
         break;
     case WALE_EV_SOUNDING:
@@ -234,6 +324,13 @@ static void st_event(const wale_event *ev, void *user)
         break;
     case WALE_EV_STATE:
         s->captured += ev->state == WALE_CAPTURED;
+        if (ev->state == WALE_RINGING)
+        {
+            s->ringing++;
+            s->ringing_at = now;
+        }
+        if (ev->state == WALE_IDLE)
+            s->idle_at = now;
         break;
     default:
         break;
@@ -281,17 +378,26 @@ static void air(station *s)
             wale_link_rx(o->l, &p, now);
         }
     }
+    /* each PDU once its last symbol is on the air */
+    while (s->delivered < s->n
+           && now >= s->tx_start + (int64_t) (wale_tx_symbol_count(&s->opts, s->delivered + 1) * MS_PER_S
+                                              / WALE_SYMBOL_RATE))
+    {
+        size_t i = s->delivered++;
+        if (o->deaf)
+            continue;
+        wale_rx_event e = { .kind = WALE_RX_PDU, .snr_db = SNR_HEARD_DB, .waveform = s->opts.waveform,
+                            .more = s->n > 1, .index = (unsigned) i, .sample = s->transmissions,
+                            .crc_ok = !(s->lose >> i & 1u) };
+        memcpy(e.pdu, s->pdus[i], WALE_PDU_OCTETS);
+        if (!e.crc_ok)
+            memset(e.pdu, 0, WALE_PDU_OCTETS);
+        wale_link_rx(o->l, &e, now);
+    }
     if (now < s->tx_end)
         return;
     s->tx = false;
     wale_link_tx_done(s->l, now);
-    for (size_t i = 0; i < s->n && !o->deaf; i++)
-    {
-        wale_rx_event e = { .kind = WALE_RX_PDU, .snr_db = SNR_HEARD_DB, .waveform = s->opts.waveform,
-                            .more = s->n > 1, .index = (unsigned) i, .crc_ok = true };
-        memcpy(e.pdu, s->pdus[i], WALE_PDU_OCTETS);
-        wale_link_rx(o->l, &e, now);
-    }
 }
 
 static void run(int64_t ms)
@@ -308,8 +414,8 @@ static void run(int64_t ms)
 static void link_and_end(int waveform)
 {
     setup(waveform, waveform == WALE_WAVEFORM_DEEP ? WALE_WAVEFORM_FAST : WALE_WAVEFORM_DEEP);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, CAPTURE_MS, now));
-    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_UINT(1, sb.captured);
     TEST_ASSERT_EQUAL_UINT(1, sb.calls_answered);
@@ -349,7 +455,7 @@ static void test_link_fast(void) { link_and_end(WALE_WAVEFORM_FAST); }
 static void test_link_ended_by_called(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_VOICE, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_VOICE, NULL, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sb.l));
     TEST_ASSERT_TRUE(wale_link_terminate(sb.l, now));
@@ -363,7 +469,7 @@ static void test_not_answered(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
     sb.takes_calls = false;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_UINT(1, sb.calls);
     TEST_ASSERT_EQUAL_UINT(0, sb.calls_answered);
@@ -379,7 +485,7 @@ static void test_nobody_there(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
     sb.deaf = true;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_STRING("no response", sa.last_ended);
     TEST_ASSERT_EQUAL_UINT(0, sb.calls);
@@ -391,7 +497,7 @@ static void test_nobody_there(void)
 static void test_confirm_lost(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
     while (wale_link_state(sa.l) != WALE_WAITING)
         run(STEP_MS);
     sa.deaf = true;
@@ -409,7 +515,7 @@ static void test_confirm_lost(void)
 static void test_busy_channel(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
     run(WALE_T_LBT_MS / 2);
     wale_link_heard(sa.l, now);
     run(RUN_MS);
@@ -423,7 +529,7 @@ static void test_refused_key(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
     sa.can_key = false;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_STRING("the radio would not key", sa.last_ended);
     TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sa.l));
@@ -434,7 +540,7 @@ static void test_refused_key(void)
 static void test_call_for_another(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_OTHER, WALE_TRAFFIC_MERCURY, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_OTHER, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
     while (!sb.captured)
         run(STEP_MS);
     TEST_ASSERT_EQUAL_INT(WALE_CAPTURED, wale_link_state(sb.l));
@@ -472,6 +578,188 @@ static void test_sounding(void)
     teardown();
 }
 
+/* A call with AMD: its message after the request, read whole before the
+ * confirm, which waits for the transmission's end. */
+static void call_with_amd(int waveform)
+{
+    setup(waveform, waveform);
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, CAPTURE_MS, now));
+    while (!sa.tx)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_size_t(1 + AMD_PDUS, sa.n);
+    wale_lsu r;
+    TEST_ASSERT_TRUE(wale_lsu_parse(sa.pdus[0], &r));
+    TEST_ASSERT_TRUE(r.more);
+    int64_t call_end = sa.tx_end;
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sb.l));
+    TEST_ASSERT_EQUAL_UINT(1, sb.calls);
+    TEST_ASSERT_EQUAL_STRING(AMD_TEXT, sb.call_text);
+    TEST_ASSERT_EQUAL_UINT(1, sb.messages);
+    TEST_ASSERT_EQUAL_STRING(AMD_TEXT, sb.msg_text);
+    TEST_ASSERT_EQUAL_UINT16(ADDR_A, sb.msg_from);
+    TEST_ASSERT_EQUAL_UINT16(ADDR_B, sb.msg_to);
+    TEST_ASSERT_EQUAL_UINT(0, sb.msg_lost);
+    /* T_confirm from the end of the whole transmission */
+    TEST_ASSERT_TRUE(sb.tx_start >= call_end + WALE_T_TUNE_MS + WALE_T_HANDSHAKE_MS);
+    teardown();
+}
+
+static void test_call_amd_deep(void) { call_with_amd(WALE_WAVEFORM_DEEP); }
+static void test_call_amd_fast(void) { call_with_amd(WALE_WAVEFORM_FAST); }
+
+/* 2G's longest AMD fits a transmission; a message PDU lost shows as such. */
+static void test_call_amd_lost_pdu(void)
+{
+    char amd[LONGEST_AMD + 1];
+    for (int i = 0; i < LONGEST_AMD; i++)
+        amd[i] = (char) ('A' + i % LETTERS);
+    amd[LONGEST_AMD] = '\0';
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+    sa.lose = 1u << 2;          /* the second message PDU */
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, amd, CAPTURE_MS, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sb.l));
+    TEST_ASSERT_EQUAL_UINT(1, sb.msg_lost);
+    char want[LONGEST_AMD + 1];
+    memcpy(want, amd, sizeof want);
+    memset(want + WALE_MSG_OCTETS, WALE_TEXT_LOST, WALE_MSG_OCTETS);
+    TEST_ASSERT_EQUAL_STRING(want, sb.msg_text);
+    TEST_ASSERT_EQUAL_STRING(want, sb.call_text);
+    /* too long for a call, or not 7-bit: refused */
+    char too_long[WALE_CALL_MSG_MAX + 2];
+    memset(too_long, 'A', sizeof too_long - 1);
+    too_long[sizeof too_long - 1] = '\0';
+    TEST_ASSERT_TRUE(wale_link_terminate(sa.l, now));
+    run(RUN_MS);
+    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, too_long, CAPTURE_MS, now));
+    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, "\xC3\xA9", CAPTURE_MS, now));
+    teardown();
+}
+
+/* The last message PDU lost: the countdown said it was coming, so the call
+ * is answered once its slot has gone by. */
+static void test_call_amd_last_lost(void)
+{
+    setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
+    sa.lose = 1u << AMD_PDUS;
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, CAPTURE_MS, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_UINT(1, sb.msg_lost);
+    TEST_ASSERT_EQUAL_STRING_LEN(AMD_TEXT, sb.msg_text, (AMD_PDUS - 1) * WALE_MSG_OCTETS);
+    teardown();
+}
+
+/* A ringing call's window: how long the caller would still hear a confirm
+ * whole (wale_link.c's ring_window_ms). */
+static int64_t ring_window(int waveform)
+{
+    wale_tx_opts o = { .waveform = waveform, .tlc_blocks = TLC_BLOCKS };
+    int64_t conf = (int64_t) wale_tx_symbol_count(&o, 1) * MS_PER_S / WALE_SYMBOL_RATE;
+    return WALE_T_RESPONSE_MS + WALE_T_TUNE_MS - conf - WALE_ANSWER_MARGIN_MS;
+}
+
+/* Answered at the last moment of its window: the caller still links. */
+static void ring_and_accept(int waveform)
+{
+    setup(waveform, waveform);
+    sb.rings = true;
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, CAPTURE_MS, now));
+    while (wale_link_state(sb.l) != WALE_RINGING)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_UINT(1, sb.calls_ringing);
+    TEST_ASSERT_EQUAL_UINT(0, sb.calls_answered);
+    TEST_ASSERT_EQUAL_STRING(AMD_TEXT, sb.call_text);
+    TEST_ASSERT_EQUAL_UINT16(ADDR_A, wale_link_peer(sb.l));
+    TEST_ASSERT_FALSE(wale_link_answer(sa.l, true, now));      /* not ringing */
+    run(ring_window(waveform) - STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_RINGING, wale_link_state(sb.l));
+    TEST_ASSERT_TRUE(wale_link_answer(sb.l, true, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sb.l));
+    teardown();
+}
+
+static void test_ring_accept_deep(void) { ring_and_accept(WALE_WAVEFORM_DEEP); }
+static void test_ring_accept_fast(void) { ring_and_accept(WALE_WAVEFORM_FAST); }
+
+/* Refused: LSU_Term(REFUSED), and the caller gives up. */
+static void test_ring_reject(void)
+{
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+    sb.rings = true;
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_VOICE, NULL, CAPTURE_MS, now));
+    while (wale_link_state(sb.l) != WALE_RINGING)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_STRING("", sb.call_text);
+    TEST_ASSERT_TRUE(wale_link_answer(sb.l, false, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_UINT8(WALE_LSU_TERM, sb.last_sent_type);
+    wale_lsu t;
+    TEST_ASSERT_TRUE(wale_lsu_parse(sb.pdus[0], &t));
+    TEST_ASSERT_EQUAL_UINT8(WALE_REASON_REFUSED, t.code);
+    TEST_ASSERT_EQUAL_UINT16(ADDR_A, t.caller);
+    TEST_ASSERT_EQUAL_UINT16(ADDR_B, t.called);
+    TEST_ASSERT_EQUAL_INT(WALE_END_REFUSED, sa.last_end);
+    TEST_ASSERT_EQUAL_STRING("the station refused the call", sa.last_ended);
+    TEST_ASSERT_EQUAL_INT(WALE_END_REFUSED_BY_US, sb.last_end);
+    TEST_ASSERT_EQUAL_UINT(1, sa.transmissions);   /* no LSU_Term(NO_RESPONSE) of its own */
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+    TEST_ASSERT_EQUAL_UINT(0, sa.linked + sb.linked);
+    teardown();
+}
+
+/* Not answered: it stops ringing before the caller gives up, and an
+ * answer after is refused. */
+static void test_ring_timeout(void)
+{
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+    sb.rings = true;
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    while (wale_link_state(sb.l) != WALE_RINGING)
+        run(STEP_MS);
+    while (wale_link_state(sb.l) == WALE_RINGING)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_WAITING, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_INT(WALE_END_NOT_ANSWERED, sb.last_end);
+    TEST_ASSERT_INT64_WITHIN(STEP_MS, ring_window(WALE_WAVEFORM_FAST), sb.idle_at - sb.ringing_at);
+    TEST_ASSERT_FALSE(wale_link_answer(sb.l, true, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_STRING("no response", sa.last_ended);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+    teardown();
+}
+
+/* A stand-alone message (Msg_Hdr, G.5.6.2), heard from a third station. */
+static void test_message_standalone(void)
+{
+    setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
+    uint8_t pdus[MAX_PDUS][WALE_PDU_OCTETS];
+    wale_msg_hdr h = { .sender = ADDR_OTHER, .recipient = ADDR_B };
+    wale_msg_hdr_pack(&h, pdus[0]);
+    size_t n = 1 + wale_msg_split(WALE_PROTO_TEXT, (const uint8_t *) AMD_TEXT, strlen(AMD_TEXT), pdus + 1,
+                                  MAX_PDUS - 1);
+    for (size_t i = 0; i < n; i++)
+    {
+        wale_rx_event e = { .kind = WALE_RX_PDU, .waveform = WALE_WAVEFORM_DEEP, .more = true,
+                            .index = (unsigned) i, .sample = 1, .crc_ok = true, .snr_db = SNR_HEARD_DB };
+        memcpy(e.pdu, pdus[i], WALE_PDU_OCTETS);
+        wale_link_rx(sb.l, &e, now);
+        run(STEP_MS);
+    }
+    TEST_ASSERT_EQUAL_UINT(1, sb.messages);
+    TEST_ASSERT_EQUAL_STRING(AMD_TEXT, sb.msg_text);
+    TEST_ASSERT_EQUAL_UINT16(ADDR_OTHER, sb.msg_from);
+    TEST_ASSERT_EQUAL_UINT16(ADDR_B, sb.msg_to);
+    TEST_ASSERT_EQUAL_UINT(0, sb.calls);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+    teardown();
+}
+
 static void test_bad_config(void)
 {
     wale_link_ops ops = { 0 };
@@ -491,6 +779,7 @@ int main(void)
     RUN_TEST(test_pdu_round_trip);
     RUN_TEST(test_pdu_rejects);
     RUN_TEST(test_snr_field);
+    RUN_TEST(test_msg_pdus);
     RUN_TEST(test_addr_table);
     RUN_TEST(test_addr_table_errors);
     RUN_TEST(test_link_deep);
@@ -504,6 +793,15 @@ int main(void)
     RUN_TEST(test_call_for_another);
     RUN_TEST(test_probe_alone);
     RUN_TEST(test_sounding);
+    RUN_TEST(test_call_amd_deep);
+    RUN_TEST(test_call_amd_fast);
+    RUN_TEST(test_call_amd_lost_pdu);
+    RUN_TEST(test_call_amd_last_lost);
+    RUN_TEST(test_ring_accept_deep);
+    RUN_TEST(test_ring_accept_fast);
+    RUN_TEST(test_ring_reject);
+    RUN_TEST(test_ring_timeout);
+    RUN_TEST(test_message_standalone);
     RUN_TEST(test_bad_config);
     return UNITY_END();
 }

@@ -2761,7 +2761,10 @@ paths:
         MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `ale:wale_waveform`, to
         the station's 16-bit address from `ale:wale_address_file`; in scan mode it goes round the
         channel list. Its traffic type carries what `^D`, `handoff` and `voice_mode` ask for; the
-        rest of the AMD text is not sent.
+        rest of the AMD text goes after the LSU_Req as a 4G text message (Text_Msg PDUs, G.5.6),
+        8 characters a PDU (in Deep WALE, 1.28 s each). The station called reports it as 2G's:
+        the `call` event's text, and an `amd` event; a station that overhears it, as a `wale_pdu`
+        event naming the station it is for.
       x-hermes-role: operator
       requestBody:
         required: true
@@ -2792,7 +2795,10 @@ paths:
       operationId: acceptAle
       summary: Answer the call waiting for this station.
       description: |
-        The radio transmits the handshake's response.
+        The radio transmits the handshake's response. A 4G call waits (state `RINGING`) only as
+        long as its caller still waits for the confirm: `ale:wale_response_ms` and
+        `ale:wale_tune_ms` from the end of the call, less the confirm's air time (in Deep WALE
+        with the defaults, about 2.5 s; Fast, 3.7 s), or `ale:accept_timeout_s` if sooner.
       x-hermes-role: operator
       responses:
         "200":
@@ -2813,7 +2819,9 @@ paths:
       operationId: rejectAle
       summary: Refuse the call waiting for this station.
       description: |
-        The radio transmits a TWAS to the caller.
+        The radio transmits a TWAS to the caller; to a 4G caller, an LSU_Term whose reason is
+        radiod's vendor code 32 (REFUSED). Either way the caller ends the call and does not try
+        again.
       x-hermes-role: operator
       responses:
         "200":
@@ -4310,8 +4318,8 @@ components:
         mode: {type: string, enum: [monitor, listen, scan]}
         state:
           type: string
-          enum: [OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR, CAPTURED, LBT, WAITING, CONFIRMING, ANSWERING, TERMINATING]
-          description: "The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING."
+          enum: [OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR, CAPTURED, LBT, WAITING, RINGING, CONFIRMING, ANSWERING, TERMINATING]
+          description: "The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request and message awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), RINGING (a call for this station, waiting for `ale.accept` or `ale.reject`), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING."
         self: {type: string, maxLength: 15}
         peer: {type: [string, "null"], maxLength: 15, description: "Called, calling or linked."}
         frequency_hz: {type: integer, format: int64}
@@ -4340,7 +4348,7 @@ components:
           enum: [word, state, call, linked, terminated, amd, channel, sounding, wale_pdu]
           description: "`sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes (4G: its status, TIS or TWAS). `wale_pdu`: a 4G PDU heard, any station's: `peer` the station that sent it (an LSU_Term's caller, as either end sends it), `text` what it says."
         peer: {type: [string, "null"], maxLength: 15, description: "An address; a word's 3 characters."}
-        text: {type: [string, "null"], maxLength: 90, description: "AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls)."}
+        text: {type: [string, "null"], maxLength: 90, description: "AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls). A 4G AMD (a text message, a call's or stand-alone) shows `~` for each character lost to a PDU that failed its check."}
         frequency_hz: {type: [integer, "null"], format: int64}
         receiver: {type: [string, "null"], enum: [stock, combining, null], description: A word's receiver.}
         combined: {type: [integer, "null"], description: Words the combining receiver summed.}
@@ -4369,7 +4377,7 @@ components:
       additionalProperties: false
       properties:
         to: {type: string, minLength: 1, maxLength: 15, pattern: "^[A-Z0-9@?]+$"}
-        amd: {type: string, maxLength: 90, description: "The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link."}
+        amd: {type: string, maxLength: 90, description: "The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message."}
         handoff:
           type: string
           enum: [data, voice]

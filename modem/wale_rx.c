@@ -199,6 +199,7 @@ struct wale_rx {
     bool more;
     unsigned counter;
     unsigned pdu_index;
+    unsigned msg_left;             /* message PDUs still to come, by the last one's countdown */
     float complex rake[RAKE_TAPS];
     double noise;                  /* per complex symbol sample */
     double snr_db;
@@ -556,6 +557,7 @@ static bool start_transmission(wale_rx *rx, uint64_t t, int b)
         return false;
     rx->phase0 = ph0;
     rx->pdu_index = 0;
+    rx->msg_left = 0;
     wale_deep_scrambler_reset(&rx->dscr);
     return true;
 }
@@ -914,16 +916,30 @@ static void run(wale_rx *rx)
             emit(rx, &ev);
             /* The preamble's M says more PDUs follow, but not how many. A
              * link setup PDU says it itself, in its own M bit (wale_pdu.h);
-             * other PDUs are read until one fails its CRC (the slot after
-             * the last). The search goes on from where the next slot
+             * a message PDU, in its countdown, so a message PDU that fails
+             * its CRC is stepped over while the last one read says more
+             * come. Other PDUs are read until one fails its CRC (the slot
+             * after the last). The search goes on from where the next slot
              * starts, so a transmission right after is not missed. */
-            bool last = !rx->more;
+            bool last = !rx->more, go_on;
             if (ev.crc_ok)
             {
-                rx->pdu_index++;
-                if (ev.pdu[0] >> WALE_PDU_PROTO_SHIFT == WALE_PROTO_LSU && !(ev.pdu[0] & WALE_PDU_M_BIT))
+                const unsigned proto = ev.pdu[0] >> WALE_PDU_PROTO_SHIFT;
+                go_on = true;
+                rx->msg_left = 0;
+                if (proto == WALE_PROTO_LSU && !(ev.pdu[0] & WALE_PDU_M_BIT))
                     last = true;
+                else if (proto == WALE_PROTO_TEXT || proto == WALE_PROTO_BINARY)
+                {
+                    wale_msg_pdu m;
+                    wale_msg_parse(ev.pdu, &m);
+                    rx->msg_left = m.countdown;
+                }
             }
+            else if ((go_on = rx->msg_left > 0))
+                rx->msg_left--;
+            if (go_on)
+                rx->pdu_index++;
             if (!ev.crc_ok && rx->pdu_index == 0)
             {
                 /* nothing of it read: the detection may have been early, on
@@ -931,7 +947,7 @@ static void run(wale_rx *rx)
                 rx->scan = rx->resume;
                 rx->st = ST_SEARCH;
             }
-            else if (last || !ev.crc_ok || rx->pdu_index >= WALE_TX_MAX_PDUS)
+            else if (last || !go_on || rx->pdu_index >= WALE_TX_MAX_PDUS)
             {
                 rx->scan = (rx->t0 + (uint64_t) slot_start(rx, rx->pdu_index) * SPS) & ~(uint64_t) 1;
                 rx->st = ST_SEARCH;

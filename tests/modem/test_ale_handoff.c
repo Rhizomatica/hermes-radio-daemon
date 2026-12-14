@@ -32,6 +32,24 @@ static void test_data_token_is_a_whole_word(void)
     TEST_ASSERT_FALSE(ale_amd_has_token(NULL, ALE_TOKEN_DATA));
 }
 
+/* A 4G call's text: the AMD without the tokens its traffic type carries. */
+#define SHORT_OUT 6
+#define AMD_OUT   96      /* an AMD (90) and room */
+static void test_amd_without_handoff(void)
+{
+    char out[AMD_OUT];
+    ale_amd_without_handoff("^D", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("", out);
+    ale_amd_without_handoff("  ^D  HELLO   THERE ^V:RADE ^Q:2 ", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("HELLO THERE ^Q:2", out);
+    ale_amd_without_handoff("^DX ^V:SSB", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("^DX", out);
+    ale_amd_without_handoff(NULL, out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("", out);
+    ale_amd_without_handoff("HELLO THERE", out, SHORT_OUT);
+    TEST_ASSERT_EQUAL_STRING("HELLO", out);
+}
+
 static void test_answer_list(void)
 {
     const char *list = "B0AA, B0AB,b0ac  B0ADX";
@@ -156,6 +174,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_data_token_is_a_whole_word);
+    RUN_TEST(test_amd_without_handoff);
     RUN_TEST(test_answer_list);
     RUN_TEST(test_no_session_ends_at_the_start_timeout);
     RUN_TEST(test_a_session_runs_then_ends_when_quiet);

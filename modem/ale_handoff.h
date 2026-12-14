@@ -42,6 +42,12 @@ int ale_amd_voice(const char *amd);
 /* Whether the AMD text holds token as one of its words (space separated). */
 bool ale_amd_has_token(const char *amd, const char *token);
 
+/* The AMD text without its hand-off tokens (ALE_TOKEN_DATA and the
+ * ALE_TOKEN_VOICE words), the rest's words one space apart, into out (len
+ * bytes, NUL-terminated, truncated to fit). A 4G call says what the
+ * tokens say in its traffic type, and sends only the rest. */
+void ale_amd_without_handoff(const char *amd, char *out, size_t len);
+
 /* Whether addr is in list (addresses separated by commas or spaces), case
  * ignored.  ALE gives some addresses by their first word only, so a
  * first word (ALE_ADDRESS_WORD characters) also matches an address it

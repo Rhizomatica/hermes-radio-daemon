@@ -3730,14 +3730,17 @@ With `generation` 4g (or none, and `ale:generation = 4g`) the call is 4G ALE (WA
 MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `ale:wale_waveform`, to
 the station's 16-bit address from `ale:wale_address_file`; in scan mode it goes round the
 channel list. Its traffic type carries what `^D`, `handoff` and `voice_mode` ask for; the
-rest of the AMD text is not sent.
+rest of the AMD text goes after the LSU_Req as a 4G text message (Text_Msg PDUs, G.5.6),
+8 characters a PDU (in Deep WALE, 1.28 s each). The station called reports it as 2G's:
+the `call` event's text, and an `amd` event; a station that overhears it, as a `wale_pdu`
+event naming the station it is for.
 
 **Request body** (`application/json`, required): [AleCallArgs](#schema-alecallargs)
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `to` | string | yes | min length 1; max length 15; pattern `^[A-Z0-9@?]+$` |
-| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link; max length 90 |
+| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message; max length 90 |
 | `handoff` | one of `data`, `voice` |  | What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer` |
 | `voice_mode` | one of `ssb`, `rade` |  | With handoff voice: SSB (the default) or RADEv2 |
 | `generation` | [AleGeneration](#schema-alegeneration) |  | 2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G) |
@@ -3771,7 +3774,10 @@ curl -sS -X POST "$BASE/ale/call" \
 - Role: **operator**
 - Status: **implemented**
 
-The radio transmits the handshake's response.
+The radio transmits the handshake's response. A 4G call waits (state `RINGING`) only as
+long as its caller still waits for the confirm: `ale:wale_response_ms` and
+`ale:wale_tune_ms` from the end of the call, less the confirm's air time (in Deep WALE
+with the defaults, about 2.5 s; Fast, 3.7 s), or `ale:accept_timeout_s` if sooner.
 
 **Responses**
 
@@ -3797,7 +3803,9 @@ curl -sS -X POST "$BASE/ale/accept" \
 - Role: **operator**
 - Status: **implemented**
 
-The radio transmits a TWAS to the caller.
+The radio transmits a TWAS to the caller; to a 4G caller, an LSU_Term whose reason is
+radiod's vendor code 32 (REFUSED). Either way the caller ends the call and does not try
+again.
 
 **Responses**
 
@@ -3893,7 +3901,7 @@ Every object the API sends or accepts. Field types link to other schemas.
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `to` | string | yes | min length 1; max length 15; pattern `^[A-Z0-9@?]+$` |
-| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link; max length 90 |
+| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message; max length 90 |
 | `handoff` | one of `data`, `voice` |  | What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer` |
 | `voice_mode` | one of `ssb`, `rade` |  | With handoff voice: SSB (the default) or RADEv2 |
 | `generation` | [AleGeneration](#schema-alegeneration) |  | 2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G) |
@@ -3907,7 +3915,7 @@ Every object the API sends or accepts. Field types link to other schemas.
 | `at` | [Timestamp](#schema-timestamp) | yes | ISO 8601, UTC |
 | `kind` | one of `word`, `state`, `call`, `linked`, `terminated`, `amd`, `channel`, `sounding`, `wale_pdu` | yes | `sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes (4G: its status, TIS or TWAS). `wale_pdu`: a 4G PDU heard, any station's: `peer` the station that sent it (an LSU_Term's caller, as either end sends it), `text` what it says |
 | `peer` | string or null |  | An address; a word's 3 characters; max length 15 |
-| `text` | string or null |  | AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls); max length 90 |
+| `text` | string or null |  | AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls). A 4G AMD (a text message, a call's or stand-alone) shows `~` for each character lost to a PDU that failed its check; max length 90 |
 | `frequency_hz` | integer or null (int64) |  |  |
 | `receiver` | one of `stock`, `combining`, `None` |  | A word's receiver |
 | `combined` | integer or null |  | Words the combining receiver summed |
@@ -3944,7 +3952,7 @@ Type: one of `2g`, `4g`
 | --- | --- | --- | --- |
 | `running` | boolean | yes | ALE is built in and `ale:enable_ale` is on |
 | `mode` | one of `monitor`, `listen`, `scan` | yes |  |
-| `state` | one of `False`, `IDLE`, `SCANNING`, `CALLING`, `HANDSHAKE`, `LINKED`, `SOUNDING`, `ERROR`, `CAPTURED`, `LBT`, `WAITING`, `CONFIRMING`, `ANSWERING`, `TERMINATING` | yes | The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING |
+| `state` | one of `False`, `IDLE`, `SCANNING`, `CALLING`, `HANDSHAKE`, `LINKED`, `SOUNDING`, `ERROR`, `CAPTURED`, `LBT`, `WAITING`, `RINGING`, `CONFIRMING`, `ANSWERING`, `TERMINATING` | yes | The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request and message awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), RINGING (a call for this station, waiting for `ale.accept` or `ale.reject`), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING |
 | `self` | string |  | max length 15 |
 | `peer` | string or null |  | Called, calling or linked; max length 15 |
 | `frequency_hz` | integer (int64) |  |  |
