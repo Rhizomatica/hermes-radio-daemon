@@ -20,8 +20,8 @@ That runs every handler against an in-memory radio stub.
 
 ## The whole daemon (Debian 13)
 ```bash
-sudo tests/ci/install-deps.sh      # what CI installs: adds the HERMES APT repo (csdr),
-                                   # builds libspecbleach + mbelib-neo into /usr/local
+sudo tests/ci/install-deps.sh      # what CI installs: adds the HERMES APT repo (csdr,
+                                   # libdatachannel, mbelib-neo), builds libspecbleach into /usr
 make                               # links the Go layer into radio_daemon
 make go-test test integration-test # Go, C, and the real daemon on Hamlib's dummy rig
 ```
