@@ -649,8 +649,10 @@ PDUs, so a call is at most 13 (the transmitter's limit is 16): in Deep WALE 1.28
   once nothing more has been heard for a PDU's air time and 0.5 s, which is early for a message of
   more than two PDUs (the caller is still sending, misses the confirm, and tries again).
 - **Reported as 2G's:** the `call` event's text is the AMD, and an `amd` event carries it too. Any
-  station's message heard is reported, a call's or one sent stand-alone after a Msg_Hdr (G.5.6.2);
-  a binary message as a `wale_pdu` event with its length.
+  station's message heard is reported, a call's or one sent stand-alone after a Msg_Hdr (G.5.6.2):
+  as an `amd` event when it is for this station (or its recipient is unknown); one for another
+  station as a `wale_pdu` event naming it ("a text message to B0AH: ...", cut to the event's 90
+  characters); a binary message as a `wale_pdu` event with its length.
 
 **Answering by hand:** without `ale:auto_respond`, and from a caller not in `ale:answer`, a 4G call
 rings (state RINGING) until `ale.accept` or `ale.reject`, as a 2G call waits for them. A 4G caller

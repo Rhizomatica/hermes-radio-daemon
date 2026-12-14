@@ -1084,6 +1084,17 @@ static void on_wale_event(const wale_event *ev, void *user)
             HLOGI(LOG_C, "4G from %s: %s", peer, r.text);
             break;
         }
+        if (ev->to && ev->to != s_wself)
+        {
+            /* overheard: another station's AMD is a 4G PDU event naming it
+             * (its text cut to the event's size; the log has it whole) */
+            r.kind = ALE_LINK_EV_WALE;
+            snprintf(r.text, sizeof(r.text), "a text message to %s: %s", to, ev->text);
+            push_event(&r);
+            HLOGI(LOG_C, "4G heard a message from %s to %s: %s%s", peer, to, ev->text,
+                  ev->lost ? " (PDUs lost: ~)" : "");
+            break;
+        }
         r.kind = ALE_EV_AMD;
         snprintf(r.text, sizeof(r.text), "%.*s", ALE_AMD_MAX, ev->text);
         push_event(&r);
