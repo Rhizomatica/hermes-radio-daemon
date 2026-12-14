@@ -11,7 +11,9 @@
  *
  * Receiving: each valid beacon goes into the digital-message log (mode
  * BEACON) and becomes its callsign's last-known position, kept in
- * <main:state_dir>/beacon-stations.tsv across restarts.  Beacons also
+ * <main:state_dir>/beacon-stations.tsv across restarts.  A Mercury gateway
+ * beacon (layout 2) has no position: it goes into a table of its own, the
+ * gateways heard, kept in <main:state_dir>/beacon-gateways.tsv.  Beacons also
  * arrive over UUCP or NNCP (an SOS sent to main:sos_recipients): the
  * dec_beacon handler drops each in BEACON_DROP_DIR, and the beacon thread
  * takes them from there as if heard on the air.
@@ -32,6 +34,7 @@
 #include "radiod_api.h"
 
 #define BEACON_STATIONS_MAX 256
+#define BEACON_GATEWAYS_MAX 128
 
 /* beacon_build_frame and beacon_build_now: no callsign, or no position to
  * send (neither a GPS fix nor a fixed position). Apart from the codec's
@@ -70,6 +73,19 @@ typedef struct {
     int      altitude_m;
     double   heard_at;              /* unix seconds */
 } beacon_station;
+
+/* A gateway heard by its gateway beacons (layout 2).  Each beacon names one
+ * service, and a gateway offering several sends them in turn, so services
+ * collects every code heard from the callsign (bit c for code c, 1..63);
+ * the rest is its last beacon's. */
+typedef struct {
+    char     callsign[BEACON_CALL_MAX + 1];
+    uint32_t frequency_hz;          /* 0 = unknown */
+    char     grid[5];               /* "" = none */
+    int      bandwidth_hz;          /* 0 = unknown */
+    uint64_t services;
+    double   heard_at;              /* unix seconds */
+} beacon_gateway_heard;
 
 /* The receiver, started by radiod whether or not the broadcast plane runs:
  * it loads the stations heard before and keeps their table saved, sets the
@@ -127,6 +143,9 @@ int  beacon_drop_scan(const char *dir, int max);
 /* The stations heard, newest first; returns how many (up to max). */
 int  beacon_stations(beacon_station *out, int max);
 
+/* The gateways heard, newest first; returns how many (up to max). */
+int  beacon_gateways(beacon_gateway_heard *out, int max);
+
 /* Exposed for tests. */
 beacon_position beacon_pick_position(const radiod_api_gps_fix *gps, const beacon_config *cfg);
 int  beacon_build_frame(const beacon_config *cfg, const beacon_position *pos, int emergency,
@@ -136,5 +155,9 @@ void beacon_stations_reset(void);
 bool beacon_stations_save(const char *path);
 bool beacon_stations_load(const char *path);
 void beacon_heard(const beacon *b, double at);
+void beacon_gateways_reset(void);
+bool beacon_gateways_save(const char *path);
+bool beacon_gateways_load(const char *path);
+void beacon_gateway_heard_add(const beacon_gateway *g, double at);
 
 #endif /* BEACON_TX_H */

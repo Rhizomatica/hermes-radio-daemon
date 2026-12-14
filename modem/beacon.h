@@ -23,10 +23,12 @@
 
 #define BEACON_LAYOUT_COMPACT 0
 #define BEACON_LAYOUT_FULL    1
+#define BEACON_LAYOUT_GATEWAY 2     /* Mercury's gateway beacon: not a position */
 #define BEACON_EXT_ESCAPE     31    /* a later one-frame type, named in byte 1 */
 
 #define BEACON_COMPACT_BYTES  14
 #define BEACON_FULL_BYTES     26
+#define BEACON_GATEWAY_BYTES  14
 
 #define BEACON_CALL_MAX       9     /* characters, SSID included */
 
@@ -87,6 +89,28 @@ typedef struct {
     uint8_t  speed_kmh;    /* BEACON_SPEED_UNKNOWN if unknown */
     uint8_t  course;       /* 360/256 degrees from true north */
 } beacon;
+
+/* Mercury's gateway beacon (layout 2, docs/BEACON-FORMAT.md §2): a gateway
+ * says it listens for calls.  No position: a grid square at most. */
+#define BEACON_SERVICE_NONE   0     /* the service code: 0 = not said */
+#define BEACON_SERVICE_MAX    63
+
+typedef struct {
+    char     callsign[BEACON_CALL_MAX + 1];
+    uint32_t frequency_hz;   /* the dial frequency it listens on; 0 = unknown */
+    char     grid[5];        /* 4 characters, "" = none */
+    int      bandwidth_hz;   /* 500, 2300, 2750; 0 = unknown */
+    uint8_t  service;        /* a code of the §2 table, 0..63; 0 = not said */
+} beacon_gateway;
+
+/* Parse a gateway beacon.  Trailing bytes are ignored.  Returns 0, or
+ * BEACON_E_NOT_BEACON, BEACON_E_LAYOUT (another layout), BEACON_E_SHORT,
+ * BEACON_E_CALLSIGN or BEACON_E_RANGE (a grid out of range). */
+int beacon_gateway_decode(const uint8_t *frame, size_t len, beacon_gateway *out);
+
+/* The §2 table's name of a service code ("rms"), or NULL for 0 and for a
+ * code this version has no name for. */
+const char *beacon_service_name(uint8_t code);
 
 /* True when the frame's header byte says it is a beacon. */
 bool beacon_is_beacon(const uint8_t *frame, size_t len);

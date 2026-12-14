@@ -937,6 +937,25 @@ int radiod_api_beacon_stations(radiod_api_beacon_station *out, int max)
     return n;
 }
 
+int radiod_api_beacon_gateways(radiod_api_beacon_gateway *out, int max)
+{
+    if (!out || max <= 0)
+        return 0;
+    beacon_gateway_heard gw[BEACON_GATEWAYS_MAX];
+    int n = beacon_gateways(gw, max < BEACON_GATEWAYS_MAX ? max : BEACON_GATEWAYS_MAX);
+    for (int i = 0; i < n; i++)
+    {
+        memset(&out[i], 0, sizeof out[i]);
+        snprintf(out[i].callsign, sizeof out[i].callsign, "%.15s", gw[i].callsign);
+        out[i].frequency_hz = gw[i].frequency_hz;
+        snprintf(out[i].grid, sizeof out[i].grid, "%s", gw[i].grid);
+        out[i].bandwidth_hz = gw[i].bandwidth_hz;
+        out[i].services = gw[i].services;
+        out[i].heard_at = gw[i].heard_at;
+    }
+    return n;
+}
+
 int radiod_api_transport_get(radiod_api_transport *out)
 {
     if (!out || !s_radio)
