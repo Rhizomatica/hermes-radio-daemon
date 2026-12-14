@@ -766,7 +766,7 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     s = iniparser_getstring(ini, "main:webrtc_bind_address", "");
     snprintf(radio_h->webrtc_bind_address, sizeof(radio_h->webrtc_bind_address), "%s", s);
 
-    b = iniparser_getboolean(ini, "main:enable_mercury", 0);
+    b = iniparser_getboolean(ini, "main:enable_mercury", MERCURY_ENABLE_DEFAULT);
     radio_h->enable_mercury = (bool) b;
 
     radio_h->enable_ale = (bool) iniparser_getboolean(ini, "ale:enable_ale", 0);
@@ -825,9 +825,9 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
                                                 ? i : ALE_WALE_RESPONSE_MS_DEFAULT);
     i = iniparser_getint(ini, "ale:wale_tune_ms", ALE_WALE_TUNE_MS_DEFAULT);
     radio_h->ale_wale_tune_ms = (uint32_t) (i >= 0 && i <= ALE_WALE_TUNE_MS_MAX ? i : ALE_WALE_TUNE_MS_DEFAULT);
-    s = iniparser_getstring(ini, "main:mercury_config", "/etc/mercury/mercury.ini");
+    s = iniparser_getstring(ini, "main:mercury_config", MERCURY_CONFIG_DEFAULT);
     snprintf(radio_h->mercury_config, sizeof(radio_h->mercury_config), "%s", s);
-    s = iniparser_getstring(ini, "main:mercury_args", "");
+    s = iniparser_getstring(ini, "main:mercury_args", MERCURY_ARGS_DEFAULT);
     snprintf(radio_h->mercury_args, sizeof(radio_h->mercury_args), "%s", s);
 
     radio_h->broadcast_enable = iniparser_getboolean(ini, "main:broadcast_enable", 0) != 0;

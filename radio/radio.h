@@ -623,6 +623,15 @@ typedef struct {
      * in-process on modem_audio, with main:mercury_config as its mercury.ini
      * and main:mercury_args as extra command-line options. */
     _Atomic bool enable_mercury;
+#define MERCURY_ENABLE_DEFAULT false
+/* The mercury.ini every HERMES Mercury reads, linked in or as its own
+ * process (the installer's modem.service passes the same -C): named, so a
+ * stray mercury.ini in a working directory cannot take its place. */
+#define MERCURY_CONFIG_DEFAULT "/etc/mercury/mercury.ini"
+/* No extra options. Not -v either: Mercury's debug output is for a
+ * debugging session, not a station's journal. */
+#define MERCURY_ARGS_DEFAULT ""
+
     /* The ALE 2G receiver (modem/ale_link.c): ale:enable_ale listens on
      * modem_audio; ale:stock_receiver runs PC-ALE's per-word receiver,
      * ale:combine the combining one at each K listed (ALE_COMBINE_MAX). */
