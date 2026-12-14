@@ -901,7 +901,7 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     radio_h->caller_busy_hold_s = (uint32_t) (i >= 0 && i <= CALLER_INTERVAL_S_MAX
                                               ? i : CALLER_BUSY_HOLD_S_DEFAULT);
 
-    s = iniparser_getstring(ini, "main:log_level", "info");
+    s = iniparser_getstring(ini, "main:log_level", RADIOD_LOG_LEVEL_DEFAULT);
     snprintf(radio_h->log_level, sizeof(radio_h->log_level), "%s", s);
     s = iniparser_getstring(ini, "main:log_component_levels", "");
     snprintf(radio_h->log_component_levels, sizeof(radio_h->log_component_levels), "%s", s);

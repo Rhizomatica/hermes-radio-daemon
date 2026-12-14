@@ -628,8 +628,8 @@ typedef struct {
  * process (the installer's modem.service passes the same -C): named, so a
  * stray mercury.ini in a working directory cannot take its place. */
 #define MERCURY_CONFIG_DEFAULT "/etc/mercury/mercury.ini"
-/* No extra options. Not -v either: Mercury's debug output is for a
- * debugging session, not a station's journal. */
+/* No extra options: Mercury in radiod logs at main:log_level, which keeps
+ * its timing lines by default (RADIOD_LOG_LEVEL_DEFAULT). */
 #define MERCURY_ARGS_DEFAULT ""
 
     /* The ALE 2G receiver (modem/ale_link.c): ale:enable_ale listens on
@@ -754,6 +754,11 @@ typedef struct {
      * ("" for none), main:log_jsonl for the file's format and main:log_utc
      * for UTC timestamps. */
     char log_level[16];
+/* timing: info and above, and the timing lines under info, which radiod
+ * itself does not write; Mercury in radiod does, its transfer summaries
+ * ("[TMG] [arq-timing] disconnect reason=... tx_bytes=... rx_bytes=...")
+ * that judge every on-air transfer. */
+#define RADIOD_LOG_LEVEL_DEFAULT "timing"
     char log_component_levels[256];
     char log_file[256];
     bool log_jsonl;
