@@ -1827,10 +1827,17 @@ static int hl_set_level(radio *radio_h, const char *name, double value)
         if (p < radio_h->profiles_count)
         {
             if (level == RIG_LEVEL_RFPOWER)
+            {
                 radio_h->profiles[p].power_level_percentage =
                     (uint16_t) lrint(value * 100.0);
+                cfg_save_profile_u32(radio_h, p, "power_level_percentage",
+                                     radio_h->profiles[p].power_level_percentage);
+            }
             else if (level == RIG_LEVEL_AF)
+            {
                 radio_h->profiles[p].speaker_level = (uint32_t) lrint(value * 100.0);
+                cfg_save_profile_u32(radio_h, p, "speaker_level", radio_h->profiles[p].speaker_level);
+            }
         }
     }
 
@@ -2338,7 +2345,10 @@ static int hl_set_width(radio *radio_h, uint32_t hz)
     {
         uint32_t p = radio_h->profile_active_idx;
         if (p < radio_h->profiles_count)
+        {
             radio_h->profiles[p].filter_width = hz;
+            cfg_save_profile_u32(radio_h, p, "filter_width", hz);
+        }
     }
 
     return hl_rc(ret);

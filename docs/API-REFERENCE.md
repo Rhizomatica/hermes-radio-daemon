@@ -2392,6 +2392,9 @@ curl -sS -X GET "$BASE/radio/digi" \
 - Role: **operator**
 - Status: **implemented**
 
+Applied at the next over, and saved to radiod's configuration within seconds, so a
+restart keeps them.
+
 **Request body** (`application/json`, required): [DigiSettings](#schema-digisettings)
 
 | Field | Type | Required | Notes |

@@ -315,7 +315,7 @@ int radiod_api_set_filter_width(uint32_t p, uint32_t hz)
             return RADIOD_API_ENOTSUP;
     }
     s_radio->profiles[p].filter_width = hz;
-    s_radio->cfg_user_dirty = true;
+    cfg_save_profile_u32(s_radio, p, "filter_width", hz);
     return RADIOD_API_OK;
 }
 
@@ -587,20 +587,7 @@ int radiod_api_digi_set(const char *key, long v)
 {
     if (!s_radio || !key)
         return RADIOD_API_ENOENT;
-    if (!cfg_digi_param_valid(key, v))
-        return RADIOD_API_EINVAL;
-    radio *r = s_radio;
-    if      (!strcmp(key, "cw_wpm"))        r->cw_wpm        = (uint16_t) v;
-    else if (!strcmp(key, "cw_pitch"))      r->cw_pitch      = (uint16_t) v;
-    else if (!strcmp(key, "rtty_baud"))     r->rtty_baud     = (uint16_t) v;
-    else if (!strcmp(key, "rtty_mark"))     r->rtty_mark     = (uint16_t) v;
-    else if (!strcmp(key, "rtty_shift"))    r->rtty_shift    = (uint16_t) v;
-    else if (!strcmp(key, "dstar_verbose")) r->dstar_verbose = (uint16_t) v;
-    else if (!strcmp(key, "dstar_denoise")) r->dstar_denoise = (uint16_t) v;
-    else if (!strcmp(key, "dstar_encrypt")) r->dstar_encrypt = (uint16_t) (v != 0);
-    else if (!strcmp(key, "rade_encrypt"))  r->rade_encrypt  = (uint16_t) (v != 0);
-    else return RADIOD_API_EINVAL;
-    return RADIOD_API_OK;
+    return cfg_digi_param_set(s_radio, key, v) ? RADIOD_API_OK : RADIOD_API_EINVAL;
 }
 
 int radiod_api_set_voice_codec(const char *name)
