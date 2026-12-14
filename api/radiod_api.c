@@ -1227,30 +1227,49 @@ static int ale_generation_of(const char *g)
         return ALE_GENERATION_4G;
     return -1;
 }
+
+/* "deep", "fast", or none (ale:wale_waveform): ALE_WALE_*; *ok false if
+ * not one of them */
+static int ale_waveform_of(const char *w, bool *ok)
+{
+    *ok = true;
+    if (!w || !*w)
+        return ALE_WALE_CONFIGURED;
+    if (!strcasecmp(w, "deep"))
+        return ALE_WALE_DEEP;
+    if (!strcasecmp(w, "fast"))
+        return ALE_WALE_FAST;
+    *ok = false;
+    return ALE_WALE_CONFIGURED;
+}
 #endif
 
-int radiod_api_ale_sound(bool twas, const char *generation)
+int radiod_api_ale_sound(bool twas, const char *generation, const char *waveform)
 {
 #ifdef HAVE_ALE
+    bool ok;
     int g = ale_generation_of(generation);
-    if (g < 0)
+    int w = ale_waveform_of(waveform, &ok);
+    if (g < 0 || !ok)
         return RADIOD_API_EINVAL;
-    return ale_rc(ale_link_sound(twas, (uint8_t) g));
+    return ale_rc(ale_link_sound(twas, (uint8_t) g, w));
 #else
-    (void) twas; (void) generation;
+    (void) twas; (void) generation; (void) waveform;
     return RADIOD_API_ENOTSUP;
 #endif
 }
 
-int radiod_api_ale_call(const char *to, const char *amd, const char *generation)
+int radiod_api_ale_call(const char *to, const char *amd, const char *generation, const char *waveform)
 {
 #ifdef HAVE_ALE
+    bool ok;
     int g = ale_generation_of(generation);
-    if (g < 0)
+    int w = ale_waveform_of(waveform, &ok);
+    if (g < 0 || !ok)
         return RADIOD_API_EINVAL;
-    return ale_rc(ale_link_call(to, amd, (uint8_t) g));
+    return ale_rc(ale_link_call(to, amd, (uint8_t) g, w));
 #else
-    (void) to; (void) amd; (void) generation;
+    (void) to; (void) amd; (void) generation; (void) waveform;
     return RADIOD_API_ENOTSUP;
 #endif
 }

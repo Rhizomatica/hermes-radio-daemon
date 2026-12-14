@@ -414,8 +414,8 @@ static void run(int64_t ms)
 static void link_and_end(int waveform)
 {
     setup(waveform, waveform == WALE_WAVEFORM_DEEP ? WALE_WAVEFORM_FAST : WALE_WAVEFORM_DEEP);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
-    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
+    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_UINT(1, sb.captured);
     TEST_ASSERT_EQUAL_UINT(1, sb.calls_answered);
@@ -455,7 +455,7 @@ static void test_link_fast(void) { link_and_end(WALE_WAVEFORM_FAST); }
 static void test_link_ended_by_called(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_VOICE, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_VOICE, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sb.l));
     TEST_ASSERT_TRUE(wale_link_terminate(sb.l, now));
@@ -469,7 +469,7 @@ static void test_not_answered(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
     sb.takes_calls = false;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_UINT(1, sb.calls);
     TEST_ASSERT_EQUAL_UINT(0, sb.calls_answered);
@@ -485,7 +485,7 @@ static void test_nobody_there(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
     sb.deaf = true;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_STRING("no response", sa.last_ended);
     TEST_ASSERT_EQUAL_UINT(0, sb.calls);
@@ -497,7 +497,7 @@ static void test_nobody_there(void)
 static void test_confirm_lost(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     while (wale_link_state(sa.l) != WALE_WAITING)
         run(STEP_MS);
     sa.deaf = true;
@@ -515,7 +515,7 @@ static void test_confirm_lost(void)
 static void test_busy_channel(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(WALE_T_LBT_MS / 2);
     wale_link_heard(sa.l, now);
     run(RUN_MS);
@@ -529,7 +529,7 @@ static void test_refused_key(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
     sa.can_key = false;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_STRING("the radio would not key", sa.last_ended);
     TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sa.l));
@@ -540,7 +540,7 @@ static void test_refused_key(void)
 static void test_call_for_another(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_OTHER, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_OTHER, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     while (!sb.captured)
         run(STEP_MS);
     TEST_ASSERT_EQUAL_INT(WALE_CAPTURED, wale_link_state(sb.l));
@@ -567,7 +567,7 @@ static void test_probe_alone(void)
 static void test_sounding(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
-    TEST_ASSERT_TRUE(wale_link_sound(sa.l, WALE_STATUS_NO_CALLS, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_sound(sa.l, WALE_STATUS_NO_CALLS, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_UINT(1, sb.soundings);
     TEST_ASSERT_EQUAL_UINT16(ADDR_A, sb.sounding_from);
@@ -578,12 +578,41 @@ static void test_sounding(void)
     teardown();
 }
 
+/* A call or a sounding in the waveform the operator asked for, not the
+ * station's own; the answer follows the call's; a waveform that is neither
+ * is refused. */
+static void test_waveform_per_call(void)
+{
+    setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
+    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_WAVEFORM_FAST + 1, CAPTURE_MS, now));
+    TEST_ASSERT_FALSE(wale_link_sound(sa.l, WALE_STATUS_NORMAL, WALE_WAVEFORM_FAST + 1, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_WAVEFORM_FAST, CAPTURE_MS, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_INT(WALE_WAVEFORM_FAST, sa.last_linked.waveform);
+    TEST_ASSERT_EQUAL_INT(WALE_WAVEFORM_FAST, sb.opts.waveform);
+    TEST_ASSERT_TRUE(wale_link_terminate(sa.l, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_INT(WALE_WAVEFORM_FAST, sa.opts.waveform);    /* the link's LSU_Term */
+    TEST_ASSERT_TRUE(wale_link_sound(sa.l, WALE_STATUS_NORMAL, WALE_WAVEFORM_FAST, CAPTURE_MS, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_UINT(1, sb.soundings);
+    TEST_ASSERT_EQUAL_INT(WALE_WAVEFORM_FAST, sa.opts.waveform);
+    /* and the station's own again when none is given */
+    TEST_ASSERT_TRUE(wale_link_sound(sa.l, WALE_STATUS_NORMAL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_UINT(2, sb.soundings);
+    TEST_ASSERT_EQUAL_INT(WALE_WAVEFORM_DEEP, sa.opts.waveform);
+    teardown();
+}
+
 /* A call with AMD: its message after the request, read whole before the
  * confirm, which waits for the transmission's end. */
 static void call_with_amd(int waveform)
 {
     setup(waveform, waveform);
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     while (!sa.tx)
         run(STEP_MS);
     TEST_ASSERT_EQUAL_size_t(1 + AMD_PDUS, sa.n);
@@ -618,7 +647,7 @@ static void test_call_amd_lost_pdu(void)
     amd[LONGEST_AMD] = '\0';
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
     sa.lose = 1u << 2;          /* the second message PDU */
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, amd, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, amd, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sb.l));
     TEST_ASSERT_EQUAL_UINT(1, sb.msg_lost);
@@ -633,8 +662,8 @@ static void test_call_amd_lost_pdu(void)
     too_long[sizeof too_long - 1] = '\0';
     TEST_ASSERT_TRUE(wale_link_terminate(sa.l, now));
     run(RUN_MS);
-    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, too_long, CAPTURE_MS, now));
-    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, "\xC3\xA9", CAPTURE_MS, now));
+    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, too_long, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
+    TEST_ASSERT_FALSE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_NONE, "\xC3\xA9", WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     teardown();
 }
 
@@ -644,7 +673,7 @@ static void test_call_amd_last_lost(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
     sa.lose = 1u << AMD_PDUS;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     run(RUN_MS);
     TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sa.l));
     TEST_ASSERT_EQUAL_UINT(1, sb.msg_lost);
@@ -666,7 +695,7 @@ static void ring_and_accept(int waveform)
 {
     setup(waveform, waveform);
     sb.rings = true;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, AMD_TEXT, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     while (wale_link_state(sb.l) != WALE_RINGING)
         run(STEP_MS);
     TEST_ASSERT_EQUAL_UINT(1, sb.calls_ringing);
@@ -691,7 +720,7 @@ static void test_ring_reject(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
     sb.rings = true;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_VOICE, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_VOICE, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     while (wale_link_state(sb.l) != WALE_RINGING)
         run(STEP_MS);
     TEST_ASSERT_EQUAL_STRING("", sb.call_text);
@@ -719,7 +748,7 @@ static void test_ring_timeout(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
     sb.rings = true;
-    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, CAPTURE_MS, now));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
     while (wale_link_state(sb.l) != WALE_RINGING)
         run(STEP_MS);
     while (wale_link_state(sb.l) == WALE_RINGING)
@@ -793,6 +822,7 @@ int main(void)
     RUN_TEST(test_call_for_another);
     RUN_TEST(test_probe_alone);
     RUN_TEST(test_sounding);
+    RUN_TEST(test_waveform_per_call);
     RUN_TEST(test_call_amd_deep);
     RUN_TEST(test_call_amd_fast);
     RUN_TEST(test_call_amd_lost_pdu);

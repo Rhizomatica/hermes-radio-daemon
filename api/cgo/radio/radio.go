@@ -388,14 +388,15 @@ type Radio interface {
 	// state does not allow it, ErrInvalid (an address, text or mode; no self
 	// address, no channels), ErrNotSupported without ALE. A call or a
 	// sounding is 2G or 4G as generation says ("2g", "4g"; "" for
-	// ale:generation).
+	// ale:generation); a 4G one in the waveform waveform says ("deep",
+	// "fast"; "" for ale:wale_waveform), which is ErrInvalid for a 2G one.
 	AleStart(mode string) error
 	AleStop() error
-	AleCall(to, amd, generation string) error
+	AleCall(to, amd, generation, waveform string) error
 	AleAccept() error
 	AleReject() error
 	AleTerminate() error
-	AleSound(twas bool, generation string) error // TWAS: "here, but not taking calls"
+	AleSound(twas bool, generation, waveform string) error // TWAS: "here, but not taking calls"
 
 	DigiSettings() DigiSettings
 	// SetDigi takes radiod's keys: cw_wpm, cw_pitch, rtty_baud, rtty_mark,

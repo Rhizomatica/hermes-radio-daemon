@@ -127,6 +127,9 @@
  * the call's) */
 #define ALE_WALE_DEEP 0
 #define ALE_WALE_FAST 1
+/* A call or a sounding whose waveform the operator does not give: the one
+ * ale:wale_waveform says */
+#define ALE_WALE_CONFIGURED (-1)
 /* ale:wale_response_ms: how long a call waits for its confirm.  Table
  * G-II's t_response is 2 s, 0.3 s more than T_confirm and a Deep LSU_Conf
  * take on the air; a radio's key-up, the TX tail and the receiver's decoding

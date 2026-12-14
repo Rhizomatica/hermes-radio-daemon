@@ -82,12 +82,14 @@ int ale_link_set_mode(uint8_t mode);                  /* ALE_START_*; monitor re
 /* A call (amd may be NULL or empty) and a sounding, in 2G or 4G
  * (ALE_GENERATION_*; 0: ale:generation).  A 4G call asks for the traffic
  * amd's tokens ask for (modem/ale_handoff.h); `to` must be in
- * ale:wale_address_file. */
-int ale_link_call(const char *to, const char *amd, uint8_t generation);
+ * ale:wale_address_file.  waveform: a 4G call's or sounding's, ALE_WALE_DEEP
+ * or ALE_WALE_FAST, or ALE_WALE_CONFIGURED for ale:wale_waveform; given for
+ * a 2G one, ALE_LINK_EINVAL. */
+int ale_link_call(const char *to, const char *amd, uint8_t generation, int waveform);
 int ale_link_accept(void);
 int ale_link_reject(void);
 int ale_link_terminate(void);       /* a data link: once its channel is quiet */
-int ale_link_sound(bool twas, uint8_t generation);  /* TIS, or TWAS: "here, but not taking calls" */
+int ale_link_sound(bool twas, uint8_t generation, int waveform);  /* TIS, or TWAS: "here, but not taking calls" */
 
 typedef struct
 {

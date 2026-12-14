@@ -557,12 +557,15 @@ int radiod_api_ale_events(uint64_t after, radiod_api_ale_event *out, int max, ui
  * scan), ENOTSUP (no ALE running). */
 int radiod_api_ale_start(const char *mode);           /* "listen" or "scan" */
 int radiod_api_ale_stop(void);
-/* generation: "2g", "4g", or NULL or "" for ale:generation */
-int radiod_api_ale_call(const char *to, const char *amd, const char *generation);   /* amd may be NULL */
+/* generation: "2g", "4g", or NULL or "" for ale:generation.  waveform: a
+ * 4G call's or sounding's, "deep" or "fast", or NULL or "" for
+ * ale:wale_waveform; RADIOD_API_EINVAL if given for a 2G one. */
+int radiod_api_ale_call(const char *to, const char *amd, const char *generation,
+                        const char *waveform);   /* amd may be NULL */
 int radiod_api_ale_accept(void);
 int radiod_api_ale_reject(void);
 int radiod_api_ale_terminate(void);
-int radiod_api_ale_sound(bool twas, const char *generation);   /* TWAS: "here, not taking calls" */
+int radiod_api_ale_sound(bool twas, const char *generation, const char *waveform);   /* TWAS: "here, not taking calls" */
 
 /* ── station ── */
 

@@ -199,6 +199,7 @@ func (h handlers) call(args jsontext.Value) error {
 		Handoff    *string `json:"handoff"`
 		VoiceMode  *string `json:"voice_mode"`
 		Generation *string `json:"generation"`
+		Waveform   *string `json:"waveform"`
 	}
 	if err := decode(args, &a); err != nil {
 		return err
@@ -236,7 +237,11 @@ func (h handlers) call(args jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	return h.r.AleCall(*a.To, amd, gen)
+	wf, err := h.waveformOf(a.Waveform, gen)
+	if err != nil {
+		return err
+	}
+	return h.r.AleCall(*a.To, amd, gen, wf)
 }
 
 // generationOf is a call's or sounding's generation: "2g", "4g", or ""
@@ -251,11 +256,31 @@ func generationOf(g *string) (string, error) {
 	return *g, nil
 }
 
+// waveformOf is a 4G call's or sounding's waveform: "deep", "fast", or ""
+// (none given) for the station's ale:wale_waveform. Only a 4G one has one:
+// gen's, or without it ale:generation's.
+func (h handlers) waveformOf(w *string, gen string) (string, error) {
+	if w == nil {
+		return "", nil
+	}
+	if *w != "deep" && *w != "fast" {
+		return "", fieldError{"waveform", "deep or fast"}
+	}
+	if gen == "" {
+		gen = h.r.AleState().CallsGeneration
+	}
+	if gen != "4g" {
+		return "", fieldError{"waveform", "4G only: with generation 4g, or ale:generation 4g"}
+	}
+	return *w, nil
+}
+
 // sound: TIS by default, TWAS ("here, but not taking calls") on request.
 func (h handlers) sound(args jsontext.Value) error {
 	var a struct {
 		Twas       bool    `json:"twas"`
 		Generation *string `json:"generation"`
+		Waveform   *string `json:"waveform"`
 	}
 	if err := decode(args, &a); err != nil {
 		return err
@@ -264,7 +289,11 @@ func (h handlers) sound(args jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	return h.r.AleSound(a.Twas, gen)
+	wf, err := h.waveformOf(a.Waveform, gen)
+	if err != nil {
+		return err
+	}
+	return h.r.AleSound(a.Twas, gen, wf)
 }
 
 // The tokens a call's AMD carries for its hand-off (modem/ale_handoff.h).

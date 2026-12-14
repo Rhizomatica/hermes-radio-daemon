@@ -196,13 +196,15 @@ void wale_link_tx_done(wale_link *l, int64_t now_ms);
  * capture_ms: the capture probe before the request (G.5.5.11.2: at least
  * the shortest dwell times the channels scanned plus 2). */
 /* text: a text message for the call (NULL or "" none), 7-bit ASCII, at
- * most WALE_CALL_MSG_MAX characters. */
-bool wale_link_call(wale_link *l, uint16_t to, uint8_t traffic, const char *text, uint32_t capture_ms,
-                    int64_t now_ms);
+ * most WALE_CALL_MSG_MAX characters.  waveform: the call's or sounding's,
+ * WALE_WAVEFORM_*, or WALE_LINK_WAVEFORM_CFG for wale_link_cfg's. */
+#define WALE_LINK_WAVEFORM_CFG (-1)
+bool wale_link_call(wale_link *l, uint16_t to, uint8_t traffic, const char *text, int waveform,
+                    uint32_t capture_ms, int64_t now_ms);
 /* Answer the ringing call: confirm it, or refuse it. */
 bool wale_link_answer(wale_link *l, bool accept, int64_t now_ms);
 bool wale_link_terminate(wale_link *l, int64_t now_ms);
-bool wale_link_sound(wale_link *l, uint8_t status, uint32_t capture_ms, int64_t now_ms);
+bool wale_link_sound(wale_link *l, uint8_t status, int waveform, uint32_t capture_ms, int64_t now_ms);
 /* Back to idle at once, sending nothing (the host stops, or retunes). */
 void wale_link_reset(wale_link *l);
 
