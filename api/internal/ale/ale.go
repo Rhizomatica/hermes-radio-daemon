@@ -109,9 +109,9 @@ func stateOf(s rad.AleState) State {
 
 func eventOf(e rad.AleEvent) Event {
 	out := Event{
-		ID:   e.Seq,
-		At:   time.UnixMilli(e.TimeMs).UTC().Format(time.RFC3339Nano),
-		Kind: e.Kind,
+		ID:         e.Seq,
+		At:         time.UnixMilli(e.TimeMs).UTC().Format(time.RFC3339Nano),
+		Kind:       e.Kind,
 		Peer:       str(e.Peer),
 		Text:       str(e.Text),
 		Generation: e.Generation,
@@ -194,7 +194,7 @@ func (h handlers) start(args jsontext.Value) error {
 
 func (h handlers) call(args jsontext.Value) error {
 	var a struct {
-		To        *string `json:"to"`
+		To         *string `json:"to"`
 		Amd        *string `json:"amd"`
 		Handoff    *string `json:"handoff"`
 		VoiceMode  *string `json:"voice_mode"`
