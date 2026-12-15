@@ -117,9 +117,10 @@ The PDU fields they use are sent as the standard says for "none".
   terminate, state, events. A `wale_engine` sits beside `ale_engine` (PC-ALE) behind it, chosen
   by the channel's or the call's `generation` (`2g`, `4g`). Both receivers listen at once while
   scanning: a 2G call and a WALE capture probe are both caught.
-- **The waveform.** A setting per channel in the channel list, defaulting to `core.ini`'s
-  `wale_waveform = deep | fast` (default `deep`), says which waveform our calls use. Answers use the
-  waveform of the call; a station receives both always. Choosing by the channel's last measured SNR
+- **The waveform.** `core.ini`'s `wale_waveform = deep | fast` (default `deep`, read at start) says
+  which waveform our calls and soundings use; a call or a sounding may give its own (the API's
+  `waveform`, 2026-12-14). Answers use the waveform of the call; a station receives both always. A
+  setting per channel in the channel list is not built. Choosing by the channel's last measured SNR
   (`auto`) waits for LQA (§5, phase 5; §17).
 - **The modem, in C, from scratch.** Nothing we have does serial-tone 8PSK: Mercury's PSK is OFDM.
   - **Sample rate:** 2400 symbols/s doesn't divide 8 kHz, so the modem runs at 9600 Hz (4 samples

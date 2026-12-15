@@ -1688,6 +1688,9 @@ paths:
       tags: [digi]
       operationId: updateDigiSettings
       summary: Change CW, RTTY, D-STAR or RADE V2 settings, voice encryption included.
+      description: |
+        Applied at the next over, and saved to radiod's configuration within seconds, so a
+        restart keeps them.
       x-hermes-role: operator
       requestBody:
         required: true
@@ -2758,7 +2761,8 @@ paths:
         when ALE owns the radio, see `callNow`).
 
         With `generation` 4g (or none, and `ale:generation = 4g`) the call is 4G ALE (WALE,
-        MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `ale:wale_waveform`, to
+        MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `waveform` (or none, and
+        `ale:wale_waveform`), to
         the station's 16-bit address from `ale:wale_address_file`; in scan mode it goes round the
         channel list. Its traffic type carries what `^D`, `handoff` and `voice_mode` ask for; the
         rest of the AMD text goes after the LSU_Req as a 4G text message (Text_Msg PDUs, G.5.6),
@@ -2778,7 +2782,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/AleState"}
         "422":
-          description: Not an ALE address, or AMD text outside the expanded set.
+          description: Not an ALE address, AMD text outside the expanded set, or a `waveform` for a 2G call.
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -2881,6 +2885,11 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/AleState"}
+        "422":
+          description: Not a generation or a waveform, or a `waveform` for a 2G sounding.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
         "409":
           description: The ALE state does not allow it now (`busy`).
           content:
@@ -4361,10 +4370,15 @@ components:
       properties:
         twas: {type: boolean, default: false, description: "A TWAS sounding: here, but not taking calls."}
         generation: {$ref: "#/components/schemas/AleGeneration"}
+        waveform: {$ref: "#/components/schemas/AleWaveform"}
     AleGeneration:
       type: string
       enum: ["2g", "4g"]
       description: "2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G). Without it, `ale:generation`."
+    AleWaveform:
+      type: string
+      enum: [deep, fast]
+      description: "A 4G call's or sounding's WALE waveform: Deep (about 1.5 s a call, down to -8 dB SNR) or Fast (0.24 s, from +1 dB). Without it, `ale:wale_waveform` (default deep). Only for 4G: with a 2G call or sounding, 422. The station called answers in the call's waveform."
     AleStartArgs:
       type: object
       required: [mode]
@@ -4384,6 +4398,7 @@ components:
           description: "What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer`."
         voice_mode: {type: string, enum: [ssb, rade], description: "With handoff voice: SSB (the default) or RADEv2."}
         generation: {$ref: "#/components/schemas/AleGeneration"}
+        waveform: {$ref: "#/components/schemas/AleWaveform"}
     DigiEntry:
       type: object
       required: [id, at, mode, dir, frequency_hz]

@@ -1348,21 +1348,6 @@ static int sb_agc_to_hamlib(uint16_t agc)
     }
 }
 
-/* Persist one profile field and mark the user config dirty, the same way
- * the dedicated setters above do. */
-static void sb_persist_profile_u32(radio *radio_h, uint32_t profile,
-                                   const char *field, uint32_t value)
-{
-    char key[64], val[64];
-
-    snprintf(key, sizeof(key), "profile%u:%s", profile, field);
-    snprintf(val, sizeof(val), "%u", value);
-    if (cfg_set(radio_h, radio_h->cfg_user, key, val) != 0)
-        HLOGE(LOG_C, "Error modifying config file");
-
-    radio_h->cfg_user_dirty = true;
-}
-
 static int sb_get_level(radio *radio_h, const char *name, double *out)
 {
     if (!radio_h || !name || !out)
@@ -1428,7 +1413,7 @@ static int sb_set_level(radio *radio_h, const char *name, double value)
         prof->rx_level = (uint32_t) lrint(value * 100.0);
         if (p == radio_h->profile_active_idx)
             set_rx_level(prof->rx_level);
-        sb_persist_profile_u32(radio_h, p, "rx_level", prof->rx_level);
+        cfg_save_profile_u32(radio_h, p, "rx_level", prof->rx_level);
         return RADIO_CTRL_OK;
     }
     if (!strcmp(name, "MICGAIN"))
@@ -1438,13 +1423,13 @@ static int sb_set_level(radio *radio_h, const char *name, double value)
         prof->mic_level = (uint32_t) lrint(value * 100.0);
         if (p == radio_h->profile_active_idx)
             set_mic_level(prof->mic_level);
-        sb_persist_profile_u32(radio_h, p, "mic_level", prof->mic_level);
+        cfg_save_profile_u32(radio_h, p, "mic_level", prof->mic_level);
         return RADIO_CTRL_OK;
     }
     if (!strcmp(name, "AGC"))
     {
         prof->agc = sb_agc_from_hamlib((int) lrint(value));
-        sb_persist_profile_u32(radio_h, p, "agc", prof->agc);
+        cfg_save_profile_u32(radio_h, p, "agc", prof->agc);
         return RADIO_CTRL_OK;
     }
 
@@ -1487,13 +1472,13 @@ static int sb_set_func(radio *radio_h, const char *name, int on)
     if (!strcmp(name, "NR"))
     {
         prof->noise_reduction = on ? NOISE_REDUCTION_ON : NOISE_REDUCTION_OFF;
-        sb_persist_profile_u32(radio_h, p, "noise_reduction", prof->noise_reduction);
+        cfg_save_profile_u32(radio_h, p, "noise_reduction", prof->noise_reduction);
         return RADIO_CTRL_OK;
     }
     if (!strcmp(name, "COMP"))
     {
         prof->compressor = on ? COMPRESSOR_ON : COMPRESSOR_OFF;
-        sb_persist_profile_u32(radio_h, p, "compressor", prof->compressor);
+        cfg_save_profile_u32(radio_h, p, "compressor", prof->compressor);
         return RADIO_CTRL_OK;
     }
 
@@ -1587,8 +1572,8 @@ static int sb_set_width(radio *radio_h, uint32_t hz)
     radio_profile *prof = &radio_h->profiles[p];
     prof->bpf_high = prof->bpf_low + hz;
     prof->filter_width = hz;
-    sb_persist_profile_u32(radio_h, p, "bpf_high", prof->bpf_high);
-    sb_persist_profile_u32(radio_h, p, "filter_width", hz);
+    cfg_save_profile_u32(radio_h, p, "bpf_high", prof->bpf_high);
+    cfg_save_profile_u32(radio_h, p, "filter_width", hz);
 
     dsp_set_filters();
 

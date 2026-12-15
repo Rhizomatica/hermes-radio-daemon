@@ -23,7 +23,7 @@ import (
 // Ale is the station's ALE link layer, as the calls drive it (rad.Radio).
 type Ale interface {
 	AleState() rad.AleState
-	AleCall(to, amd, generation string) error
+	AleCall(to, amd, generation, waveform string) error
 	AleTerminate() error
 }
 
@@ -322,7 +322,7 @@ func (l *Layer) callOne(ctx context.Context, t aleTarget) {
 // aleLink calls addr by ALE with amd (asking for data), and waits for the
 // link.
 func (l *Layer) aleLink(ctx context.Context, addr, amd string) error {
-	if err := l.ale.AleCall(addr, amd, ""); err != nil {
+	if err := l.ale.AleCall(addr, amd, "", ""); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, AleLinkTimeout)

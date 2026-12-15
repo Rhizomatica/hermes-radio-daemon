@@ -53,6 +53,7 @@ type Stub struct {
 	aleSounds       []bool // AleSound's: true for TWAS
 	aleLastAmd      string // AleCall's
 	aleLastGen      string // AleCall's generation
+	aleLastWaveform string // AleCall's or AleSound's waveform
 	wfall           bool
 	logs            []string
 	Sent            map[int64][][]byte // frames by connection; 0 = broadcast
@@ -525,8 +526,14 @@ func (s *Stub) AleStop() error {
 	})
 }
 
-func (s *Stub) AleCall(to, amd, generation string) error {
-	if generation != "" && generation != "2g" && generation != "4g" {
+// aleArgsValid: a generation and a waveform the radio takes.
+func aleArgsValid(generation, waveform string) bool {
+	return (generation == "" || generation == "2g" || generation == "4g") &&
+		(waveform == "" || waveform == "deep" || waveform == "fast")
+}
+
+func (s *Stub) AleCall(to, amd, generation, waveform string) error {
+	if !aleArgsValid(generation, waveform) {
 		return ErrInvalid
 	}
 	return s.aleAct(func(a *AleState) error {
@@ -537,7 +544,7 @@ func (s *Stub) AleCall(to, amd, generation string) error {
 			return ErrBusy
 		}
 		a.State, a.Peer, a.Transmitting = "CALLING", to, true
-		s.aleLastAmd, s.aleLastGen = amd, generation
+		s.aleLastAmd, s.aleLastGen, s.aleLastWaveform = amd, generation, waveform
 		return nil
 	})
 }
@@ -548,6 +555,14 @@ func (s *Stub) AleLastGeneration() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.aleLastGen
+}
+
+// AleLastWaveform is the waveform the last call or sounding asked for (""
+// for ale:wale_waveform).
+func (s *Stub) AleLastWaveform() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.aleLastWaveform
 }
 
 // AleLastAmd is the AMD text of the last call placed.
@@ -576,8 +591,8 @@ func (s *Stub) aleFrom(want, to string) error {
 func (s *Stub) AleAccept() error    { return s.aleFrom("HANDSHAKE", "LINKED") }
 func (s *Stub) AleReject() error    { return s.aleFrom("HANDSHAKE", "IDLE") }
 func (s *Stub) AleTerminate() error { return s.aleFrom("LINKED", "IDLE") }
-func (s *Stub) AleSound(twas bool, generation string) error {
-	if generation != "" && generation != "2g" && generation != "4g" {
+func (s *Stub) AleSound(twas bool, generation, waveform string) error {
+	if !aleArgsValid(generation, waveform) {
 		return ErrInvalid
 	}
 	return s.aleAct(func(a *AleState) error {
@@ -588,6 +603,7 @@ func (s *Stub) AleSound(twas bool, generation string) error {
 			return ErrBusy
 		}
 		s.aleSounds = append(s.aleSounds, twas)
+		s.aleLastWaveform = waveform
 		return nil
 	})
 }

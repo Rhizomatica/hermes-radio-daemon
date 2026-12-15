@@ -315,7 +315,7 @@ int radiod_api_set_filter_width(uint32_t p, uint32_t hz)
             return RADIOD_API_ENOTSUP;
     }
     s_radio->profiles[p].filter_width = hz;
-    s_radio->cfg_user_dirty = true;
+    cfg_save_profile_u32(s_radio, p, "filter_width", hz);
     return RADIOD_API_OK;
 }
 
@@ -587,20 +587,7 @@ int radiod_api_digi_set(const char *key, long v)
 {
     if (!s_radio || !key)
         return RADIOD_API_ENOENT;
-    if (!cfg_digi_param_valid(key, v))
-        return RADIOD_API_EINVAL;
-    radio *r = s_radio;
-    if      (!strcmp(key, "cw_wpm"))        r->cw_wpm        = (uint16_t) v;
-    else if (!strcmp(key, "cw_pitch"))      r->cw_pitch      = (uint16_t) v;
-    else if (!strcmp(key, "rtty_baud"))     r->rtty_baud     = (uint16_t) v;
-    else if (!strcmp(key, "rtty_mark"))     r->rtty_mark     = (uint16_t) v;
-    else if (!strcmp(key, "rtty_shift"))    r->rtty_shift    = (uint16_t) v;
-    else if (!strcmp(key, "dstar_verbose")) r->dstar_verbose = (uint16_t) v;
-    else if (!strcmp(key, "dstar_denoise")) r->dstar_denoise = (uint16_t) v;
-    else if (!strcmp(key, "dstar_encrypt")) r->dstar_encrypt = (uint16_t) (v != 0);
-    else if (!strcmp(key, "rade_encrypt"))  r->rade_encrypt  = (uint16_t) (v != 0);
-    else return RADIOD_API_EINVAL;
-    return RADIOD_API_OK;
+    return cfg_digi_param_set(s_radio, key, v) ? RADIOD_API_OK : RADIOD_API_EINVAL;
 }
 
 int radiod_api_set_voice_codec(const char *name)
@@ -1227,30 +1214,49 @@ static int ale_generation_of(const char *g)
         return ALE_GENERATION_4G;
     return -1;
 }
+
+/* "deep", "fast", or none (ale:wale_waveform): ALE_WALE_*; *ok false if
+ * not one of them */
+static int ale_waveform_of(const char *w, bool *ok)
+{
+    *ok = true;
+    if (!w || !*w)
+        return ALE_WALE_CONFIGURED;
+    if (!strcasecmp(w, "deep"))
+        return ALE_WALE_DEEP;
+    if (!strcasecmp(w, "fast"))
+        return ALE_WALE_FAST;
+    *ok = false;
+    return ALE_WALE_CONFIGURED;
+}
 #endif
 
-int radiod_api_ale_sound(bool twas, const char *generation)
+int radiod_api_ale_sound(bool twas, const char *generation, const char *waveform)
 {
 #ifdef HAVE_ALE
+    bool ok;
     int g = ale_generation_of(generation);
-    if (g < 0)
+    int w = ale_waveform_of(waveform, &ok);
+    if (g < 0 || !ok)
         return RADIOD_API_EINVAL;
-    return ale_rc(ale_link_sound(twas, (uint8_t) g));
+    return ale_rc(ale_link_sound(twas, (uint8_t) g, w));
 #else
-    (void) twas; (void) generation;
+    (void) twas; (void) generation; (void) waveform;
     return RADIOD_API_ENOTSUP;
 #endif
 }
 
-int radiod_api_ale_call(const char *to, const char *amd, const char *generation)
+int radiod_api_ale_call(const char *to, const char *amd, const char *generation, const char *waveform)
 {
 #ifdef HAVE_ALE
+    bool ok;
     int g = ale_generation_of(generation);
-    if (g < 0)
+    int w = ale_waveform_of(waveform, &ok);
+    if (g < 0 || !ok)
         return RADIOD_API_EINVAL;
-    return ale_rc(ale_link_call(to, amd, (uint8_t) g));
+    return ale_rc(ale_link_call(to, amd, (uint8_t) g, w));
 #else
-    (void) to; (void) amd; (void) generation;
+    (void) to; (void) amd; (void) generation; (void) waveform;
     return RADIOD_API_ENOTSUP;
 #endif
 }
