@@ -3,13 +3,16 @@
 // (radio/radio_controls.h), whichever backend drives the radio: the sBitx,
 // a CAT rig, or one added later.
 //
+//   - rig.controls lists the rig's controls: kind, type, whether they can be
+//     read and set, and their range (no CAT traffic);
 //   - rig.get reads controls now (one CAT read each);
 //   - rig.set sets one;
 //   - rig.watch chooses the controls a client's radio.rig events carry, and
 //     how often they are read (at least every 250 ms).
 //
 // Which controls exist is the rig's own capability list, not a fixed set:
-// every name is checked against it before the rig is touched. A watch reads
+// every name is checked against it before the rig is touched. A watch may
+// name any of them, each once: the list itself is its bound. A watch reads
 // the rig on its own goroutine, per connection, so slow CAT never holds up
 // the publisher; radio.rig is the latest values it read.
 
@@ -33,7 +36,6 @@ import (
 )
 
 const (
-	maxNames        = 32
 	minIntervalMS   = 250
 	maxIntervalMS   = 60000
 	defaultInterval = 1000
@@ -42,6 +44,7 @@ const (
 // registerControls adds the rig.* commands and the radio.rig topic.
 func registerControls(rt *api.Router) {
 	h := &controls{r: rt.Radio(), log: logging.New(rt.Radio(), "api.radio"), watches: map[int64]*watch{}}
+	rt.Command("rig.controls", spec.RoleReadonly, h.cmdControls)
 	rt.Command("rig.get", spec.RoleOperator, h.cmdGet)
 	rt.Command("rig.set", spec.RoleOperator, h.cmdSet)
 	rt.Command("rig.watch", spec.RoleOperator, h.cmdWatch)
@@ -102,11 +105,8 @@ func (h *controls) caps() map[string]rad.Control {
 }
 
 // readable checks names against the rig's controls: all must exist and be
-// readable, at most maxNames, no duplicates.
+// readable, no duplicates.
 func (h *controls) readable(names []string) *api.CmdError {
-	if len(names) > maxNames {
-		return api.Errf(api.CodeOutOfRange, "names: at most %d", maxNames)
-	}
 	caps := h.caps()
 	seen := map[string]bool{}
 	for _, n := range names {
@@ -135,6 +135,59 @@ func ctrlErr(name string, err error) *api.CmdError {
 	default:
 		return api.Errf(api.CodeNotSupported, "%s: %v", name, err)
 	}
+}
+
+// ControlInfo is one entry of rig.controls' reply (RigControl in api-ws.yaml).
+type ControlInfo struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"` // level, func, parm
+	Type string `json:"type"` // float, int, bool
+	Get  bool   `json:"get"`
+	Set  bool   `json:"set"`
+	// The range the rig gives, and its step (0: any value in it); null
+	// when the rig gives none, and for a func.
+	Min  *float64 `json:"min"`
+	Max  *float64 `json:"max"`
+	Step *float64 `json:"step"`
+}
+
+var kindNames = map[rad.ControlKind]string{rad.Level: "level", rad.Func: "func", rad.Parm: "parm"}
+
+func controlInfo(c rad.Control) ControlInfo {
+	out := ControlInfo{Name: c.Name, Kind: kindNames[c.Kind], Type: "int", Get: c.CanGet, Set: c.CanSet}
+	switch {
+	case c.Kind == rad.Func:
+		out.Type = "bool"
+		return out
+	case c.Float:
+		out.Type = "float"
+	}
+	if c.Max > c.Min {
+		lo, hi, step := c.Min, c.Max, c.Step
+		out.Min, out.Max, out.Step = &lo, &hi, &step
+	}
+	return out
+}
+
+// rig.controls {}: every control the rig has, levels then functions then
+// parameters, each by name. Capabilities only: the rig is not read.
+func (h *controls) cmdControls(_ context.Context, _ *api.Conn, args jsontext.Value) (any, *api.CmdError) {
+	var a struct{}
+	if cerr := api.DecodeArgs(args, &a); cerr != nil {
+		return nil, cerr
+	}
+	caps := h.r.Controls()
+	sort.SliceStable(caps, func(i, j int) bool {
+		if caps[i].Kind != caps[j].Kind {
+			return caps[i].Kind < caps[j].Kind
+		}
+		return caps[i].Name < caps[j].Name
+	})
+	list := make([]ControlInfo, 0, len(caps))
+	for _, c := range caps {
+		list = append(list, controlInfo(c))
+	}
+	return map[string]any{"controls": list}, nil
 }
 
 // read reads names from the rig, one CAT read each.

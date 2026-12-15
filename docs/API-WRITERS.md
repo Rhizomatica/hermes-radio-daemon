@@ -509,7 +509,5 @@ CI runs all three on Debian 13, amd64 and arm64, with and without the Go layer.
 - **More topics**: `radio.profiles`, the list topics (`digi`, `modem.chat`,
   `messages`), mercury's `modem.config`; then **WebRTC** audio (in C, with libdatachannel; the signalling arrives as `rtc.offer`
   commands).
-- **A transmit timeout** (`tx_timeout_s` in `/radio/settings`): in the spec, not in radiod
-  yet, so it is null and a PATCH of it is refused.
 - **APIs moving from hermes-api** (messages, stations, schedules, ...): each one is a
   domain package written as in this guide.

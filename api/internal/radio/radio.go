@@ -71,6 +71,7 @@ type State struct {
 	RefW           *float64 `json:"ref_w"`
 	SMeterDB       *float64 `json:"s_meter_db"`
 	Protection     bool     `json:"protection"`
+	TxTimeout      bool     `json:"tx_timeout"`
 	DigitalVoice   bool     `json:"digital_voice"`
 	NoiseReduction bool     `json:"noise_reduction"`
 	Backend        string   `json:"backend"`
@@ -107,7 +108,7 @@ type Profile struct {
 func stateOf(s rad.State) State {
 	out := State{
 		ActiveProfile: s.ActiveProfile, TX: s.TX, FrequencyHz: s.FrequencyHz, Mode: s.Mode,
-		Power: s.Power, Protection: s.Protection,
+		Power: s.Power, Protection: s.Protection, TxTimeout: s.TxTimedOut,
 		DigitalVoice: s.DigitalVoice, NoiseReduction: s.NoiseReduction, Backend: s.Backend,
 	}
 	if s.TX { // the bridge readings mean something only while transmitting

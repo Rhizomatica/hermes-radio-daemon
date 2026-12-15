@@ -29,6 +29,11 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
 #include "common/cfg_utils.c"
 #include "radio/radio_backend.c"
 
+/* The transmit timeout the watchdog tests use, and their clock's start. */
+#define TX_TIMEOUT_TEST_S  60
+#define T0_MS              1000000
+#define S_TO_MS(s)         ((int64_t) (s) * 1000)
+
 /* mercury_link.h's MERCURY_LINK_PTT_ID, without its header */
 #define MERCURY_PTT_ID_FOR_TEST (-1L)
 
@@ -74,6 +79,9 @@ void setUp(void)
     /* no owner left over from the previous test */
     ptt_owner_src = PTT_SRC_NONE;
     ptt_owner_id = 0;
+    /* nor a transmission the watchdog was counting */
+    tx_watch_since_ms = 0;
+    radio_h.tx_timeout_s = TX_TIMEOUT_TEST_S;
 }
 void tearDown(void) {}
 
@@ -199,6 +207,89 @@ static void test_holds_only_while_keyed(void)
     TEST_ASSERT_FALSE(radio_backend_holds_ptt(&radio_h, PTT_SRC_NONE, 0));
 }
 
+/* ── the transmit timeout ── */
+
+/* A client's transmission is cut tx_timeout_s after its key-up: the client
+ * no longer holds PTT, the radio says why, and another may key. */
+static void test_tx_timeout_cuts_a_long_transmission(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    radio_backend_tx_watchdog(&radio_h, T0_MS);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) - 1);
+    TEST_ASSERT_EQUAL(IN_TX, radio_h.txrx_state);
+    TEST_ASSERT_FALSE(radio_h.tx_timed_out);
+
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S));
+    TEST_ASSERT_EQUAL(IN_RX, radio_h.txrx_state);
+    TEST_ASSERT_TRUE(radio_h.tx_timed_out);
+    TEST_ASSERT_FALSE(radio_backend_holds_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 8));
+
+    /* the next transmission's first check clears the flag */
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) + 1);
+    TEST_ASSERT_FALSE(radio_h.tx_timed_out);
+}
+
+/* 0 is no timeout. */
+static void test_tx_timeout_zero_is_none(void)
+{
+    radio_h.tx_timeout_s = 0;
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    radio_backend_tx_watchdog(&radio_h, T0_MS);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_DEFAULT_S) * 100);
+    TEST_ASSERT_EQUAL(IN_TX, radio_h.txrx_state);
+}
+
+/* PTT on again while keyed does not restart the count; a new key-up does,
+ * however short the receive before it. */
+static void test_tx_timeout_counts_from_the_key_up(void)
+{
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_SHM, 42);
+    radio_backend_tx_watchdog(&radio_h, T0_MS);
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_SHM, 42);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S));
+    TEST_ASSERT_EQUAL(IN_RX, radio_h.txrx_state);
+
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_SHM, 42);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) * 2);
+    /* unkeyed and keyed again between two checks */
+    radio_backend_set_ptt(&radio_h, IN_RX, PTT_SRC_SHM, 42);
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_SHM, 42);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) * 3 - 1);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) * 4 - 2);
+    TEST_ASSERT_EQUAL(IN_TX, radio_h.txrx_state);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) * 4);
+    TEST_ASSERT_EQUAL(IN_RX, radio_h.txrx_state);
+}
+
+/* A transmission radiod did not key (the rig's front panel) is cut too. */
+static void test_tx_timeout_cuts_any_keying(void)
+{
+    radio_h.txrx_state = IN_TX;
+    radio_backend_tx_watchdog(&radio_h, T0_MS);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S));
+    TEST_ASSERT_EQUAL(IN_RX, radio_h.txrx_state);
+    TEST_ASSERT_TRUE(radio_h.tx_timed_out);
+}
+
+/* AM and DRM broadcasts, and a TX calibration, are not cut. */
+static void test_tx_timeout_exempts_broadcasts_and_calibration(void)
+{
+    radio_h.profiles[0].mode = MODE_DRM;
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    radio_backend_tx_watchdog(&radio_h, T0_MS);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) * 10);
+    TEST_ASSERT_EQUAL(IN_TX, radio_h.txrx_state);
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7);
+
+    radio_h.profiles[0].mode = MODE_USB;
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) * 11);
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_TXCAL, 0));
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) * 12);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + S_TO_MS(TX_TIMEOUT_TEST_S) * 20);
+    TEST_ASSERT_EQUAL(IN_TX, radio_h.txrx_state);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -210,5 +301,10 @@ int main(void)
     RUN_TEST(test_ale_owner_refuses_others);
     RUN_TEST(test_ale_channel_owner_frees_ptt_only);
     RUN_TEST(test_keying_by_others_is_recorded);
+    RUN_TEST(test_tx_timeout_cuts_a_long_transmission);
+    RUN_TEST(test_tx_timeout_zero_is_none);
+    RUN_TEST(test_tx_timeout_counts_from_the_key_up);
+    RUN_TEST(test_tx_timeout_cuts_any_keying);
+    RUN_TEST(test_tx_timeout_exempts_broadcasts_and_calibration);
     return UNITY_END();
 }

@@ -346,8 +346,8 @@ Go layer polls the event ring cursor, as it does for `digi`.
   requires the station to enable it explicitly, an `operator` change, audit-logged, and
   `listen_before_tx` true. Note licence terms: in amateur service the ALE address is the station
   identification; outside it, the channel plan and address come from the network's licence.
-- Transmit timeout: ALE enforces a per-transmission cap (a call longer than the
-  `tx_timeout_s` once radiod implements it ends with `tx_timeout`).
+- Transmit timeout: the station's `tx_timeout_s` (`/radio/settings`) cuts an ALE
+  transmission as it cuts any other, and `RadioState.tx_timeout` says so.
 - Rate limit: `ale.call` and `ale.sound`: station-wide budget, as `digi.send`.
 - A connection's PTT or link is released on close (`rt.OnClose`): if a client that placed a call
   closes without terminating, the call is *not* dropped (calls belong to the station, not the
