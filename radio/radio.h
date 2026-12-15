@@ -220,6 +220,16 @@
 #define IN_RX 0
 #define IN_TX 1
 
+/* The transmit timeout (main:tx_timeout, seconds; 0: none).  Five minutes
+ * is longer than any over the station sends on its own (a Mercury frame, an
+ * ALE call, an FT8 slot, a CW message) and than most voice overs, and short
+ * enough to stop a key that got stuck.  Below the minimum a setting would
+ * cut ordinary overs, so it is raised to it. */
+#define TX_TIMEOUT_DEFAULT_S     300
+#define TX_TIMEOUT_MIN_S         10
+/* How often radio_backend_tx_watchdog runs: the timeout is this late at most. */
+#define TX_WATCHDOG_TICK_MS      250
+
 /* Encoder rotation speed (sbitx hardware only) */
 #define ENC_FAST 1
 #define ENC_SLOW 5
@@ -531,6 +541,11 @@ typedef struct {
     /* ── shared status ───────────────────────────────────────────── */
     _Atomic bool     txrx_state;              /* IN_RX or IN_TX */
     _Atomic uint32_t reflected_threshold;     /* vswr * 10 */
+    /* The transmit timeout (main:tx_timeout): the longest single
+     * transmission in seconds, 0 for none.  radio_backend_tx_watchdog unkeys
+     * a longer one and sets tx_timed_out, which the next key-up clears. */
+    _Atomic uint32_t tx_timeout_s;
+    _Atomic bool     tx_timed_out;
     _Atomic bool     swr_protection_enabled;
     _Atomic bool     tone_generation;
 

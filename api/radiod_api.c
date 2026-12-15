@@ -16,6 +16,9 @@
 #include "radiod_api.h"
 #include "radiod_api_attach.h"
 #include "radio.h"
+
+_Static_assert(RADIOD_API_TX_TIMEOUT_MIN_S == TX_TIMEOUT_MIN_S,
+               "the C API's transmit timeout minimum is radio.h's");
 #include "sbitx/sbitx_txcal.h"
 #include "radio_backend.h"
 #include "radio_controls.h"
@@ -211,6 +214,7 @@ void radiod_api_state_get(radiod_api_state *out)
     out->s_meter_valid = s > -200;
     out->s_meter_db = s;
     out->protection = r->swr_protection_enabled;
+    out->tx_timed_out = r->tx_timed_out;
     out->digital_voice = radio_backend_get_digital_voice(r, a);
     out->noise_reduction = r->profiles[a].noise_reduction == NOISE_REDUCTION_ON;
     snprintf(out->backend, sizeof(out->backend), "%s",
@@ -352,6 +356,7 @@ void radiod_api_settings_get(radiod_api_settings *out)
     out->swr_limit_x10 = r->reflected_threshold;
     out->has_bfo = r->backend_kind == RADIO_BACKEND_HFSIGNALS;
     out->bfo_hz = out->has_bfo ? r->bfo_frequency : 0;
+    out->tx_timeout_s = r->tx_timeout_s;
 }
 
 int radiod_api_set_default_profile(uint32_t p)
@@ -395,6 +400,16 @@ int radiod_api_set_swr_limit(uint32_t swr_x10)
     if (swr_x10 < 10)
         return RADIOD_API_EINVAL;
     radio_backend_set_reflected_threshold(s_radio, swr_x10);
+    return RADIOD_API_OK;
+}
+
+int radiod_api_set_tx_timeout(uint32_t seconds)
+{
+    if (!s_radio)
+        return RADIOD_API_ENOENT;
+    if (seconds != 0 && seconds < RADIOD_API_TX_TIMEOUT_MIN_S)
+        return RADIOD_API_EINVAL;
+    radio_backend_set_tx_timeout(s_radio, seconds);
     return RADIOD_API_OK;
 }
 

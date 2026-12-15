@@ -745,6 +745,17 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     i = iniparser_getint(ini, "main:reflected_threshold", 25);
     radio_h->reflected_threshold = (uint32_t) i;
 
+    /* Transmit timeout, seconds (0: none); radio.h */
+    i = iniparser_getint(ini, "main:tx_timeout", TX_TIMEOUT_DEFAULT_S);
+    if (i < 0)
+        i = 0;
+    else if (i > 0 && i < TX_TIMEOUT_MIN_S)
+    {
+        HLOGW(LOG_C, "main:tx_timeout = %d is below %d s; using %d", i, TX_TIMEOUT_MIN_S, TX_TIMEOUT_MIN_S);
+        i = TX_TIMEOUT_MIN_S;
+    }
+    radio_h->tx_timeout_s = (uint32_t) i;
+
     /* BFO (stored for API compat; not used with Hamlib) */
     i = iniparser_getint(ini, "main:bfo", 0);
     radio_h->bfo_frequency = (uint32_t) i;

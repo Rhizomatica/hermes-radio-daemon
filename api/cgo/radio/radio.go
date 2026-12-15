@@ -76,6 +76,7 @@ type State struct {
 	SMeterValid    bool
 	SMeterDB       float64 // dB relative to S9
 	Protection     bool
+	TxTimedOut     bool // the last transmission was cut by the transmit timeout
 	DigitalVoice   bool
 	NoiseReduction bool   // the active profile's
 	Backend        string // sbitx, hamlib
@@ -118,7 +119,12 @@ type Settings struct {
 	SWRLimitX10            uint32 // SWR x 10 that trips high-SWR protection
 	HasBfo                 bool   // the sBitx; false on Hamlib radios
 	BfoHz                  uint32
+	TxTimeoutS             uint32 // the longest single transmission; 0: none
 }
+
+// TxTimeoutMinS is the shortest transmit timeout but none (0): radiod_api.h's
+// RADIOD_API_TX_TIMEOUT_MIN_S, which binding.go checks it against.
+const TxTimeoutMinS = 10
 
 // DigiSettings are the CW, RTTY and D-STAR settings.
 type DigiSettings struct {
@@ -368,6 +374,9 @@ type Radio interface {
 	SetStep(hz uint32) error
 	SetSWRLimit(swrX10 uint32) error
 	SetBfo(hz uint32) error // ErrNotSupported on Hamlib radios
+	// SetTxTimeout sets the transmit timeout: 0 (none) or at least
+	// TxTimeoutMinS, else ErrInvalid.
+	SetTxTimeout(seconds uint32) error
 
 	// Controls lists the rig's controls (capabilities, no CAT traffic).
 	Controls() []Control

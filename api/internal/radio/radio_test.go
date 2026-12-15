@@ -226,13 +226,13 @@ func contains(list any, s string) bool {
 }
 
 // /radio/settings: what radiod keeps once for the station. On a Hamlib radio
-// there is no BFO (null, and refused); there is no transmit timeout yet.
+// there is no BFO (null, and refused).
 func TestRadioSettings(t *testing.T) {
 	e := testapi.New(t)
 	r := e.Do("GET", "/radio/settings", "")
 	j := r.JSON(t)
 	if r.Status != 200 || j["default_profile"] != 0.0 || j["default_profile_fallback_s"] != nil ||
-		j["step_hz"] != 100.0 || j["swr_limit"] != 2.5 || j["bfo_hz"] != nil || j["tx_timeout_s"] != nil {
+		j["step_hz"] != 100.0 || j["swr_limit"] != 2.5 || j["bfo_hz"] != nil || j["tx_timeout_s"] != 300.0 {
 		t.Fatalf("GET /radio/settings = %d %s", r.Status, r.Body)
 	}
 	for _, k := range []string{"default_profile", "default_profile_fallback_s", "step_hz", "swr_limit", "bfo_hz", "tx_timeout_s"} {
@@ -268,7 +268,11 @@ func TestRadioSettingsRefused(t *testing.T) {
 		`{"default_profile":2}`:              "default_profile",
 		`{"default_profile_fallback_s":0}`:   "default_profile_fallback_s",
 		`{"bfo_hz":40036000}`:                "bfo_hz",
-		`{"tx_timeout_s":60}`:                "tx_timeout_s",
+		`{"tx_timeout_s":9}`:                 "tx_timeout_s",
+		`{"tx_timeout_s":-1}`:                "tx_timeout_s",
+		`{"tx_timeout_s":null}`:              "tx_timeout_s",
+		`{"default_profile":null}`:           "default_profile",
+		`{"swr_limit":null}`:                 "swr_limit",
 		`{"step_hz":250,"ref_threshold":25}`: "ref_threshold",
 	}
 	for body, field := range cases {
@@ -281,6 +285,28 @@ func TestRadioSettingsRefused(t *testing.T) {
 	}
 	if s := e.Radio.Settings(); s.StepHz != 100 {
 		t.Errorf("a refused PATCH changed the step to %d", s.StepHz)
+	}
+}
+
+// The transmit timeout: 0 (none) or at least 10 s; the radio gets it, and
+// the radio state reports a transmission it cut.
+func TestRadioSettingsTxTimeout(t *testing.T) {
+	e := testapi.New(t)
+	for body, want := range map[string]uint32{`{"tx_timeout_s":60}`: 60, `{"tx_timeout_s":0}`: 0, `{"tx_timeout_s":10}`: 10} {
+		r := e.Do("PATCH", "/radio/settings", body)
+		if r.Status != 200 || r.JSON(t)["tx_timeout_s"] != float64(want) {
+			t.Errorf("PATCH %s = %d %s", body, r.Status, r.Body)
+		}
+		if s := e.Radio.Settings(); s.TxTimeoutS != want {
+			t.Errorf("PATCH %s reached the radio as %d", body, s.TxTimeoutS)
+		}
+	}
+	if j := e.Do("GET", "/radio", "").JSON(t); j["tx_timeout"] != false {
+		t.Errorf("tx_timeout before a cut = %v", j["tx_timeout"])
+	}
+	e.Radio.SetTxTimedOut(true)
+	if j := e.Do("GET", "/radio", "").JSON(t); j["tx_timeout"] != true {
+		t.Errorf("tx_timeout after a cut = %v", j["tx_timeout"])
 	}
 }
 

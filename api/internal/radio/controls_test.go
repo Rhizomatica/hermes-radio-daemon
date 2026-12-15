@@ -165,3 +165,66 @@ func strs(v any) []string {
 	}
 	return out
 }
+
+// rig.controls lists every control of the rig, levels then funcs then
+// parms, each with its type, access and range, without reading the rig.
+func TestRigControls(t *testing.T) {
+	e := testapi.New(t)
+	before := e.Radio.ControlReads()
+	r := e.Cmd("rig.controls", "")
+	if r["ok"] != true {
+		t.Fatalf("rig.controls = %v", r)
+	}
+	list, _ := replyData(r)["controls"].([]any)
+	var names []string
+	by := map[string]map[string]any{}
+	for _, x := range list {
+		c := x.(map[string]any)
+		names = append(names, c["name"].(string))
+		by[c["name"].(string)] = c
+	}
+	if got := strings.Join(names, ","); got != "AF,PREAMP,RF,STRENGTH,NB,TUNER,BACKLIGHT" {
+		t.Errorf("rig.controls order = %s", got)
+	}
+	want := map[string]string{
+		"AF":        `{"name":"AF","kind":"level","type":"float","get":true,"set":true,"min":0,"max":1,"step":0.01}`,
+		"PREAMP":    `{"name":"PREAMP","kind":"level","type":"int","get":true,"set":true,"min":0,"max":20,"step":10}`,
+		"STRENGTH":  `{"name":"STRENGTH","kind":"level","type":"int","get":true,"set":false,"min":-54,"max":60,"step":0}`,
+		"NB":        `{"name":"NB","kind":"func","type":"bool","get":true,"set":true,"min":null,"max":null,"step":null}`,
+		"TUNER":     `{"name":"TUNER","kind":"func","type":"bool","get":false,"set":true,"min":null,"max":null,"step":null}`,
+		"BACKLIGHT": `{"name":"BACKLIGHT","kind":"parm","type":"float","get":true,"set":true,"min":0,"max":1,"step":0}`,
+	}
+	for name, js := range want {
+		var w map[string]any
+		if err := json.Unmarshal([]byte(js), &w); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := json.Marshal(by[name], json.Deterministic(true))
+		exp, _ := json.Marshal(w, json.Deterministic(true))
+		if string(got) != string(exp) {
+			t.Errorf("rig.controls %s = %s, want %s", name, got, exp)
+		}
+	}
+	if n := e.Radio.ControlReads(); n != before {
+		t.Errorf("rig.controls read the rig %d times", n-before)
+	}
+	if r := e.Cmd("rig.controls", `{"x":1}`); r["ok"] != false || ctrlErrCode(r) != "bad_request" {
+		t.Errorf("rig.controls with an argument = %v", r)
+	}
+}
+
+// A watch may name every readable control: the old cap of 32 names is gone,
+// and the rig's own list bounds it.
+func TestRigWatchEveryControl(t *testing.T) {
+	e := testapi.New(t)
+	r := e.Cmd("rig.controls", "")
+	var names []string
+	for _, x := range replyData(r)["controls"].([]any) {
+		if c := x.(map[string]any); c["get"] == true {
+			names = append(names, `"`+c["name"].(string)+`"`)
+		}
+	}
+	if r := e.Cmd("rig.watch", `{"names":[`+strings.Join(names, ",")+`]}`); r["ok"] != true {
+		t.Errorf("rig.watch of every readable control = %v", r)
+	}
+}

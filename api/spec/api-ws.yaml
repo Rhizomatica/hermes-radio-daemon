@@ -612,6 +612,7 @@ components:
         - radio.select_profile
         - radio.ptt
         - radio.reset_protection
+        - rig.controls
         - rig.get
         - rig.set
         - rig.watch
@@ -654,9 +655,10 @@ components:
             - type: object
               maxProperties: 0
               description: |
-                For `radio.reset_protection`, `rtc.close`, and `ale.stop`, `ale.accept`,
-                `ale.reject`, `ale.terminate` (operator; each as its `/ale` REST operation,
-                replying with ALE's state). `ale.sound` takes this too, or `AleSoundArgs`.
+                For `radio.reset_protection`, `rtc.close`, `rig.controls` (readonly; its
+                reply is `RigControls`), and `ale.stop`, `ale.accept`, `ale.reject`,
+                `ale.terminate` (operator; each as its `/ale` REST operation, replying with
+                ALE's state). `ale.sound` takes this too, or `AleSoundArgs`.
     RadioSetArgs:
       type: object
       title: radio.set (operator)
@@ -684,6 +686,36 @@ components:
       required: ["on"]
       properties:
         "on": { type: boolean }
+    RigControls:
+      type: object
+      title: rig.controls (readonly) reply
+      description: |
+        Every control the radio has, as its backend reports it: levels, then functions, then
+        parameters, each by name. Hamlib radios list what their capabilities declare, so each
+        model shows its own controls; the sBitx lists AF, RF, MICGAIN, RFPOWER, AGC, NR,
+        COMP and the meters STRENGTH, SWR and RFPOWER_METER_WATTS. Nothing is read from the
+        radio. A client builds its controls from this list rather than from names it knows:
+        a level that can be set is a slider over `min`..`max` (a number field without a
+        range), one that can only be read is a meter, a function is a switch, and parameters
+        are rig-wide settings. `AGC` is an index (Hamlib's: 0 off, 1 superfast, 2 fast, 3
+        slow, 4 user, 5 medium, 6 auto).
+      required: [controls]
+      properties:
+        controls:
+          type: array
+          items: { $ref: "#/components/schemas/RigControl" }
+    RigControl:
+      type: object
+      required: [name, kind, type, get, set, min, max, step]
+      properties:
+        name: { type: string, description: "radiod's control vocabulary (`radio/radio_controls.h`): Hamlib's spelling.", examples: [AF, NB, BACKLIGHT] }
+        kind: { type: string, enum: [level, func, parm], description: "A value, an on/off switch, or a rig-wide parameter." }
+        type: { type: string, enum: [float, int, bool], description: "How its value is carried: `bool` for every func." }
+        get: { type: boolean, description: "`rig.get` and `rig.watch` can read it." }
+        set: { type: boolean, description: "`rig.set` can set it." }
+        min: { type: [number, "null"], description: "The range the radio gives; null when it gives none, and for a func." }
+        max: { type: [number, "null"] }
+        step: { type: [number, "null"], description: "The step within the range; 0: any value in it." }
     RigGetArgs:
       type: object
       title: rig.get (operator)
@@ -709,7 +741,11 @@ components:
     RigWatchArgs:
       type: object
       title: rig.watch (operator)
-      description: The controls `radio.rig` events report for this client; an empty list stops.
+      description: |
+        The controls `radio.rig` events report for this client; an empty list stops. Any of
+        the radio's readable controls (`rig.controls`), each once. Each is one read of the
+        radio per interval: on a slow CAT link, a long list is read more slowly than
+        `interval_ms` asks.
       required: [names]
       properties:
         names:

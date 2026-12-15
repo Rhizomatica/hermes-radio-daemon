@@ -195,6 +195,14 @@ bool radio_backend_unkey_ptt(radio *radio_h, ptt_source src, long id);
 bool radio_backend_holds_ptt(radio *radio_h, ptt_source src, long id);
 void radio_backend_set_bfo(radio *radio_h, uint32_t frequency);
 void radio_backend_set_reflected_threshold(radio *radio_h, uint32_t ref_threshold);
+/* The transmit timeout, seconds (0: none; else at least TX_TIMEOUT_MIN_S,
+ * which the caller checks); saved to main:tx_timeout. */
+void radio_backend_set_tx_timeout(radio *radio_h, uint32_t seconds);
+/* Unkeys a transmission longer than tx_timeout_s (radio.h); one check at
+ * now_ms (monotonic), run every TX_WATCHDOG_TICK_MS by
+ * radio_backend_tx_watchdog_thread until shutdown_. */
+void radio_backend_tx_watchdog(radio *radio_h, int64_t now_ms);
+void *radio_backend_tx_watchdog_thread(void *radio_h_v);
 void radio_backend_set_speaker_volume(radio *radio_h, uint32_t speaker_level, uint32_t profile);
 void radio_backend_set_serial(radio *radio_h, uint32_t serial);
 void radio_backend_set_profile_timeout(radio *radio_h, int32_t timeout);

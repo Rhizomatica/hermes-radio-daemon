@@ -49,6 +49,7 @@ typedef struct {
     bool     s_meter_valid;
     double   s_meter_db;          /* dB relative to S9 */
     bool     protection;          /* high-SWR protection tripped */
+    bool     tx_timed_out;        /* the last transmission was cut by the transmit timeout */
     bool     digital_voice;
     bool     noise_reduction;     /* the active profile's, on received audio */
     char     backend[8];          /* sbitx, hamlib */
@@ -95,6 +96,7 @@ typedef struct {
     uint32_t swr_limit_x10;              /* SWR x 10 that trips protection */
     bool     has_bfo;                    /* the sBitx; false on Hamlib radios */
     uint32_t bfo_hz;                     /* absolute frequency, when has_bfo */
+    uint32_t tx_timeout_s;               /* longest single transmission; 0: none */
 } radiod_api_settings;
 
 void     radiod_api_state_get(radiod_api_state *out);
@@ -117,6 +119,10 @@ int radiod_api_set_default_profile_fallback(int32_t seconds);   /* -1: never */
 int radiod_api_set_step(uint32_t hz);
 int radiod_api_set_swr_limit(uint32_t swr_x10);                  /* >= 10 */
 int radiod_api_set_bfo(uint32_t hz);                             /* ENOTSUP on Hamlib */
+/* The transmit timeout: 0 (none) or at least RADIOD_API_TX_TIMEOUT_MIN_S
+ * (radio.h's TX_TIMEOUT_MIN_S); saved to main:tx_timeout. */
+#define RADIOD_API_TX_TIMEOUT_MIN_S 10
+int radiod_api_set_tx_timeout(uint32_t seconds);
 /* PTT for hermes.v1 connection conn_id, which then owns it: the radio
  * unkeys when that connection closes, as for any websocket client.
  * on: 0; EPROTECT with the SWR protection tripped; EBUSY while another

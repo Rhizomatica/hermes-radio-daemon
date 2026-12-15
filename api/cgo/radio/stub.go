@@ -83,7 +83,7 @@ func NewStub() *Stub {
 			{Profile: 0, FrequencyHz: 7100000, Mode: "USB", Power: 10, Volume: 50},
 			{Profile: 1, FrequencyHz: 14200000, Mode: "USB", Power: 100, Volume: 50},
 		},
-		settings: Settings{DefaultProfile: 0, DefaultProfileFallback: -1, StepHz: 100, SWRLimitX10: 25},
+		settings: Settings{DefaultProfile: 0, DefaultProfileFallback: -1, StepHz: 100, SWRLimitX10: 25, TxTimeoutS: 300},
 		controls: []Control{
 			{Name: "AF", Kind: Level, Float: true, CanGet: true, CanSet: true, Min: 0, Max: 1, Step: 0.01},
 			{Name: "RF", Kind: Level, Float: true, CanGet: true, CanSet: true, Min: 0, Max: 1, Step: 0.01},
@@ -440,6 +440,20 @@ func (s *Stub) SetStep(hz uint32) error {
 		return nil
 	})
 }
+
+func (s *Stub) SetTxTimeout(v uint32) error {
+	return s.setting(func(st *Settings) error {
+		if v != 0 && v < TxTimeoutMinS {
+			return ErrInvalid
+		}
+		st.TxTimeoutS = v
+		return nil
+	})
+}
+
+// SetTxTimedOut sets the flag State reports when the transmit timeout cut
+// the last transmission, for tests.
+func (s *Stub) SetTxTimedOut(on bool) { s.mu.Lock(); s.state.TxTimedOut = on; s.mu.Unlock() }
 
 func (s *Stub) SetSWRLimit(v uint32) error {
 	return s.setting(func(st *Settings) error {

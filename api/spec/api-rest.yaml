@@ -3879,6 +3879,11 @@ components:
           type: [number, "null"]
           description: dB relative to S9; null when the rig gives no reading.
         protection: {type: boolean, description: High-SWR protection tripped.}
+        tx_timeout:
+          type: boolean
+          description: |
+            The last transmission was cut by the transmit timeout (`RadioSettings.tx_timeout_s`);
+            false again at the next key-up.
         digital_voice: {type: boolean}
         noise_reduction: {type: boolean, description: The active profile's noise_reduction.}
         backend: {type: string, enum: [sbitx, hamlib, none]}
@@ -3944,7 +3949,7 @@ components:
       type: object
       description: |
         Settings radiod keeps once for the station, not per profile.
-      required: [default_profile, default_profile_fallback_s, step_hz, swr_limit, bfo_hz]
+      required: [default_profile, default_profile_fallback_s, step_hz, swr_limit, bfo_hz, tx_timeout_s]
       properties:
         default_profile: {type: integer, minimum: 0}
         default_profile_fallback_s:
@@ -3969,11 +3974,13 @@ components:
             The sBitx's beat-frequency oscillator, an absolute frequency in Hz
             (`main:bfo`, e.g. 40035000). null on Hamlib radios, which don't use it.
         tx_timeout_s:
-          type: [integer, "null"]
-          minimum: 10
+          type: integer
+          minimum: 0
           description: |
-            The longest single transmission; after it the station unkeys and reports
-            `tx_timeout`. null when the radio backend doesn't support one yet.
+            The longest single transmission, in seconds; 0: none. After it the station unkeys,
+            whoever keyed it (a client, CAT, a modem, ALE, the rig's front panel), and
+            `RadioState.tx_timeout` says so. AM and DRM broadcasts are exempt: they stay keyed
+            until unkeyed. `main:tx_timeout` in core.ini; 300 by default.
     RadioSettingsPatch:
       type: object
       properties:
@@ -3982,7 +3989,7 @@ components:
         step_hz: {type: integer, minimum: 1}
         swr_limit: {type: number, minimum: 1.0, multipleOf: 0.1}
         bfo_hz: {type: integer, minimum: 0, description: "sBitx only; refused (422) on Hamlib radios."}
-        tx_timeout_s: {type: integer, minimum: 10, description: "Refused (422) while the radio has no transmit timeout (`tx_timeout_s` null)."}
+        tx_timeout_s: {type: integer, minimum: 0, description: "0 (none) or at least 10 seconds."}
 
     ModemStatus:
       type: object

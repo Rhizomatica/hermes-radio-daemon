@@ -2276,7 +2276,7 @@ curl -sS -X GET "$BASE/radio/settings" \
 | `step_hz` | integer |  | min 1 |
 | `swr_limit` | number |  | min 1.0 |
 | `bfo_hz` | integer |  | sBitx only; refused (422) on Hamlib radios; min 0 |
-| `tx_timeout_s` | integer |  | Refused (422) while the radio has no transmit timeout (`tx_timeout_s` null); min 10 |
+| `tx_timeout_s` | integer |  | 0 (none) or at least 10 seconds; min 0 |
 
 **Responses**
 
@@ -4611,7 +4611,7 @@ Settings radiod keeps once for the station, not per profile.
 | `step_hz` | integer | yes | The tuning step; min 1 |
 | `swr_limit` | number | yes | The SWR above which high-SWR protection trips, e.g. 2.5 for 2.5:1. radiod stores it as SWR × 10 (`main:reflected_threshold` = 25); min 1.0 |
 | `bfo_hz` | integer or null | yes | The sBitx's beat-frequency oscillator, an absolute frequency in Hz (`main:bfo`, e.g. 40035000). null on Hamlib radios, which don't use it; min 0 |
-| `tx_timeout_s` | integer or null |  | The longest single transmission; after it the station unkeys and reports `tx_timeout`. null when the radio backend doesn't support one yet; min 10 |
+| `tx_timeout_s` | integer | yes | The longest single transmission, in seconds; 0: none. After it the station unkeys, whoever keyed it (a client, CAT, a modem, ALE, the rig's front panel), and `RadioState.tx_timeout` says so. AM and DRM broadcasts are exempt: they stay keyed until unkeyed. `main:tx_timeout` in core.ini; 300 by default; min 0 |
 
 <a id="schema-radiosettingspatch"></a>
 ### RadioSettingsPatch
@@ -4623,7 +4623,7 @@ Settings radiod keeps once for the station, not per profile.
 | `step_hz` | integer |  | min 1 |
 | `swr_limit` | number |  | min 1.0 |
 | `bfo_hz` | integer |  | sBitx only; refused (422) on Hamlib radios; min 0 |
-| `tx_timeout_s` | integer |  | Refused (422) while the radio has no transmit timeout (`tx_timeout_s` null); min 10 |
+| `tx_timeout_s` | integer |  | 0 (none) or at least 10 seconds; min 0 |
 
 <a id="schema-radiostate"></a>
 ### RadioState
@@ -4640,6 +4640,7 @@ Settings radiod keeps once for the station, not per profile.
 | `ref_w` | number or null |  |  |
 | `s_meter_db` | number or null |  | dB relative to S9; null when the rig gives no reading |
 | `protection` | boolean |  | High-SWR protection tripped |
+| `tx_timeout` | boolean |  | The last transmission was cut by the transmit timeout (`RadioSettings.tx_timeout_s`); false again at the next key-up |
 | `digital_voice` | boolean |  |  |
 | `noise_reduction` | boolean |  | The active profile's noise_reduction |
 | `backend` | one of `sbitx`, `hamlib`, `none` | yes |  |
