@@ -874,7 +874,7 @@ static void handle_ws_command(radio *radio_h, ws_conn_t *c,
             { send_cmd_error(c, cmd, "missing key or value"); return; }
             if (radio_h->txrx_state == IN_TX)
             { send_cmd_error(c, cmd, "refused while transmitting"); return; }
-            if (!cfg_drm_param_set(radio_h, key, text))
+            if (!cfg_drm_param_save(radio_h, key, text))
             {
                 char why[224];
                 snprintf(why, sizeof(why), "not valid (%s)", cfg_drm_param_ranges);
@@ -894,16 +894,8 @@ static void handle_ws_command(radio *radio_h, ws_conn_t *c,
             send_cmd_error(c, cmd, why);
             return;
         }
-        if      (!strcmp(key, "cw_wpm"))       radio_h->cw_wpm       = (uint16_t) v;
-        else if (!strcmp(key, "cw_pitch"))     radio_h->cw_pitch     = (uint16_t) v;
-        else if (!strcmp(key, "rtty_baud"))    radio_h->rtty_baud    = (uint16_t) v;
-        else if (!strcmp(key, "rtty_mark"))    radio_h->rtty_mark    = (uint16_t) v;
-        else if (!strcmp(key, "rtty_shift"))   radio_h->rtty_shift   = (uint16_t) v;
-        else if (!strcmp(key, "dstar_verbose")) radio_h->dstar_verbose = (uint16_t) v;
-        else if (!strcmp(key, "dstar_denoise")) radio_h->dstar_denoise = (uint16_t) v;
-        else if (!strcmp(key, "dstar_encrypt")) radio_h->dstar_encrypt = (uint16_t) (v != 0);
-        else if (!strcmp(key, "rade_encrypt"))  radio_h->rade_encrypt  = (uint16_t) (v != 0);
-        else { send_cmd_error(c, cmd, "unknown key"); return; }
+        if (!cfg_digi_param_set(radio_h, key, (long) v))
+        { send_cmd_error(c, cmd, "unknown key"); return; }
         send_cmd_result(c, cmd, true, "OK"); return;
     }
 

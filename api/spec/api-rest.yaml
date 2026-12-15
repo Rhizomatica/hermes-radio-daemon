@@ -1688,6 +1688,9 @@ paths:
       tags: [digi]
       operationId: updateDigiSettings
       summary: Change CW, RTTY, D-STAR or RADE V2 settings, voice encryption included.
+      description: |
+        Applied at the next over, and saved to radiod's configuration within seconds, so a
+        restart keeps them.
       x-hermes-role: operator
       requestBody:
         required: true

@@ -15,6 +15,7 @@
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include "unity.h"
 #include "radio.h"
@@ -399,6 +400,69 @@ static void test_drm_param_ranges(void)
     unlink(path);
 }
 
+/* Every setting changed at runtime reaches the config file: the digi and
+ * DRM settings, and a profile's, are put in the config and mark it dirty;
+ * the write replaces the file whole (no .new left), through a symlink
+ * without breaking it, keeping its mode. */
+static void test_runtime_changes_saved(void)
+{
+    char dir[] = "/tmp/controls_test_saveXXXXXX";
+    TEST_ASSERT_NOT_NULL(mkdtemp(dir));
+    char real[256], link[256], tmp[300];
+    snprintf(real, sizeof(real), "%s/core.ini.real", dir);
+    snprintf(link, sizeof(link), "%s/core.ini", dir);
+    snprintf(tmp, sizeof(tmp), "%s" CFG_TMP_SUFFIX, real);
+    FILE *f = fopen(real, "w");
+    fputs("[main]\ncw_wpm = 20\nrade_encrypt = 0\n\n[tx_band0]\nscale = 1.0\n", f);
+    fclose(f);
+    TEST_ASSERT_EQUAL_INT(0, chmod(real, 0640));
+    TEST_ASSERT_EQUAL_INT(0, symlink("core.ini.real", link));
+
+    radio *r = calloc(1, sizeof(*r));
+    pthread_mutex_init(&r->cfg_mutex, NULL);
+    snprintf(r->cfg_radio_path, sizeof(r->cfg_radio_path), "%s", link);
+    TEST_ASSERT_TRUE(init_config_radio(r, link));
+    r->cfg_user = dictionary_new(0);
+    r->cfg_radio_dirty = false;
+
+    TEST_ASSERT_TRUE(cfg_digi_param_set(r, "rade_encrypt", 7));
+    TEST_ASSERT_EQUAL_UINT16(1, r->rade_encrypt);
+    TEST_ASSERT_TRUE(r->cfg_radio_dirty);
+    TEST_ASSERT_TRUE(cfg_digi_param_set(r, "cw_wpm", 25));
+    TEST_ASSERT_FALSE(cfg_digi_param_set(r, "cw_wpm", 0));         /* out of range */
+    TEST_ASSERT_FALSE(cfg_digi_param_set(r, "no_such_key", 1));
+    TEST_ASSERT_EQUAL_UINT16(25, r->cw_wpm);
+    TEST_ASSERT_TRUE(cfg_drm_param_save(r, "drm_label", "B0AA"));
+    TEST_ASSERT_FALSE(cfg_drm_param_save(r, "drm_label", "a=b"));
+
+    cfg_save_profile_u32(r, 1, "filter_width", 2400);
+    TEST_ASSERT_TRUE(r->cfg_user_dirty);
+    TEST_ASSERT_EQUAL_INT(2400, iniparser_getint(r->cfg_user, "profile1:filter_width", 0));
+
+    TEST_ASSERT_TRUE(write_config_radio(r, link));
+    struct stat st;
+    TEST_ASSERT_EQUAL_INT(0, lstat(link, &st));
+    TEST_ASSERT_TRUE(S_ISLNK(st.st_mode));                          /* still a link */
+    TEST_ASSERT_EQUAL_INT(0, stat(real, &st));
+    TEST_ASSERT_EQUAL_UINT32(0640, st.st_mode & 07777);
+    TEST_ASSERT_NOT_EQUAL(0, access(tmp, F_OK));                    /* nothing left behind */
+    dictionary *back = iniparser_load(link);
+    TEST_ASSERT_NOT_NULL(back);
+    TEST_ASSERT_EQUAL_INT(1, iniparser_getint(back, "main:rade_encrypt", 0));
+    TEST_ASSERT_EQUAL_INT(25, iniparser_getint(back, "main:cw_wpm", 0));
+    TEST_ASSERT_EQUAL_STRING("B0AA", iniparser_getstring(back, "main:drm_label", ""));
+    TEST_ASSERT_TRUE(iniparser_getdouble(back, "tx_band0:scale", 0.0) > 0.0);    /* the rest kept */
+    iniparser_freedict(back);
+
+    close_config_radio(r);
+    close_config_user(r);
+    pthread_mutex_destroy(&r->cfg_mutex);
+    free(r);
+    unlink(link);
+    unlink(real);
+    rmdir(dir);
+}
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -415,6 +479,7 @@ int main(void)
     RUN_TEST(test_voice_key_refresh);
     RUN_TEST(test_digi_param_ranges);
     RUN_TEST(test_drm_param_ranges);
+    RUN_TEST(test_runtime_changes_saved);
     int failed = UNITY_END();
     free(r);
     return failed;
