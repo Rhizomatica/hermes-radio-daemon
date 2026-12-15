@@ -121,7 +121,7 @@ The PDU fields they use are sent as the standard says for "none".
   which waveform our calls and soundings use; a call or a sounding may give its own (the API's
   `waveform`, 2026-12-14). Answers use the waveform of the call; a station receives both always. A
   setting per channel in the channel list is not built. Choosing by the channel's last measured SNR
-  (`auto`) waits for LQA (§5, phase 5).
+  (`auto`) waits for LQA (§5, phase 5; §17).
 - **The modem, in C, from scratch.** Nothing we have does serial-tone 8PSK: Mercury's PSK is OFDM.
   - **Sample rate:** 2400 symbols/s doesn't divide 8 kHz, so the modem runs at 9600 Hz (4 samples
     a symbol) behind a 6:5 resampler to `modem_audio`'s 8 kHz.
@@ -150,7 +150,8 @@ Each phase is measured before the next.
 | 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5). **Done** 2026-12-12: §11 |
 | 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it. **Done** 2026-12-12: §12 (and the IC-7100 over Hamlib) |
 | 4 | **A peer.** A WALE-capable radio (Falcon III, Collins) to call and be called by, or recordings of real WALE calls to decode. | linked with a radio we didn't write |
-| 5 | Later, as needed: LQA (G.5.5.10) and with it `wale_waveform = auto`, synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
+| 5 | **Link quality and the channels' noise:** 4G measurements into the 2G store, best-first calling for both generations, a noise floor per channel, the two-way LQA exchange, `GET /ale/lqa` (§17). | the tests of §17.5, and on air the call going first to the channel that worked |
+| 6 | Later, as needed: `wale_waveform = auto` and re-linking on a fading link (both from phase 5), synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
 
 Phases 0–2 need no radio and settle whether our reading of the standard is right; phase 4 is
 the only real proof of interoperability.
@@ -187,6 +188,8 @@ the only real proof of interoperability.
 - E. E. Johnson, *Wideband ALE — the next generation of HF*, HF'16, 2016; and *Third-generation
   and wideband HF radio communications* (book).
 - STANAG 5066 Ed. 3 (the CRC).
+- ITU-R Handbook *A tutorial on frequency adaptive communication systems in the HF bands*
+  (HDB-64, 2022), and Recommendations ITU-R F.1110 and F.1778 (link quality and channel use, §17).
 
 ## 9. Phase 0: the tables
 
@@ -671,3 +674,112 @@ waveform, the confirm after the whole transmission; a message PDU lost, and the 
 longest AMD; ringing calls accepted at the end of the window in each waveform, refused, and not
 answered; a stand-alone message), `test_wale_rx` (21: a spoiled message PDU stepped over, in each
 waveform), `test_ale_handoff` (the tokens left out). Not yet on the air.
+
+## 17. Phase 5: link quality and the channel noise floor (plan)
+
+ITU-R's tutorial on adaptive HF (Handbook HDB-64, 2022) puts link quality analysis at the
+centre of an adaptive system: a memory of how well each station was heard on each channel, kept
+up to date by soundings and by every call, and used to call on the best channel first. It also has
+each station measure its own channels' noise and interference, so the ones a station can't use are
+tried last. 141D asks for the same: the Other Station Table (G.4.2.3) holds link quality measured
+whenever a PDU is received (G.4.1.5), soundings feed it (G.5.5.10.1), a two-way LQA exchange
+refreshes it on command (G.5.5.10.2), and the Automatic Channel Selection picks calling channels
+from it (G.5.4.1). Recommendation ITU-R F.1778 adds that an adaptive system should use as few
+channels as it can.
+
+**What we have.**
+- **2G:** PC-ALE keeps link quality per station and channel (`LQADatabase`: SNR, BER, SINAD and a
+  noise floor, time-weighted, newest heaviest), saves it in `ale:lqa_file`, and orders a 2G call's
+  channels best first (`ALEController::initiate_call`). `ale:auto_sounding` sounds the channels
+  whose entries are stale.
+- **4G:** the receiver measures every PDU's SNR in 3 kHz (`wale_rx`), and the confirm carries the
+  SNR of the request (`wale_snr_field`). Nothing keeps either: a 4G call tries the channels in list
+  order from the last one tried.
+- **Noise:** the receivers see the noise on every channel they dwell on, and on a Hamlib radio
+  radiod already reads the S-meter over CAT (`RIG_LEVEL_STRENGTH`, `s_meter_db`). Nothing records
+  either per channel.
+
+### 17.1 One link quality store for both generations
+
+The 4G side writes to PC-ALE's store instead of keeping a second one (one store, one file, one
+ranking). The key is the station's ALE address, which 4G already maps from its 16-bit number
+through `ale:wale_address_file`, so a station called in 2G one day and in 4G the next has a single
+history.
+
+- **What is recorded, and when** (the time comes with each entry):
+  - **SNR here:** every 4G PDU this station decodes from another (a call, a confirm, a sounding, a
+    message, a terminate), against that station and the channel it came on;
+  - **SNR there:** the SNR field of every confirm we receive, which is how well the other station
+    heard our request (G.5.5.2).
+  - **Failures:** a call not answered on a channel also counts, with no SNR. A channel that never
+    answers drops down the order, though nothing was ever measured on it.
+- **The two directions are kept apart.** PC-ALE's entry has one SNR; it gains a second for the SNR
+  reported by the far end, which 2G's LQA reports would fill as well (a change to PC-ALE).
+- **The score of a channel for a station is the worse of the two directions,** each time-weighted:
+  a link that hears well one way only fails all the same. The handbook adds the two sides' scores
+  instead, but with SNR in dB the sum hides a direction that doesn't close.
+- **Age:** entries older than `ale:lqa_max_age_h` (default 24 hours, one full turn of propagation)
+  no longer rank. They stay in the file, as last seen.
+
+### 17.2 Calling on the best channel first
+
+A 4G call orders its channels as a 2G call does, best score first, with three groups:
+
+1. channels known good for that station: a recent score at or above the waveform's 50 % point
+   (Tables G-III and G-IV; −5 dB for Deep WALE on a fading channel, +5 dB for Fast WALE);
+2. channels with no recent entry, in list order;
+3. channels known poor, then channels whose noise is high (§17.3), best first.
+
+So a station with no history behaves exactly as today, and an untried channel isn't buried below
+one known not to work. A 2G call gets the same three groups, so the two generations choose alike.
+
+### 17.3 The noise floor of each channel
+
+While scanning, each dwell with nothing decoded measures the channel's noise floor, and how often
+something is heard that isn't for this station (G.4.2.1's channel record keeps both: "recent
+occupancy").
+
+- **Where it is measured:**
+  - **on the sBitx,** on radiod's own receive chain ahead of its AGC (`dsp/sbitx_dsp.c`), in dB
+    relative to full scale;
+  - **on a Hamlib radio,** from the S-meter read over CAT at the end of the dwell. Its audio has
+    already been through the radio's AGC, which lifts a quiet channel's noise to the same audio
+    level as a noisy one's, so the audio can't measure it.
+  Both are relative to the station's own receiver. That suits comparing one station's channels,
+  which is all this uses them for.
+- **How it is used:** a channel whose floor is more than `ale:noise_margin_db` (default 10 dB) above
+  the median of the channel list moves to group 3 for calls. It isn't dropped: it stays in the
+  scan, since another station may still reach us there, and the list is never emptied. Noise
+  changes faster than propagation, so a floor older than `ale:noise_max_age_min` (default 30
+  minutes) no longer counts.
+- **Kept in memory only:** a floor from before a restart says little about the channel now.
+
+### 17.4 Keeping it current, and seeing it
+
+- **Soundings:** a 4G sounding (LSU_Status) received is recorded like any PDU (G.5.5.10.1), and
+  `ale:auto_sounding` covers 4G channels as well as 2G ones.
+- **The two-way LQA exchange (G.5.5.10.2):** a call with Traffic Type = LQA Exchange, which the
+  called station answers with the SNR it measured, and which the caller ends at once
+  (LSU_Term, NO_MORE_TRAFFIC). Both stations record both directions. Through the API:
+  `POST /ale/lqa-exchange` with the station and, optionally, the channels (default all, one call a
+  channel; this transmits, like `/ale/call`).
+- **`GET /ale/lqa`:** for each station and channel, the SNR each way, the score, when it was last
+  measured and the number of measurements; and for each channel its noise floor, its occupancy and
+  their time. An `lqa` event on `ale.events` reports each new measurement.
+- **What it allows next:** `wale_waveform = auto` (Fast WALE where both directions are at or above
+  its 95 % point, Deep otherwise), and a link that fades re-linking on the next channel in the order.
+
+### 17.5 Done when
+
+- **Unit tests:** measurements in, the order out: the three groups, the worse direction ruling,
+  aged entries and floors ignored, a high-noise channel moved down but kept, the list never
+  emptied, a failure with no SNR moving a channel down.
+- **Simulation** (`wale_sim` with `utils/hf_channel.c`): three channels, one of them good, one poor
+  and one with high noise. After a few soundings, a 4G call reaches the good channel on its first
+  try.
+- **On the air:** two stations with two channels in different bands. After an LQA exchange, calls
+  go first to the channel that worked, and `GET /ale/lqa` matches what the two stations heard.
+
+**Sources added:** ITU-R Handbook *A tutorial on frequency adaptive communication systems in the
+HF bands* (HDB-64, 2022), §1.2.1 and §2.1.2; Recommendations ITU-R F.1110 and F.1778; 141D
+G.4.1.5, G.4.2.1, G.4.2.3, G.5.4.1, G.5.5.2 and G.5.5.10.
