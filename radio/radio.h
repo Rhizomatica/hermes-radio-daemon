@@ -626,6 +626,15 @@ typedef struct {
      * in-process on modem_audio, with main:mercury_config as its mercury.ini
      * and main:mercury_args as extra command-line options. */
     _Atomic bool enable_mercury;
+#define MERCURY_ENABLE_DEFAULT false
+/* The mercury.ini every HERMES Mercury reads, linked in or as its own
+ * process (the installer's modem.service passes the same -C): named, so a
+ * stray mercury.ini in a working directory cannot take its place. */
+#define MERCURY_CONFIG_DEFAULT "/etc/mercury/mercury.ini"
+/* No extra options: Mercury in radiod logs at main:log_level, which keeps
+ * its timing lines by default (RADIOD_LOG_LEVEL_DEFAULT). */
+#define MERCURY_ARGS_DEFAULT ""
+
     /* The ALE 2G receiver (modem/ale_link.c): ale:enable_ale listens on
      * modem_audio; ale:stock_receiver runs PC-ALE's per-word receiver,
      * ale:combine the combining one at each K listed (ALE_COMBINE_MAX). */
@@ -748,6 +757,11 @@ typedef struct {
      * ("" for none), main:log_jsonl for the file's format and main:log_utc
      * for UTC timestamps. */
     char log_level[16];
+/* timing: info and above, and the timing lines under info, which radiod
+ * itself does not write; Mercury in radiod does, its transfer summaries
+ * ("[TMG] [arq-timing] disconnect reason=... tx_bytes=... rx_bytes=...")
+ * that judge every on-air transfer. */
+#define RADIOD_LOG_LEVEL_DEFAULT "timing"
     char log_component_levels[256];
     char log_file[256];
     bool log_jsonl;
