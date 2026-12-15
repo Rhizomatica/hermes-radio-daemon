@@ -27,6 +27,7 @@ struct wale_link {
     int64_t  heard_ms;          /* something not ours last heard; INT64_MIN never */
     uint32_t capture_ms;        /* our call's or sounding's probe */
     uint8_t  sound_status;
+    int      sound_waveform;
     bool     lbt_for_sound;
     double   req_snr_db;        /* the request we answer, as heard */
     wale_end end;               /* why, once our LSU_Term has gone */
@@ -500,7 +501,7 @@ static void send_sound(wale_link *l)
 {
     wale_lsu s = { .type = WALE_LSU_STATUS, .code = l->sound_status, .ec = WALE_EC_3KHZ,
                    .caller = l->cfg.self, .vec_a = WALE_SUBCH_3KHZ };
-    if (send_one(l, &s, l->cfg.waveform, wale_capture_blocks_for(l->capture_ms)))
+    if (send_one(l, &s, l->sound_waveform, wale_capture_blocks_for(l->capture_ms)))
         set_state(l, WALE_SOUNDING);
     else
         ended(l, WALE_END_NO_KEY, "the radio would not key");
@@ -586,11 +587,21 @@ void wale_link_tx_done(wale_link *l, int64_t now_ms)
     }
 }
 
-bool wale_link_call(wale_link *l, uint16_t to, uint8_t traffic, const char *text, uint32_t capture_ms,
-                    int64_t now_ms)
+/* A call's or sounding's waveform: WALE_WAVEFORM_*, the cfg's for
+ * WALE_LINK_WAVEFORM_CFG; -1 if not one. */
+static int waveform_of(const wale_link *l, int waveform)
 {
+    if (waveform == WALE_LINK_WAVEFORM_CFG)
+        return l->cfg.waveform;
+    return waveform == WALE_WAVEFORM_DEEP || waveform == WALE_WAVEFORM_FAST ? waveform : -1;
+}
+
+bool wale_link_call(wale_link *l, uint16_t to, uint8_t traffic, const char *text, int waveform,
+                    uint32_t capture_ms, int64_t now_ms)
+{
+    const int w = waveform_of(l, waveform);
     if ((l->st != WALE_IDLE && l->st != WALE_CAPTURED) || to == l->cfg.self
-        || to == WALE_ADDR_NONE || traffic > WALE_FIELD6_MAX)
+        || to == WALE_ADDR_NONE || traffic > WALE_FIELD6_MAX || w < 0)
         return false;
     size_t n_msg = 0;
     if (text && text[0])
@@ -602,7 +613,7 @@ bool wale_link_call(wale_link *l, uint16_t to, uint8_t traffic, const char *text
     l->n_msg = n_msg;
     l->peer = to;
     l->traffic = traffic;
-    l->waveform = l->cfg.waveform;
+    l->waveform = w;
     l->we_called = true;
     l->capture_ms = capture_ms;
     l->lbt_for_sound = false;
@@ -611,11 +622,13 @@ bool wale_link_call(wale_link *l, uint16_t to, uint8_t traffic, const char *text
     return true;
 }
 
-bool wale_link_sound(wale_link *l, uint8_t status, uint32_t capture_ms, int64_t now_ms)
+bool wale_link_sound(wale_link *l, uint8_t status, int waveform, uint32_t capture_ms, int64_t now_ms)
 {
-    if (l->st != WALE_IDLE || status > WALE_FIELD6_MAX)
+    const int w = waveform_of(l, waveform);
+    if (l->st != WALE_IDLE || status > WALE_FIELD6_MAX || w < 0)
         return false;
     l->sound_status = status;
+    l->sound_waveform = w;
     l->capture_ms = capture_ms;
     l->lbt_for_sound = true;
     l->lbt_from_ms = now_ms;

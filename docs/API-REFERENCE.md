@@ -3727,7 +3727,8 @@ Mercury's, for the caller's UUCP or NNCP call (the transport layer places these 
 when ALE owns the radio, see `callNow`).
 
 With `generation` 4g (or none, and `ale:generation = 4g`) the call is 4G ALE (WALE,
-MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `ale:wale_waveform`, to
+MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `waveform` (or none, and
+`ale:wale_waveform`), to
 the station's 16-bit address from `ale:wale_address_file`; in scan mode it goes round the
 channel list. Its traffic type carries what `^D`, `handoff` and `voice_mode` ask for; the
 rest of the AMD text goes after the LSU_Req as a 4G text message (Text_Msg PDUs, G.5.6),
@@ -3744,13 +3745,14 @@ event naming the station it is for.
 | `handoff` | one of `data`, `voice` |  | What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer` |
 | `voice_mode` | one of `ssb`, `rade` |  | With handoff voice: SSB (the default) or RADEv2 |
 | `generation` | [AleGeneration](#schema-alegeneration) |  | 2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G) |
+| `waveform` | [AleWaveform](#schema-alewaveform) |  | A 4G call's or sounding's WALE waveform: Deep (about 1.5 s a call, down to -8 dB SNR) or Fast (0.24 s, from +1 dB) |
 
 **Responses**
 
 | Status | Meaning | Body |
 | --- | --- | --- |
 | 200 | Done; ALE's state after it. | `application/json` [AleState](#schema-alestate) |
-| 422 | Not an ALE address, or AMD text outside the expanded set. | `application/problem+json` [Problem](#schema-problem) |
+| 422 | Not an ALE address, AMD text outside the expanded set, or a `waveform` for a 2G call. | `application/problem+json` [Problem](#schema-problem) |
 | 409 | The ALE state does not allow it now (`busy`). | `application/problem+json` [Problem](#schema-problem) |
 | 503 | Mercury is not running, so there is no modem to ask (`code` = `not_running`). | `application/problem+json` [Problem](#schema-problem) |
 | 401 | Not logged in, or the session ended (`code` = `unauthenticated`). | `application/problem+json` [Problem](#schema-problem) |
@@ -3870,12 +3872,14 @@ automatic soundings are. Other stations' soundings arrive as `sounding` events.
 | --- | --- | --- | --- |
 | `twas` | boolean |  | A TWAS sounding: here, but not taking calls; default `False` |
 | `generation` | [AleGeneration](#schema-alegeneration) |  | 2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G) |
+| `waveform` | [AleWaveform](#schema-alewaveform) |  | A 4G call's or sounding's WALE waveform: Deep (about 1.5 s a call, down to -8 dB SNR) or Fast (0.24 s, from +1 dB) |
 
 **Responses**
 
 | Status | Meaning | Body |
 | --- | --- | --- |
 | 200 | Done; ALE's state after it. | `application/json` [AleState](#schema-alestate) |
+| 422 | Not a generation or a waveform, or a `waveform` for a 2G sounding. | `application/problem+json` [Problem](#schema-problem) |
 | 409 | The ALE state does not allow it now (`busy`). | `application/problem+json` [Problem](#schema-problem) |
 | 503 | Mercury is not running, so there is no modem to ask (`code` = `not_running`). | `application/problem+json` [Problem](#schema-problem) |
 | 401 | Not logged in, or the session ended (`code` = `unauthenticated`). | `application/problem+json` [Problem](#schema-problem) |
@@ -3905,6 +3909,7 @@ Every object the API sends or accepts. Field types link to other schemas.
 | `handoff` | one of `data`, `voice` |  | What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer` |
 | `voice_mode` | one of `ssb`, `rade` |  | With handoff voice: SSB (the default) or RADEv2 |
 | `generation` | [AleGeneration](#schema-alegeneration) |  | 2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G) |
+| `waveform` | [AleWaveform](#schema-alewaveform) |  | A 4G call's or sounding's WALE waveform: Deep (about 1.5 s a call, down to -8 dB SNR) or Fast (0.24 s, from +1 dB) |
 
 <a id="schema-aleevent"></a>
 ### AleEvent
@@ -3937,6 +3942,7 @@ Type: one of `2g`, `4g`
 | --- | --- | --- | --- |
 | `twas` | boolean |  | A TWAS sounding: here, but not taking calls; default `False` |
 | `generation` | [AleGeneration](#schema-alegeneration) |  | 2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G) |
+| `waveform` | [AleWaveform](#schema-alewaveform) |  | A 4G call's or sounding's WALE waveform: Deep (about 1.5 s a call, down to -8 dB SNR) or Fast (0.24 s, from +1 dB) |
 
 <a id="schema-alestartargs"></a>
 ### AleStartArgs
@@ -3968,6 +3974,13 @@ Type: one of `2g`, `4g`
 | `samples_dropped` | integer (int64) |  | RX audio the receivers fell behind on |
 | `generation` | one of `2g`, `4g` |  | Whose state this is: 2G (PC-ALE), or 4G (WALE) while a 4G call, link or sounding has the channel |
 | `calls_generation` | one of `2g`, `4g` |  | `ale:generation`: the calls and soundings this station places when they do not say |
+
+<a id="schema-alewaveform"></a>
+### AleWaveform
+
+A 4G call's or sounding's WALE waveform: Deep (about 1.5 s a call, down to -8 dB SNR) or Fast (0.24 s, from +1 dB). Without it, `ale:wale_waveform` (default deep). Only for 4G: with a 2G call or sounding, 422. The station called answers in the call's waveform.
+
+Type: one of `deep`, `fast`
 
 <a id="schema-app"></a>
 ### App
