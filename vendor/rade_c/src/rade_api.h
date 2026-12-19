@@ -212,6 +212,13 @@ RADE_EXPORT void rade_rx_set_agc(struct rade *r, int enable);
 // (so both frame alignments are offered); the hook may say which is a frame
 // (align), else frame sync picks. For keyed scrambling of the latent. NULL
 // removes it.
+// V2 only (daemon-local): the carrier position the receiver is on, as in
+// rade_v2_hook_frame.pos; RADE_V2_POS_CENTRE until it finds another is right
+RADE_EXPORT int rade_rx_carrier_pos(struct rade *r);
+// and whether that is known yet: 0 for a signal's first moments (1 s at most),
+// when the decoded speech may be noise from the wrong carriers
+RADE_EXPORT int rade_rx_carrier_known(struct rade *r);
+
 RADE_EXPORT void rade_set_latent_hook(struct rade *r, rade_v2_latent_hook hook, void *user);
 
 #ifdef __cplusplus

@@ -2335,12 +2335,19 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
             if (s >  0.95) s =  0.95;
             if (s < -0.95) s = -0.95;
             output_speaker_int[k] = (int32_t)(s * MAX_SAMPLE_VALUE);
+            output_speaker_int[k] <<= 8;
+
+            /* The modem feed carries the channel, as it does on a Hamlib rig,
+             * not the decoded speech: ALE has to hear the other station hang
+             * up during a digital voice link. */
             if ((k % 2) == 0)
             {
-                output_loopback_int[k] = output_speaker_int[k] << 4;
+                double ch = rx_baseband_q[k];
+                if (ch >  0.95) ch =  0.95;
+                if (ch < -0.95) ch = -0.95;
+                output_loopback_int[k] = (int32_t)(ch * MAX_SAMPLE_VALUE) << 4;
                 output_loopback_int[k + 1] = output_loopback_int[k];
             }
-            output_speaker_int[k] <<= 8;
         }
 
         memset(output_tx, 0, block_size * (snd_pcm_format_width(format) / 8));

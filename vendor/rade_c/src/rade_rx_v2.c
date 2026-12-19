@@ -65,6 +65,22 @@
 /* Timing adjustment threshold (sym_len / 4 = 40) */
 #define TIMING_SHIFT  (RADE_V2_SYM_LEN / 4)
 
+/* Finding the carriers (daemon-local; see rade_rx_v2_pos) */
+#define SPACING_HZ      ((float)RADE_FS / RADE_V2_M)   /* 62.5 Hz */
+#define MAX_OFFSET_HZ   (1.5f * SPACING_HZ + 3.0f)     /* positions further off are not tried */
+#define POS_IIR         0.9f     /* score, per frame: ~10 frames, 0.4 s */
+#define POS_TAKE        0.5f     /* a score to move to a position */
+#define POS_MARGIN      0.25f    /* and its lead over the one in use */
+#define POS_SURE        0.6f     /* a score to end the trial, with the same lead, */
+#define POS_SURE_SYMS   25       /* for this many symbols (0.5 s) */
+#define POS_KNOWN       0.35f    /* a score to let what is decoded be heard (~5 frames), */
+#define POS_WAIT_SYMS   50       /* or this long without one (1 s) */
+#define POS_ENC_SYMS    25       /* encryption seen this long at one position only */
+#define POS_ENC_HINT    5        /* or this long, to hold the sound back */
+#define POS_WATCH_IIR   0.97f    /* after the trial: ~33 frames, 1.3 s */
+#define POS_LOST        0.3f     /* and a score this low starts it again */
+#define POS_ALIGN_LEAD  1e-3f    /* frame sync's start on a new position: ~5 frames' lead */
+
 /*---------------------------------------------------------------------------*\
                            INITIALIZATION
 \*---------------------------------------------------------------------------*/
@@ -83,6 +99,7 @@ int rade_rx_v2_init(rade_rx_v2_state *rx, int bpf_en) {
     rade_init_decoder_v2(&rx->dec_state);
 
     rx->timing_adj = 1;
+    rx->carrier_pos = RADE_V2_POS_CENTRE;
 
     /* BPF */
     rx->bpf_en = bpf_en;
@@ -224,14 +241,15 @@ static void detect_signal(rade_rx_v2_state *rx, int *sig_det, int *sine_det) {
 \*---------------------------------------------------------------------------*/
 
 /* Freq-correct one symbol, shift it into rx_i[2*sym_len], save TD portion.
-   Returns nothing; updates rx->rx_i, rx->rx_sym_td, rx->rx_phase. */
+   Returns nothing; updates rx->rx_i, rx->rx_phase. */
 static void extract_symbol(rade_rx_v2_state *rx) {
     int sym_len = RADE_V2_SYM_LEN;
     int Ncp     = RADE_V2_NCP;
-    int M       = RADE_V2_M;
 
     int delta_hat_rx = (int)rx->delta_hat - Ncp;
     float omega = 2.0f * (float)M_PI * rx->freq_offset / (float)RADE_FS;
+
+    rx->rot = (rx->rot + sym_len) % RADE_V2_M;
 
     /* Shift rx_i left by one symbol */
     memmove(rx->rx_i, &rx->rx_i[sym_len], sizeof(RADE_COMP) * sym_len);
@@ -239,7 +257,7 @@ static void extract_symbol(rade_rx_v2_state *rx) {
     int st = sym_len + delta_hat_rx;
     assert(st >= 0 && st + sym_len <= RADE_V2_RX_BUF_SIZE);
 
-    /* Apply continuous phase rotation, store in rx_i[sym_len..] and rx_sym_td */
+    /* Apply continuous phase rotation, store in rx_i[sym_len..] */
     for (int n = 0; n < sym_len; n++) {
         /* rx_phase *= exp(-j*omega) */
         RADE_COMP pstep;
@@ -250,9 +268,6 @@ static void extract_symbol(rade_rx_v2_state *rx) {
         RADE_COMP samp = rx->rx_buf[st + n];
         rx->rx_i[sym_len + n] = rade_cmul(rx->rx_phase, samp);
 
-        /* TD buffer (M samples after CP removal) */
-        if (n >= Ncp)
-            rx->rx_sym_td[n - Ncp] = rx->rx_i[sym_len + n];
     }
 
     /* Normalise phase magnitude to prevent drift */
@@ -263,6 +278,168 @@ static void extract_symbol(rade_rx_v2_state *rx) {
 }
 
 /*---------------------------------------------------------------------------*\
+                           CARRIER POSITION
+\*---------------------------------------------------------------------------*/
+
+static float pos_hz(int pos) {
+    return (float)(pos - RADE_V2_POS_CENTRE) * SPACING_HZ;
+}
+
+float rade_rx_v2_freq_offset(const rade_rx_v2_state *rx) {
+    return rx->freq_offset + pos_hz(rx->carrier_pos);
+}
+
+static int pos_allowed(const rade_rx_v2_state *rx, int pos) {
+    return fabsf(rx->freq_offset + pos_hz(pos)) <= MAX_OFFSET_HZ;
+}
+
+static float pos_score(const rade_rx_v2_pos *p) {
+    return fmaxf(fabsf(p->score[0]), fabsf(p->score[1]));
+}
+
+/* A new signal: start on the carriers nearest the last one's, and try all. */
+static void start_probe(rade_rx_v2_state *rx, int keep_pos) {
+    for (int i = 0; i < RADE_V2_NPOS; i++) {
+        memset(&rx->pos[i], 0, sizeof(rx->pos[i]));
+        rade_init_decoder_v2(&rx->pos[i].dec[0]);
+        rade_init_decoder_v2(&rx->pos[i].dec[1]);
+        if (!keep_pos && fabsf(rx->freq_offset + pos_hz(i) - rx->last_offset) <
+                         fabsf(rade_rx_v2_freq_offset(rx) - rx->last_offset))
+            rx->carrier_pos = i;
+    }
+    rx->probing  = 1;
+    rx->probe_syms = keep_pos ? POS_WAIT_SYMS : 0;
+    rx->settled  = 0;
+    rx->hook_enc = 0;
+}
+
+int rade_rx_v2_pos_known(const rade_rx_v2_state *rx) {
+    const rade_rx_v2_pos *p = &rx->pos[rx->carrier_pos];
+    /* an encrypted signal on other carriers: what is here is its noise */
+    for (int i = 0; i < RADE_V2_NPOS; i++)
+        if (rx->probing && p->enc_run == 0 && rx->pos[i].enc_run >= POS_ENC_HINT)
+            return 0;
+    return !rx->probing || rx->probe_syms >= POS_WAIT_SYMS ||
+           pos_score(p) > POS_KNOWN || p->align >= 0;
+}
+
+/* rx_i moved to carrier position pos, demodulated and through the hook. */
+static void demod_at(rade_rx_v2_state *rx, int pos) {
+    rade_rx_v2_pos *p = &rx->pos[pos];
+    const int k = pos - RADE_V2_POS_CENTRE;
+    const int time_offset = -16;
+
+    /* one carrier spacing is one turn in M samples */
+    RADE_COMP turn = rade_cexp(-2.0f * (float)M_PI * k / RADE_V2_M);
+    RADE_COMP ph   = rade_cexp(-2.0f * (float)M_PI * k * rx->rot / RADE_V2_M);
+    for (int n = 0; n < 2 * RADE_V2_SYM_LEN; n++) {
+        rx->rx_pos[n] = k ? rade_cmul(rx->rx_i[n], ph) : rx->rx_i[n];
+        ph = rade_cmul(ph, turn);
+    }
+    rade_v2_ofdm_demod_frame(&rx->ofdm, p->z, p->aux, rx->rx_pos, time_offset);
+
+    p->align = -1;
+    if (rx->latent_hook) {
+        rade_v2_hook_frame f = { p->z, p->aux, (uint32_t) rx->s, -1, pos, 0 };
+        rx->latent_hook(rx->latent_hook_user, &f);
+        p->align   = f.align;
+        p->enc_run = f.enc ? p->enc_run + 1 : 0;
+    }
+}
+
+static void move_to(rade_rx_v2_state *rx, int pos) {
+    rade_rx_v2_pos *p = &rx->pos[pos];
+    const int parity = fabsf(p->score[1]) > fabsf(p->score[0]);
+
+    rx->carrier_pos     = pos;
+    rx->settled         = 0;
+    rx->dec_state       = p->dec[parity];
+    rx->frame_sync_even = parity ? 0.0f : POS_ALIGN_LEAD;
+    rx->frame_sync_odd  = parity ? POS_ALIGN_LEAD : 0.0f;
+    rx->eoo_smooth      = 0.0f;
+    if (rx->verbose)
+        fprintf(stderr, "sync: moved to carrier position %+d, freq_offset=%.2f Hz\n",
+                pos - RADE_V2_POS_CENTRE, rade_rx_v2_freq_offset(rx));
+}
+
+/* Try every position on this symbol, and move to one that decodes better. */
+static void probe_positions(rade_rx_v2_state *rx) {
+    const int parity = rx->s & 1;
+    int best = rx->carrier_pos, enc = -1, n_enc = 0;
+    float others = 0.0f;
+
+    if (rx->probe_syms < POS_WAIT_SYMS)
+        rx->probe_syms++;
+
+    for (int i = 0; i < RADE_V2_NPOS; i++) {
+        rade_rx_v2_pos *p = &rx->pos[i];
+        if (!pos_allowed(rx, i)) {
+            p->score[0] = p->score[1] = 0.0f;
+            p->enc_run  = 0;
+            continue;
+        }
+        demod_at(rx, i);
+        if (p->align != 0) {       /* not known to be the other alignment */
+            float dec_features[RADE_V2_FRAMES_PER_STEP * RADE_V2_NUM_FEATURES];
+            rade_core_decoder_v2(&p->dec[parity], &rx->dec_model, dec_features, p->z, 0);
+            p->score[parity] = POS_IIR * p->score[parity] +
+                               (1.0f - POS_IIR) * dec_features[RADE_V2_NUM_USED_FEATURES];
+        }
+        if (pos_score(p) > pos_score(&rx->pos[best]))
+            best = i;
+        if (p->enc_run >= POS_ENC_SYMS) {
+            enc = i;
+            n_enc++;
+        }
+    }
+
+    rade_rx_v2_pos *cur = &rx->pos[rx->carrier_pos];
+    if (best != rx->carrier_pos && pos_score(&rx->pos[best]) > POS_TAKE &&
+        pos_score(&rx->pos[best]) > pos_score(cur) + POS_MARGIN)
+        move_to(rx, best);
+    else if (n_enc == 1 && cur->enc_run == 0 && pos_score(cur) < POS_TAKE)
+        move_to(rx, enc);          /* encrypted, so nothing there decodes yet */
+
+    cur = &rx->pos[rx->carrier_pos];
+    for (int i = 0; i < RADE_V2_NPOS; i++)
+        if (i != rx->carrier_pos)
+            others = fmaxf(others, pos_score(&rx->pos[i]));
+    if ((pos_score(cur) > POS_SURE && pos_score(cur) > others + POS_MARGIN) ||
+        (n_enc == 1 && enc == rx->carrier_pos))
+        rx->settled++;
+    else
+        rx->settled = 0;
+    if (rx->settled >= POS_SURE_SYMS) {
+        rx->probing     = 0;
+        rx->pos_score   = -1.0f;
+        rx->last_offset = rade_rx_v2_freq_offset(rx);
+    }
+}
+
+/* This symbol on the right carriers: az_hat, aux_hat and rx_sym_td. Returns
+   the hook's align. */
+static int demod_symbol(rade_rx_v2_state *rx) {
+    if (rx->probing) {
+        probe_positions(rx);
+        /* the last position tried is what rx_pos holds */
+        const int k = rx->carrier_pos - RADE_V2_POS_CENTRE;
+        for (int n = 0; n < RADE_V2_M; n++) {
+            int at = RADE_V2_SYM_LEN + RADE_V2_NCP + n;
+            rx->rx_sym_td[n] = rade_cmul(rx->rx_i[at],
+                rade_cexp(-2.0f * (float)M_PI * k * ((rx->rot + at) % RADE_V2_M) / RADE_V2_M));
+        }
+    } else {
+        demod_at(rx, rx->carrier_pos);
+        memcpy(rx->rx_sym_td, &rx->rx_pos[RADE_V2_SYM_LEN + RADE_V2_NCP], sizeof(rx->rx_sym_td));
+    }
+    const rade_rx_v2_pos *p = &rx->pos[rx->carrier_pos];
+    memcpy(rx->az_hat, p->z, sizeof(rx->az_hat));
+    memcpy(rx->aux_hat, p->aux, sizeof(rx->aux_hat));
+    rx->hook_enc = p->enc_run > 0;
+    return p->align;
+}
+
+/*---------------------------------------------------------------------------*\
                            FRAME SYNC + DECODE
 \*---------------------------------------------------------------------------*/
 
@@ -270,16 +447,8 @@ static void extract_symbol(rade_rx_v2_state *rx) {
    If the winning parity symbol, run the decoder and write features_out.
    Returns 1 if features_out was written. */
 static int update_frame_sync_decode(rade_rx_v2_state *rx,
-                                    float *features_out,
-                                    int sig_det, int sine_det) {
+                                    float *features_out, int align) {
     int arch = 0;
-
-    int align = -1;
-    if (rx->latent_hook) {
-        rade_v2_hook_frame f = { rx->az_hat, rx->aux_hat, (uint32_t) rx->s, -1 };
-        rx->latent_hook(rx->latent_hook_user, &f);
-        align = f.align;
-    }
 
     float metric = rade_frame_sync(&rx->sync_model, rx->az_hat, arch);
 
@@ -317,6 +486,17 @@ static int update_frame_sync_decode(rade_rx_v2_state *rx,
 
     /* Store data symbol from first frame (soft decision ±1) */
     rx->data_symbol = dec_features[0 * num_feat + num_used];
+
+    /* The carriers may have been taken wrongly after all, or the signal be
+       another one now: try again. An over the hook cannot unscramble yet
+       says nothing either way. */
+    if (!rx->probing) {
+        rx->pos_score = POS_WATCH_IIR * rx->pos_score + (1.0f - POS_WATCH_IIR) * rx->data_symbol;
+        if (rx->hook_enc && align < 0)
+            rx->pos_score = -1.0f;
+        else if (fabsf(rx->pos_score) < POS_LOST)
+            start_probe(rx, 1);
+    }
 
     return 1;
 }
@@ -463,10 +643,11 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
             rx->eoo_smooth      = 0.0f;
             rx->n_acq++;
             next_state = RADE_RX_V2_SYNC;
+            start_probe(rx, 0);
 
             if (rx->verbose)
                 fprintf(stderr, "sync: acquired n_acq=%d delta_hat=%.0f freq_offset=%.2f Hz\n",
-                        rx->n_acq, rx->delta_hat, rx->freq_offset);
+                        rx->n_acq, rx->delta_hat, rade_rx_v2_freq_offset(rx));
         }
 
     } else { /* RADE_RX_V2_SYNC */
@@ -476,6 +657,9 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
         float delta_phi     = atan2f(rx->Ry_smooth[dg].imag,
                                      rx->Ry_smooth[dg].real);
         rx->freq_offset_g   = -delta_phi * (float)RADE_FS / (2.0f * (float)M_PI * RADE_V2_M);
+        /* the measure wraps at half a carrier either way: take the turn
+           nearest the running offset */
+        rx->freq_offset_g  += SPACING_HZ * roundf((rx->freq_offset - rx->freq_offset_g) / SPACING_HZ);
         rx->delta_hat       = BETA * rx->delta_hat       + (1.0f - BETA) * (float)rx->delta_hat_g;
         rx->freq_offset     = BETA * rx->freq_offset     + (1.0f - BETA) * rx->freq_offset_g;
 
@@ -506,9 +690,8 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
         /* Extract freq-corrected symbol */
         extract_symbol(rx);
 
-        /* OFDM demodulate -> az_hat */
-        int time_offset = -16;
-        rade_v2_ofdm_demod_frame(&rx->ofdm, rx->az_hat, rx->aux_hat, rx->rx_i, time_offset);
+        /* OFDM demodulate -> az_hat, on the carriers the signal is on */
+        int align = demod_symbol(rx);
 
         /* EOO detection */
         if (detect_eoo(rx)) {
@@ -523,7 +706,7 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
             eoo_flag   = 1;
         } else {
             /* Frame sync + decode */
-            valid_output = update_frame_sync_decode(rx, features_out, sig_det, sine_det);
+            valid_output = update_frame_sync_decode(rx, features_out, align);
             if (valid_output)
                 rx->i++;
         }
@@ -547,13 +730,13 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
                 rx->count, rx->new_sig_delta_hat, rx->new_sig_f_hat, rx->count1,
                 (rx->frame_sync_odd > rx->frame_sync_even),
                 rx->delta_hat, rx->delta_hat_g,
-                rx->freq_offset, rx->freq_offset_g,
+                rade_rx_v2_freq_offset(rx), rx->freq_offset_g,
                 rx->Ry_max, rx->snr_est_dB, rx->eoo_smooth);
     } else if (rx->verbose >= 2) {
         fprintf(stderr, "%4d %4d %s sig: %d f_off: %5.2f snr: %5.1f dB eoo: %.3f\n",
                 rx->s, rx->i,
                 (rx->state == RADE_RX_V2_IDLE) ? "idle" : "sync",
-                sig_det, rx->freq_offset, rx->snr_est_dB, rx->eoo_smooth);
+                sig_det, rade_rx_v2_freq_offset(rx), rx->snr_est_dB, rx->eoo_smooth);
     }
 
     rx->state = next_state;

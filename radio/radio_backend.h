@@ -173,7 +173,9 @@ typedef enum {
 
 /* Keying by someone other than ALE is refused while ALE owns the radio
  * (RADIO_OWNER_ALE_FULL; see radio_backend_ptt_free); unkeying never is, and
- * one from someone else then also asks ALE to stop (radio:ale_stop_asked). */
+ * one from someone else then also asks ALE to stop (radio:ale_stop_asked),
+ * unless it only ends that client's own over, begun before ALE took the
+ * radio back, or comes from a modem. */
 void radio_backend_set_ptt(radio *radio_h, bool txrx_state,
                            ptt_source src, long id);
 /* Whether (src, id) may key now: anyone, but only ALE (PTT_SRC_MODEM,

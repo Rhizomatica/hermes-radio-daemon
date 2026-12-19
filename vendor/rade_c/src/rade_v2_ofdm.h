@@ -69,6 +69,12 @@ extern "C" {
    hook writes them, when the signal is stock RADE V2. */
 #define RADE_V2_NAUX        2
 
+/* Carrier positions an RX tries: the frequency offset is measured on the
+   cyclic prefix, which repeats every carrier spacing, so a signal over half
+   a carrier (31 Hz) off looks like one that is less off, a carrier away. */
+#define RADE_V2_NPOS        3
+#define RADE_V2_POS_CENTRE  (RADE_V2_NPOS / 2)
+
 /* Latent hook: once per modem frame on TX, once per received symbol in sync
    on RX (the last two symbols, either frame alignment). */
 typedef struct {
@@ -83,6 +89,10 @@ typedef struct {
                         in sync or not */
     int        align;/* RX, set by the hook: 1 these two symbols are a frame,
                         0 they are not, -1 (as called) frame sync decides */
+    int        pos;  /* RX: the carrier position tried, 0..RADE_V2_NPOS-1 (the
+                        middle one is none off): a separate stream of symbols
+                        for the hook. TX: 0 */
+    int        enc;  /* RX, set by the hook: 1 an encrypted signal is at pos */
 } rade_v2_hook_frame;
 typedef void (*rade_v2_latent_hook)(void *user, rade_v2_hook_frame *f);
 #define RADE_V2_NUM_USED_FEATURES  20

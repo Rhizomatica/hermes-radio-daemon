@@ -21,7 +21,7 @@
  * Environment: AUX_AMP, the aux carriers' level against the data carriers
  * (1); CLIP=0, no clipper; SNR_PEAK=1, take snr3k against the over's peak
  * power instead of its mean (a transmitter that is peak-limited, as a PA
- * is).
+ * is); CAPTURE=file.cf32, receive this recording of the over instead.
  *   CHAN: a channel preset from utils/hf_channel.c (awgn; mpg, mpp, mpd;
  *         the MIL-STD-188-110D test channels ...); run with no arguments
  *         for the list
@@ -51,7 +51,7 @@ static const uint8_t KEY_A[VOICE_KEY_BYTES] = "hermes rade_crypt_sim key A....";
 static const uint8_t KEY_B[VOICE_KEY_BYTES] = "hermes rade_crypt_sim key B....";
 
 static rade_voice_tx vtx;
-static rade_voice_rx vrx;
+static rade_voice_rx vrxs[RADE_V2_NPOS];   /* one for each carrier position */
 static const uint8_t *rx_key;
 static double lat_pow;   /* the data carriers' mean symbol power, before mixing */
 static long lat_n;
@@ -74,7 +74,8 @@ static void rx_hook(void *user, rade_v2_hook_frame *f)
         voice_crypto_set_key(rx_key);
     else
         voice_crypto_clear_key();
-    f->align = rade_voice_rx_symbol(&vrx, f->z, (const float *) f->aux, f->sym);
+    f->align = rade_voice_rx_symbol(&vrxs[f->pos], f->z, (const float *) f->aux, f->sym);
+    f->enc = vrxs[f->pos].enc_seen;
 }
 
 static RADE_COMP *sig;
@@ -93,7 +94,9 @@ static void push(const RADE_COMP *s, int n)
 #define FRAMES_PER_S       100    /* feature frames a second (10 ms each) */
 #define LAG_BEHIND_FRAMES  400    /* the output may start up to 4 s into the input (acquiring), */
 #define LAG_AHEAD_FRAMES   60     /* or 0.6 s before it (the quiet ahead, the modem's delay) */
+#define LAG_CAPTURE_FRAMES 1000   /* a recording may start up to 10 s before the over */
 #define MIN_COVER          0.9    /* of the played frames the input can match */
+#define MIN_COVER_CAPTURE  0.6    /* noise around the over is played too */
 
 /* the cepstrum of every 10 ms frame, in and out */
 typedef struct { float *v; size_t n, cap; } feats;
@@ -119,7 +122,9 @@ static int cepdist(const feats *fin, const feats *fout, const unsigned char *was
     const long can_match = played < (long) fin->n ? played : (long) fin->n;
     const long lag0 = -LAG_BEHIND_FRAMES - (long) (join_s * FRAMES_PER_S);
     int found = 0;
-    for (long lag = lag0; lag <= LAG_AHEAD_FRAMES; lag++) {
+    long best_lag = 0;
+    const long lag1 = getenv("CAPTURE") ? LAG_CAPTURE_FRAMES : LAG_AHEAD_FRAMES;
+    for (long lag = lag0; lag <= lag1; lag++) {
         double d = 0;
         long n = 0;
         for (size_t i = 0; i < fin->n; i++) {
@@ -132,11 +137,14 @@ static int cepdist(const feats *fin, const feats *fout, const unsigned char *was
             }
             n++;
         }
-        if (n > 0 && n >= MIN_COVER * can_match && (!found || d / n < *out)) {
+        if (n > 0 && n >= (getenv("CAPTURE") ? MIN_COVER_CAPTURE : MIN_COVER) * can_match && (!found || d / n < *out)) {
             *out = d / n;
+            best_lag = lag;
             found = 1;
         }
     }
+    if (found && getenv("CAPTURE"))
+        printf("capture: speech found at %+.2f s of the decoded audio\n", (double) best_lag / FRAMES_PER_S);
     return found;
 }
 
@@ -206,7 +214,8 @@ int main(int argc, char **argv)
         return 1;
     voice_crypto_set_key(KEY_A);
     rade_voice_tx_begin(&vtx, keyed_tx, (float) aux_amp);
-    rade_voice_rx_reset(&vrx);
+    for (int i = 0; i < RADE_V2_NPOS; i++)
+        rade_voice_rx_reset(&vrxs[i]);
     if (!plain) {
         rade_set_latent_hook(tx, tx_hook, NULL);
         rade_set_latent_hook(rx, rx_hook, NULL);
@@ -274,6 +283,33 @@ int main(int argc, char **argv)
         ch[i].imag = (float) (re * s + im * c + sigma * hf_channel_gauss());
     }
 
+    if (getenv("DUMP")) {       /* what the receiver is given, for looking at */
+        FILE *fd = fopen(getenv("DUMP"), "wb");
+        if (fd) {
+            fwrite(ch, sizeof(*ch), sig_n, fd);
+            fclose(fd);
+        }
+    }
+
+    /* CAPTURE: a recorded over instead of the simulated one (the receiver's
+     * complex 8 kHz input, as radiod's /tmp/radae_rx_dump hook writes it) */
+    const char *capture = getenv("CAPTURE");
+    if (capture) {
+        FILE *fc = fopen(capture, "rb");
+        if (!fc) {
+            fprintf(stderr, "cannot open %s\n", capture);
+            return 1;
+        }
+        fseek(fc, 0, SEEK_END);
+        sig_n = (size_t) ftell(fc) / sizeof(*ch);
+        rewind(fc);
+        ch = realloc(ch, sig_n * sizeof(*ch));
+        if (!ch || fread(ch, sizeof(*ch), sig_n, fc) != sig_n)
+            return 1;
+        fclose(fc);
+        on_start = 0;
+    }
+
     /* RX */
     radae_synthesis *syn = radae_synthesis_new();
     float *rfeat = calloc((size_t) rade_n_features_in_out(rx), sizeof(float));
@@ -287,7 +323,8 @@ int main(int argc, char **argv)
         if (pos + (size_t) nin > sig_n)
             break;
         int n = rade_rx(rx, rfeat, &has_eoo, NULL, ch + pos);
-        int play = plain || rade_voice_rx_play(&vrx);
+        int play = rade_rx_carrier_known(rx) &&
+                   (plain || rade_voice_rx_play(&vrxs[rade_rx_carrier_pos(rx)]));
         pos += (size_t) nin;
         calls++;
         synced += rade_sync(rx) != 0;
@@ -309,6 +346,7 @@ int main(int argc, char **argv)
         }
     }
     wav_header(fo, written);
+    const rade_voice_rx vrx = vrxs[rade_rx_carrier_pos(rx)];
 
     double best = 0;
     char cep[32] = "-";

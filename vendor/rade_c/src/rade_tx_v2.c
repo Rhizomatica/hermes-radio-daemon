@@ -94,7 +94,7 @@ int rade_tx_v2_process(rade_tx_v2_state *tx, RADE_COMP *tx_out, const float *fea
     RADE_COMP aux[RADE_V2_NS * RADE_V2_NAUX];
     memset(aux, 0, sizeof(aux));
     if (tx->latent_hook) {
-        rade_v2_hook_frame f = { z, aux, tx->frames * RADE_V2_NS, -1 };
+        rade_v2_hook_frame f = { z, aux, tx->frames * RADE_V2_NS, -1, 0, 0 };
         tx->latent_hook(tx->latent_hook_user, &f);
     }
     tx->frames++;
