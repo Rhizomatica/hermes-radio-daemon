@@ -1373,11 +1373,13 @@ void *control_thread(void *device_ptr)
         if (modem_n > sizeof(modem_tx) / sizeof(modem_tx[0]))
             modem_n = sizeof(modem_tx) / sizeof(modem_tx[0]);
 
-        if (use_loopback && modem_audio_running() &&
-            modem_audio_pop_tx(modem_tx, modem_n) == modem_n)
+        /* A modem holds PTT (modem_audio): its audio is what goes out, in the
+         * loopback's stereo S32 layout, on a voice profile too. ALE transmits
+         * on whichever profile is active. */
+        const bool modem_keyed = modem_audio_running() &&
+                                 modem_audio_pop_tx(modem_tx, modem_n) == modem_n;
+        if (modem_keyed)
         {
-            /* A modem holds PTT (modem_audio): its audio replaces the
-             * loopback capture, in the same stereo S32 layout. */
             int32_t *lb = (int32_t *) buffer_loop_to_dsp;
             for (size_t k = 0; k < modem_n; k++)
                 lb[2 * k] = lb[2 * k + 1] = (int32_t) ((uint32_t) (uint16_t) modem_tx[k] << 16);
@@ -1431,7 +1433,7 @@ void *control_thread(void *device_ptr)
         }
         else
         {
-            if (radio_h_snd->enable_audio_bridge)
+            if (radio_h_snd->enable_audio_bridge && !modem_keyed)
             {
                 static int16_t bridge_tx_buf[1024];
                 /* Pulls from tx_audio_ring + taps TX recording. */
@@ -1449,7 +1451,8 @@ void *control_thread(void *device_ptr)
                 }
             }
 
-            dsp_process_tx(signal_to_tx, output_speaker, output_loopback, output_tx, block_size, use_loopback);
+            dsp_process_tx(signal_to_tx, output_speaker, output_loopback, output_tx, block_size,
+                           use_loopback || modem_keyed);
         }
 
         /* The modem feed (output_loopback: 48 kHz stereo S32, both channels

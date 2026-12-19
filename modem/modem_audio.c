@@ -323,6 +323,9 @@ static int64_t         s_tx_end_ms;
 static _Atomic int64_t s_tx_deadline_ms;
 /* 8 kHz samples fed since the over keyed (modem_audio_tx_played). */
 static _Atomic uint64_t s_tx_fed8k;
+/* modem_audio_tx_stalled: the count it last saw played, and since when. */
+static _Atomic uint64_t s_tx_seen_played;
+static _Atomic int64_t  s_tx_moved_ms;
 
 static bool tx_to_sbitx(void)
 {
@@ -404,6 +407,8 @@ bool modem_audio_tx_begin(long id)
         s_tx_end_ms = 0;
         s_tx_deadline_ms = 0;
         s_tx_fed8k = 0;
+        s_tx_seen_played = 0;
+        s_tx_moved_ms = now_ms();
         s_tx_keyed = true;
         ok = keyed_now = true;
     }
@@ -517,6 +522,20 @@ uint64_t modem_audio_tx_played(void)
         return fed;
     uint64_t queued = (uint64_t) tx_queued() * MODEM_AUDIO_RATE / tx_rate();
     return fed > queued ? fed - queued : 0;
+}
+
+bool modem_audio_tx_stalled(unsigned max_ms)
+{
+    if (!s_tx_keyed)
+        return false;
+    const uint64_t played = modem_audio_tx_played();
+    const int64_t now = now_ms();
+    if (played != s_tx_seen_played)
+    {
+        s_tx_seen_played = played;
+        s_tx_moved_ms = now;
+    }
+    return now - s_tx_moved_ms >= (int64_t) max_ms;
 }
 
 bool modem_audio_tx_keyed_by(long id)

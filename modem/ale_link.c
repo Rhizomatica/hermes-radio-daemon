@@ -46,6 +46,9 @@ _Static_assert(ALE_WALE_DEEP == WALE_WAVEFORM_DEEP && ALE_WALE_FAST == WALE_WAVE
 #define ALE_WORKER_PERIOD_MS 5
 /* Dropped audio is reported at most this often. */
 #define ALE_DROP_LOG_MS      10000
+/* Keyed this long with none of our audio leaving: the radio is released. A
+ * CAT rig takes up to a second to key. */
+#define ALE_TX_STALL_MS      3000
 /* Samples the worker feeds the engine at a time. */
 #define ALE_FEED_BLOCK       1024
 /* How long an operator's action waits for the worker. */
@@ -1641,7 +1644,14 @@ static void *worker(void *arg)
         ale_engine_tick(s_engine, now);
         answer_listed();
         if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
+        {
             modem_audio_tx_poll();      /* unkeys once an ended over has drained */
+            if (modem_audio_tx_stalled(ALE_TX_STALL_MS))
+            {
+                HLOGE(LOG_C, "the radio is keyed and has played nothing of ALE's for %d s", ALE_TX_STALL_MS / 1000);
+                release_radio("a transmission stalled");
+            }
+        }
 
         if (atomic_exchange(&s_radio->ale_stop_asked, false))
             release_radio("PTT off from another client");
