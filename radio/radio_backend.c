@@ -233,6 +233,31 @@ static int64_t mono_ms(void)
     return (int64_t) t.tv_sec * MS_PER_S + t.tv_nsec / NS_PER_MS;
 }
 
+/* The last over by anyone but ALE not ended by its client yet (under
+ * ptt_lock): ALE may take the radio back before its PTT off arrives. */
+static ptt_source other_src = PTT_SRC_NONE;
+static long other_id;
+static bool ale_keyed;          /* ALE's over is the one on */
+
+/* A PTT off while ALE has the radio to itself. True when it is only the end
+ * of that client's own over, begun before ALE took the radio back, or a
+ * modem's, which nobody's hand is on: ALE goes on, and only that client's
+ * over is unkeyed. Anyone else's is the unconditional kill. */
+static bool ends_only_its_own(ptt_source src, long id)
+{
+    bool own = false;
+
+    pthread_mutex_lock(&ptt_lock);
+    if (src == other_src && id == other_id)
+    {
+        own = true;
+        other_src = PTT_SRC_NONE;
+        other_id = 0;
+    }
+    pthread_mutex_unlock(&ptt_lock);
+    return own || src == PTT_SRC_MODEM;
+}
+
 /* Under ptt_lock, with the owner already updated: keying records its owner
  * first, unkeying clears it first. */
 static void ptt_apply(radio *radio_h, bool txrx_state)
@@ -244,6 +269,24 @@ static void ptt_apply(radio *radio_h, bool txrx_state)
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
     if (ops && ops->set_txrx_state)
         ops->set_txrx_state(radio_h, txrx_state);
+    if (txrx_state == IN_TX)
+    {
+        ale_keyed = is_ale(ptt_owner_src, ptt_owner_id);
+        if (!ale_keyed && ptt_owner_src != PTT_SRC_INTERNAL)
+        {
+            other_src = ptt_owner_src;
+            other_id = ptt_owner_id;
+        }
+    }
+    else
+    {
+        if (!ale_keyed)
+        {
+            other_src = PTT_SRC_NONE;       /* that over has ended */
+            other_id = 0;
+        }
+        ale_keyed = false;
+    }
     /* radio:ptt_other_*, for ALE's data hand-off */
     if (txrx_state == IN_TX ? !is_ale(ptt_owner_src, ptt_owner_id)
                             : atomic_load(&radio_h->ptt_other_keyed))
@@ -264,7 +307,14 @@ void radio_backend_set_ptt(radio *radio_h, bool txrx_state,
             return;
         }
         if (txrx_state == IN_RX && radio_h->owner == RADIO_OWNER_ALE_FULL)
+        {
+            if (ends_only_its_own(src, id))
+            {
+                radio_backend_end_ptt(radio_h, src, id);
+                return;
+            }
             atomic_store(&radio_h->ale_stop_asked, true);   /* the unconditional kill */
+        }
     }
     pthread_mutex_lock(&ptt_lock);
     if (txrx_state == IN_TX)

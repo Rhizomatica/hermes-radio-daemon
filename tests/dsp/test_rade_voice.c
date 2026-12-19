@@ -178,6 +178,8 @@ typedef struct {
     int slip_at;                       /* frame where the RX loses a symbol (-1: none) */
     int new_over_at;                   /* frame where the TX starts a new over (-1) */
     const uint8_t *new_key;            /* and its key (NULL: tx_key) */
+    float aux_fade;                    /* the path's gain at the aux carriers (0: 1) */
+    rade_vc_proof proof;               /* what the decoder says all along */
 } link_cfg;
 
 typedef struct {
@@ -185,6 +187,7 @@ typedef struct {
     int exact, wrong, misaligned_ok;   /* aligned calls right / wrong; the other alignment said 0 */
     rade_vc_status status;
     bool played;                       /* rade_voice_rx_play at the end */
+    int noise_played;                  /* symbols played while scrambled */
 } link_res;
 
 static double gauss1(void)
@@ -203,7 +206,7 @@ static void set_key(const uint8_t *k)
 
 static link_res run_link(link_cfg c)
 {
-    link_res res = {-1, 0, 0, 0, RADE_VC_CLEAR, false};
+    link_res res = {-1, 0, 0, 0, RADE_VC_CLEAR, false, 0};
     static rade_voice_tx tx;
     static rade_voice_rx rx;
     const uint8_t *tx_key = c.tx_key;
@@ -229,7 +232,7 @@ static link_res run_link(link_cfg c)
         set_key(tx_key);
         rade_voice_tx_frame(&tx, z, aux);
         for (int i = 0; i < RADE_VOICE_AUX; i++)
-            aux[i] += (float) (c.noise * gauss1());
+            aux[i] = aux[i] * (c.aux_fade > 0 ? c.aux_fade : 1.0f) + (float) (c.noise * gauss1());
 
         if (f < c.join) {
             memcpy(prev_plain, plain, sizeof(plain));
@@ -254,7 +257,10 @@ static link_res run_link(link_cfg c)
                     ha[(NA + a) * 2 + 1] = aux[a * 2 + 1];
                 }
             }
+            rade_voice_rx_proof(&rx, c.proof);
             int al = rade_voice_rx_symbol(&rx, hz, ha, sym++);
+            if (c.encrypt && al < 0 && rade_voice_rx_play(&rx))
+                res.noise_played++;
             if (s == 1 && al == 1) {
                 if (max_diff(hz, plain) < 1e-3) {
                     res.exact++;
@@ -283,7 +289,7 @@ static link_res run_link(link_cfg c)
 
 static link_cfg cfg_default(void)
 {
-    link_cfg c = {KEY_A, KEY_A, true, 10 * MSG, 0, 0.0f, -1, -1, NULL};
+    link_cfg c = {KEY_A, KEY_A, true, 10 * MSG, 0, 0.0f, -1, -1, NULL, 0, RADE_VC_PROOF_NONE};
     return c;
 }
 
@@ -340,6 +346,43 @@ static void test_link_clear_over(void)
     TEST_ASSERT_EQUAL_INT64(-1, r.first_aligned);
     TEST_ASSERT_EQUAL_INT64(RADE_VC_CLEAR, r.status);
     TEST_ASSERT_TRUE(r.played);
+}
+
+/* A fade at the aux carriers: their power says clear. The decoder has not
+ * shown it so: nothing is played until a message is found. */
+static void test_link_faded_aux(void)
+{
+    link_cfg c = cfg_default();
+    c.aux_fade = 0.4f;                 /* -8 dB */
+    c.proof = RADE_VC_UNPROVEN;
+    link_res r = run_link(c);
+    TEST_ASSERT_EQUAL_INT(0, r.noise_played);
+    TEST_ASSERT_EQUAL_INT(MSG - 1, r.first_aligned);
+    TEST_ASSERT_EQUAL_INT(0, r.wrong);
+    TEST_ASSERT_EQUAL_INT(RADE_VC_DECRYPTING, r.status);
+
+    c.rx_key = NULL;
+    r = run_link(c);
+    TEST_ASSERT_EQUAL_INT(0, r.noise_played);
+    TEST_ASSERT_EQUAL_INT(RADE_VC_NO_KEY, r.status);
+}
+
+/* A clear over: muted until the decoder has shown it clear, then played,
+ * whatever the aux bins hold. */
+static void test_link_clear_needs_proof(void)
+{
+    link_cfg c = cfg_default();
+    c.encrypt = false;
+    c.noise = 2.0f;
+    c.proof = RADE_VC_UNPROVEN;
+    link_res r = run_link(c);
+    TEST_ASSERT_FALSE(r.played);
+    TEST_ASSERT_EQUAL_INT(RADE_VC_ACQUIRING, r.status);
+    c.noise = 20.0f;                   /* as strong as the data carriers */
+    c.proof = RADE_VC_PROVEN_CLEAR;
+    r = run_link(c);
+    TEST_ASSERT_TRUE(r.played);
+    TEST_ASSERT_EQUAL_INT(RADE_VC_CLEAR, r.status);
 }
 
 /* Noise at which one message alone rarely decodes: combining has to. */
@@ -451,6 +494,8 @@ int main(void)
     RUN_TEST(test_link_no_key);
     RUN_TEST(test_link_wrong_key);
     RUN_TEST(test_link_clear_over);
+    RUN_TEST(test_link_faded_aux);
+    RUN_TEST(test_link_clear_needs_proof);
     RUN_TEST(test_link_combining);
     RUN_TEST(test_link_slip);
     RUN_TEST(test_link_new_over);

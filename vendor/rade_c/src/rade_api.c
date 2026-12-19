@@ -237,7 +237,7 @@ int rade_sync(struct rade *r) {
 
 float rade_freq_offset(struct rade *r) {
     assert(r != NULL);
-    if (r->flags & RADE_MODE_V2) return r->rx_v2.freq_offset;
+    if (r->flags & RADE_MODE_V2) return rade_rx_v2_freq_offset(&r->rx_v2);
     return rade_rx_freq_offset(&r->rx);
 }
 
@@ -255,7 +255,7 @@ void rade_get_stats(struct rade *r, struct rade_stats *stats) {
         stats->sync         = (r->rx_v2.state == RADE_RX_V2_SYNC);
         stats->delta_hat    = r->rx_v2.delta_hat;
         stats->delta_hat_g  = r->rx_v2.delta_hat_g;
-        stats->freq_offset  = r->rx_v2.freq_offset;
+        stats->freq_offset  = rade_rx_v2_freq_offset(&r->rx_v2);
         stats->gain         = r->rx_v2.gain;
         stats->snr_est      = r->rx_v2.snr_est_dB;
     }
@@ -270,6 +270,16 @@ void rade_set_disable_unsync(struct rade *r, float seconds) {
 void rade_rx_set_agc(struct rade *r, int enable) {
     assert(r != NULL);
     if (r->flags & RADE_MODE_V2) r->rx_v2.agc_en = enable;
+}
+
+int rade_rx_carrier_pos(struct rade *r) {
+    assert(r != NULL);
+    return (r->flags & RADE_MODE_V2) ? r->rx_v2.carrier_pos : 0;
+}
+
+int rade_rx_carrier_known(struct rade *r) {
+    assert(r != NULL);
+    return (r->flags & RADE_MODE_V2) ? rade_rx_v2_pos_known(&r->rx_v2) : 1;
 }
 
 void rade_set_latent_hook(struct rade *r, rade_v2_latent_hook hook, void *user) {
