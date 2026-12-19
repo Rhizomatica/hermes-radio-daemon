@@ -1,6 +1,7 @@
 /* RADE V2 receiver: a signal over half a carrier spacing (31.25 Hz) off. The
  * cyclic prefix gives the offset only to within a carrier spacing, so the
  * receiver has to find which carriers the signal is on (rade_rx_v2_pos).
+ * And a sender whose sample clock is off: the receiver's timing has to follow.
  *
  * Copyright (C) 2026 Rhizomatica
  * SPDX-License-Identifier: GPL-3.0-or-later */
@@ -13,11 +14,13 @@
 #include "unity.h"
 
 #define SECONDS        4
-#define FRAMES         (SECONDS * 100)         /* 10 ms vocoder frames */
+#define LONG_SECONDS   20                      /* for a clock difference to add up */
+#define FRAMES_PER_S   100                     /* 10 ms vocoder frames */
 #define QUIET          800                     /* samples before the over */
-#define SIG_MAX        ((SECONDS + 2) * RADE_MODEM_SAMPLE_RATE)
+#define SIG_MAX        ((LONG_SECONDS + 2) * RADE_MODEM_SAMPLE_RATE)
 #define NOISE          0.1f                    /* each of I and Q; the signal is ~0.7 RMS */
 #define OFFSET_TOL_HZ  2.0f
+#define CLOCK_PPM      400                     /* between two sound cards, as measured */
 
 static RADE_COMP sig[SIG_MAX];
 static int sig_n;
@@ -26,7 +29,7 @@ void setUp(void) {}
 void tearDown(void) {}
 
 /* A buzz with moving formants: enough of a voice for the encoder. */
-static void make_over(void)
+static void make_over(int seconds)
 {
     struct rade *tx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
     radae_analysis *an = radae_analysis_new();
@@ -36,7 +39,7 @@ static void make_over(void)
     int nf = 0;
 
     sig_n = QUIET;
-    for (int f = 0; f < FRAMES; f++) {
+    for (int f = 0; f < seconds * FRAMES_PER_S; f++) {
         int16_t pcm[RADAE_VOCODER_FRAME];
         for (int i = 0; i < RADAE_VOCODER_FRAME; i++) {
             const float t = (float) (f * RADAE_VOCODER_FRAME + i) / RADE_SPEECH_SAMPLE_RATE;
@@ -74,27 +77,33 @@ static float gauss(void)
     return s;
 }
 
-/* The over foff Hz off; returns the mean data symbol decoded in its second
+/* The over foff Hz off, its sample clock ppm fast; returns the mean data symbol decoded in its second
  * half, which is -1 on the right carriers. */
-static float receive(struct rade *rx, float foff)
+static float receive(struct rade *rx, float foff, int ppm)
 {
     float *feat = calloc((size_t) rade_n_features_in_out(rx), sizeof(float));
     RADE_COMP *in = calloc((size_t) rade_nin_max(rx), sizeof(*in));
+    const double step = 1 + ppm * 1e-6;
+    const int len = (int) ((sig_n - 1) / step);
     float sum = 0;
     int n = 0;
 
-    for (int at = 0; at + rade_nin(rx) <= sig_n; ) {
+    for (int at = 0; at + rade_nin(rx) <= len; ) {
         const int nin = rade_nin(rx);
         int eoo;
         for (int i = 0; i < nin; i++) {
             const double a = fmod(2 * M_PI * foff * (at + i) / RADE_MODEM_SAMPLE_RATE, 2 * M_PI);
             const float c = (float) cos(a), s = (float) sin(a);
-            const RADE_COMP x = sig[at + i];
+            const double p = (at + i) * step;
+            const int k = (int) p;
+            const float u = (float) (p - k);
+            const RADE_COMP x = {sig[k].real * (1 - u) + sig[k + 1].real * u,
+                                 sig[k].imag * (1 - u) + sig[k + 1].imag * u};
             in[i].real = x.real * c - x.imag * s + NOISE * gauss();
             in[i].imag = x.real * s + x.imag * c + NOISE * gauss();
         }
         at += nin;
-        if (rade_rx(rx, feat, &eoo, NULL, in) > 0 && at > sig_n / 2) {
+        if (rade_rx(rx, feat, &eoo, NULL, in) > 0 && at > len / 2) {
             sum += rade_rx_get_data_symbol(rx);
             n++;
         }
@@ -112,7 +121,7 @@ static void test_offsets(void)
     for (size_t i = 0; i < sizeof(foff) / sizeof(foff[0]); i++) {
         struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
         TEST_ASSERT_NOT_NULL(rx);
-        const float d = receive(rx, foff[i]);
+        const float d = receive(rx, foff[i], 0);
         char what[64];
         snprintf(what, sizeof what, "offset %.1f Hz: data symbol %.2f", (double) foff[i], (double) d);
         TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(-0.8f, d, what);
@@ -127,10 +136,26 @@ static void test_next_station(void)
 {
     struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
     TEST_ASSERT_NOT_NULL(rx);
-    TEST_ASSERT_LESS_THAN_FLOAT(-0.8f, receive(rx, 47.5f));
-    TEST_ASSERT_LESS_THAN_FLOAT(-0.8f, receive(rx, -15.0f));
+    TEST_ASSERT_LESS_THAN_FLOAT(-0.8f, receive(rx, 47.5f, 0));
+    TEST_ASSERT_LESS_THAN_FLOAT(-0.8f, receive(rx, -15.0f, 0));
     TEST_ASSERT_FLOAT_WITHIN(OFFSET_TOL_HZ, -15.0f, rade_freq_offset(rx));
     rade_close(rx);
+}
+
+/* A long over whose symbols slide: 8 ms by its end, twice the guard. */
+static void test_clock_difference(void)
+{
+    static const int ppm[] = {0, CLOCK_PPM, -CLOCK_PPM};
+    make_over(LONG_SECONDS);
+    for (size_t i = 0; i < sizeof(ppm) / sizeof(ppm[0]); i++) {
+        struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
+        TEST_ASSERT_NOT_NULL(rx);
+        const float d = receive(rx, 0, ppm[i]);
+        char what[64];
+        snprintf(what, sizeof what, "%+d ppm: data symbol %.2f", ppm[i], (double) d);
+        TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(-0.8f, d, what);
+        rade_close(rx);
+    }
 }
 
 int main(void)
@@ -138,8 +163,9 @@ int main(void)
     UNITY_BEGIN();
     rade_initialize();
     srand(1);
-    make_over();
+    make_over(SECONDS);
     RUN_TEST(test_offsets);
     RUN_TEST(test_next_station);
+    RUN_TEST(test_clock_difference);
     return UNITY_END();
 }

@@ -31,6 +31,9 @@ re-apply it on update:
   side too, until the data symbol (the TX sends -1) shows which are right:
   up to 94 Hz off. rade_rx_carrier_known says whether it decodes as sent yet,
   and the hook is told (clear). The latent hook is called for each position tried.
+- the RX timing follows the signal in 2 s (BETA_TIMING in rade_rx_v2.c), not 20:
+  with two sound cards 400 ppm apart, upstream's fell out of the guard
+  interval some 6 s into an over, and the rest decoded to noise.
 
 API: single unified `rade_api.h`; select V2 with rade_open(model, RADE_MODE_V2 | flags).
 
