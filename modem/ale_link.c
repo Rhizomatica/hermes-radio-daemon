@@ -119,6 +119,7 @@ static uint32_t        s_saved_hz;
 static uint16_t        s_saved_mode;
 static bool            s_saved_dv;
 static bool            s_dv_by_ale;      /* RADEv2 switched on for a voice hand-off */
+static bool            s_dv_wanted;      /* the link up now is for RADEv2 (dv_follow) */
 /* Listen mode's channel: a call tries the channel list (PC-ALE calls on
  * each in turn), and the station comes back here after it. */
 static uint32_t        s_listen_hz;
@@ -445,6 +446,27 @@ static bool op_retune(uint32_t hz, uint8_t mode, void *user)
     return ok;
 }
 
+/* RADEv2 as the link up now wants it, switched when the radio is not
+ * transmitting: the called station links with its own confirm still going
+ * out, and ALE's termination ends the link before the radio has unkeyed.
+ * On every turn of the worker, so a switch that had to wait is made then.
+ * sending: ALE is about to transmit, which RADEv2 must not carry. False
+ * when RADEv2 is still on and has to be off. */
+static bool dv_follow(bool sending)
+{
+    const int step = ale_dv_next(s_dv_wanted, s_dv_by_ale, sending, s_radio->txrx_state == IN_TX);
+    if (step != ALE_DV_KEEP)
+    {
+        const bool on = step == ALE_DV_SWITCH_ON;
+        if (radio_backend_set_digital_voice(s_radio, on, s_radio->profile_active_idx))
+        {
+            s_dv_by_ale = on;
+            HLOGI(LOG_C, "RADEv2 %s", on ? "on: the link is for it" : "off");
+        }
+    }
+    return !(sending && s_dv_by_ale);
+}
+
 static bool op_key(bool on, void *user)
 {
     (void) user;
@@ -453,7 +475,7 @@ static bool op_key(bool on, void *user)
         modem_audio_tx_end();
         return true;
     }
-    if (!modem_audio_tx_begin(ALE_LINK_PTT_ID))
+    if (!dv_follow(true) || !modem_audio_tx_begin(ALE_LINK_PTT_ID))
     {
         HLOGW(LOG_C, "cannot key: another client holds PTT");
         return false;
@@ -556,15 +578,12 @@ static void release_radio(const char *why)
     s_retunes = s_retune_sum_ms = s_retune_max_ms = 0;
     if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
         modem_audio_tx_unkey("ALE stopped");
-    if (s_dv_by_ale)
-    {
-        radio_backend_set_digital_voice(s_radio, false, s_radio->profile_active_idx);
-        s_dv_by_ale = false;
-    }
+    s_dv_wanted = false;
+    dv_follow(false);               /* refused while another client transmits: then from the worker */
     radio_backend_retune(s_radio, s_saved_hz, s_saved_mode);
     s_radio->owner = RADIO_OWNER_NONE;
-    if (s_saved_dv)
-        radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx);
+    if (s_saved_dv && radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx))
+        s_dv_by_ale = false;        /* the operator's, not ours to switch off */
     ale_engine_set_stock(s_engine, s_radio->ale_stock_receiver);
     s_link_up = s_we_called = s_call_data = s_data_ending = s_answer_pending = false;
     s_link_gen = 0;
@@ -633,10 +652,9 @@ static void begin_handoff(uint8_t generation, uint8_t handoff, bool rade, const 
         return;
     }
     /* a voice link: it stays up while anyone talks (watch_voice) */
-    if (rade && radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx))
-        s_dv_by_ale = true;
-    HLOGI(LOG_C, "voice on %u Hz with %s (%s, %s): PTT is free", hz, peer,
-          s_dv_by_ale ? "RADEv2" : "SSB", why);
+    s_dv_wanted = rade;
+    dv_follow(false);
+    HLOGI(LOG_C, "voice on %u Hz with %s (%s, %s): PTT is free", hz, peer, rade ? "RADEv2" : "SSB", why);
 }
 
 /* A PC-ALE link just up. */
@@ -740,11 +758,8 @@ static void watch_link(void)
 /* The link is down: back to ALE alone. */
 static void take_back(void)
 {
-    if (s_dv_by_ale)
-    {
-        radio_backend_set_digital_voice(s_radio, false, s_radio->profile_active_idx);
-        s_dv_by_ale = false;
-    }
+    s_dv_wanted = false;
+    dv_follow(false);
     if (s_handoff != ALE_HANDOFF_NONE)
     {
         if (s_link_gen == ALE_GENERATION_2G)
@@ -1002,7 +1017,7 @@ static bool wale_transmit(const wale_tx_opts *o, const uint8_t (*pdus)[WALE_PDU_
         HLOGE(LOG_C, "4G: cannot render a transmission");
         return false;
     }
-    if (!modem_audio_tx_begin(ALE_LINK_PTT_ID))
+    if (!dv_follow(true) || !modem_audio_tx_begin(ALE_LINK_PTT_ID))
     {
         free(pcm);
         HLOGW(LOG_C, "4G: cannot key: another client holds PTT");
@@ -1631,6 +1646,7 @@ static void *worker(void *arg)
         if (atomic_exchange(&s_radio->ale_stop_asked, false))
             release_radio("PTT off from another client");
         follow_handoff();
+        dv_follow(false);
         keep_listening();
         serve_command();
         update_status();

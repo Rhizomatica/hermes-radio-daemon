@@ -202,6 +202,23 @@ static void test_rx_activity_agc(void)
     TEST_ASSERT_TRUE(ale_rx_activity_block(&a, pcm, BLOCK));
 }
 
+/* A RADEv2 link from its start to its end, as the worker goes through it. */
+static void test_digital_voice_waits_for_the_radio(void)
+{
+    /* the called station links while its confirm is still on the radio */
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(true, false, false, true));
+    TEST_ASSERT_EQUAL(ALE_DV_SWITCH_ON, ale_dv_next(true, false, false, false));
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(true, true, false, false));
+    /* the termination: off before it is sent, and not on again under it */
+    TEST_ASSERT_EQUAL(ALE_DV_SWITCH_OFF, ale_dv_next(true, true, true, false));
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(true, false, true, false));
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(true, false, false, true));
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(false, false, false, false));
+    /* the peer ended the link while the operator talks: off after the over */
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(false, true, false, true));
+    TEST_ASSERT_EQUAL(ALE_DV_SWITCH_OFF, ale_dv_next(false, true, false, false));
+}
+
 static void test_reasons(void)
 {
     TEST_ASSERT_EQUAL_STRING("no data session started", ale_data_end_reason(ALE_DATA_END_NO_START));
@@ -225,6 +242,7 @@ int main(void)
     RUN_TEST(test_rx_activity);
     RUN_TEST(test_rx_activity_pieces);
     RUN_TEST(test_rx_activity_agc);
+    RUN_TEST(test_digital_voice_waits_for_the_radio);
     RUN_TEST(test_reasons);
     return UNITY_END();
 }

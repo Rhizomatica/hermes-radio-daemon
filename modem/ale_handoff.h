@@ -127,4 +127,19 @@ int ale_data_check(ale_data_session *s, const ale_data_limits *l, int64_t now_ms
 
 const char *ale_data_end_reason(int action);
 
+/* Digital voice (RADEv2) on a voice link. ALE's own signals cannot go out
+ * through it: they would be encoded as speech. And the codec cannot be
+ * switched while the radio transmits. */
+enum
+{
+    ALE_DV_KEEP = 0,
+    ALE_DV_SWITCH_ON,
+    ALE_DV_SWITCH_OFF,
+};
+
+/* The switch to make now.  wanted: the link is for digital voice; on: ALE
+ * has switched it on; sending: ALE is about to transmit; radio_tx: the
+ * radio transmits. A switch that has to wait is asked for again later. */
+int ale_dv_next(bool wanted, bool on, bool sending, bool radio_tx);
+
 #endif
