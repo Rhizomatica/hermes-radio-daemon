@@ -188,6 +188,15 @@ int ale_data_check(ale_data_session *s, const ale_data_limits *l, int64_t now_ms
     return ALE_DATA_GO_ON;
 }
 
+int ale_dv_next(bool wanted, bool on, bool sending, bool radio_tx)
+{
+    if (radio_tx)
+        return ALE_DV_KEEP;
+    if (wanted && !sending)
+        return on ? ALE_DV_KEEP : ALE_DV_SWITCH_ON;
+    return on ? ALE_DV_SWITCH_OFF : ALE_DV_KEEP;
+}
+
 const char *ale_data_end_reason(int action)
 {
     switch (action)

@@ -162,7 +162,9 @@ changes the radio to what the session needs, and watches for its end.
 channel, `digital_voice` off), `fm` (MODE_FM). Sequence, both sides, after `link_established`:
 
 1. ALE stops transmitting. The radio is set to the voice mode (mode, filter width, then
-   `digital_voice` on for `rade`). The DV switch is made while not transmitting.
+   `digital_voice` on for `rade`). The DV switch is made while not transmitting: the called station
+   links with its own confirm still going out, so radiod makes the switch once the radio has unkeyed,
+   and switches it off before any signal of ALE's own (the termination included).
 2. State `handoff` (`type: voice`, `voice_mode`); ownership `ale-link` (4.5). The operator talks
    with `radio.ptt` and WebRTC audio as today; nothing else in the voice path changes.
 3. Demodulator policy by `voice_mode` (**open item 8**): `ssb`/`fm` keep the ALE demodulator
