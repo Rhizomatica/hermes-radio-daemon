@@ -975,6 +975,9 @@ RTTY tx 14.080: CQ CQ DE HERMES TEST
 
 ## ALE 2G
 
+To set up and operate a station with ALE (2G or 4G), see the
+[ALE user guide](docs/ALE-USER-GUIDE.md). This section is the reference.
+
 With `enable_ale = 1` in `[ale]`, radiod runs ALE 2G (MIL-STD-188-141B
 Appendix A: 8-FSK, 125 baud, 392 ms words) on the radio's audio, in one of
 three modes (`start`, and the station API's `ale.start`/`ale.stop`):

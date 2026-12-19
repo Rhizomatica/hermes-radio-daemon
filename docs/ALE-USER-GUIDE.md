@@ -1,0 +1,199 @@
+# ALE user guide
+
+ALE (Automatic Link Establishment) calls another station for you. You give the station's address;
+the radio checks that the channel is free, calls, waits for the answer and tells you when the two
+stations are linked. You then talk, or send data, on that channel.
+
+This guide is for the people who set up and operate a station. The reference for every setting is
+the README's [ALE section](../README.md#ale-2g), and for programs the
+[API reference](API-REFERENCE.md#tag-ale).
+
+- [1. Before you start](#1-before-you-start)
+- [2. Set up a station](#2-set-up-a-station)
+- [3. The ALE page](#3-the-ale-page)
+- [4. Call a station](#4-call-a-station)
+- [5. Answer a call](#5-answer-a-call)
+- [6. Voice and data on a link](#6-voice-and-data-on-a-link)
+- [7. 2G or 4G, Deep or Fast](#7-2g-or-4g-deep-or-fast)
+- [8. Several channels: scanning](#8-several-channels-scanning)
+- [9. When something doesn't work](#9-when-something-doesnt-work)
+- [10. What has been tested](#10-what-has-been-tested)
+
+## 1. Before you start
+
+- **Antenna or dummy load.** A station that listens with automatic answering transmits by itself when
+  it is called. Connect the antenna, or a dummy load, before turning ALE on.
+- **A frequency you may use**, in USB, the same on every station.
+- **An address for each station:** 1 to 15 capital letters and digits. The callsign without the hyphen is
+  a good choice: `AB1CDE-4` becomes `AB1CDE4`.
+- **A login** with the operator or admin role on the station's web pages.
+
+**While ALE listens or scans, the radio belongs to ALE.** Nobody else can change its frequency or
+transmit, and that includes ordinary Mercury calls (mail and files) that don't go through ALE. Press
+**Monitor** to give the radio back.
+
+## 2. Set up a station
+
+### With hermes-installer
+
+Put these in the station file and run the installer. Its `docs/station-files.md` describes each one.
+
+```sh
+RADIOD_API_V2="true"        # the ALE page needs it
+ALE="true"
+ALE_START="listen"          # monitor, listen or scan when the station starts
+ALE_AUTO_RESPOND="true"     # answer calls without an operator
+ALE_GENERATION="4g"
+```
+
+The network's addresses and channels are in `conf/ale/<network>.addresses` and
+`conf/ale/<network>.channels`.
+
+### By hand
+
+1. Stop the modem, then the radio daemon, which rewrites its files while it runs:
+   `sudo systemctl stop modem radiod`.
+2. In `/etc/hermes/core.ini`:
+
+   ```ini
+   [main]
+   api_v2_enable = 1
+
+   [ale]
+   enable_ale = 1
+   start = listen
+   self_address = AB1CDE4
+   auto_respond = 1
+   generation = 4g
+   ```
+
+3. For 4G, list **every** station in `/etc/hermes/wale-addresses`, one a line: its address and a number
+   of its own. The file must be the same on all stations.
+
+   ```
+   AB1CDE4  4
+   AB1CDE7  7
+   ```
+
+4. In `/etc/hermes/user.ini`, set the frequency, `mode = "USB"` and the power of the profile in use. For 4G, set
+   `bpf_high = "3500"` too: the signal is wider than the usual 3100 Hz filter, which costs it about 2 dB.
+5. Start them again: `sudo systemctl start radiod`, then `sudo systemctl start modem`.
+
+Check that it started: `journalctl -u radiod | grep '\[ale\]'` shows `listening as AB1CDE4`.
+
+## 3. The ALE page
+
+Open `https://<station>:8080/ale.html` and log in. The top line shows the mode, the state, whether the radio is
+transmitting, and who may use the radio.
+
+| Button | What it does |
+|---|---|
+| **Monitor** | Only receives. ALE never transmits, and the radio is free for other use. |
+| **Listen** | Waits on the radio's current frequency, can be called and can call. |
+| **Scan** | The same, going round the channel list. |
+| **Sound** | Transmits the station's address once, so that others can see they hear it. |
+| **Sound TWAS** | The same, saying that the station is not taking calls. |
+| **Terminate link** | Ends the link, on both stations. |
+
+Choosing a mode here lasts until radiod restarts; `start` in `core.ini` is the mode it starts in.
+
+The list at the bottom shows everything heard and done, newest first. Untick **every word decoded and
+every retune** to see only calls, links and messages.
+
+## 4. Call a station
+
+1. Press **Listen**, or **Scan** with a channel list.
+2. Type the other station's address.
+3. Choose what the link is for: **link only**, **voice, SSB**, **voice, RADEv2** or **data (Mercury)**. If you
+   choose **link only**, the station called uses its own `handoff` setting.
+4. Choose **2G** or **4G**, or leave `ale:generation`, the station's own setting.
+5. Add a short message if you like. It appears on the other station's screen.
+6. Press **Call**.
+
+The state goes through `LBT` (checking that the channel is free), `CALLING` and `WAITING`, and ends in **LINKED**.
+In our bench tests that took 6 to 9 seconds in 4G, with the stations scanning three channels, and
+16 to 19 in 2G. Before the link is up, **Terminate link** cancels a 4G call.
+
+When you are done, press **Terminate link**.
+
+## 5. Answer a call
+
+- With `auto_respond = 1` the station answers by itself.
+- Without it, the page shows **Call from** with **Accept** and **Reject**. Answer quickly: a 4G caller waits
+  only about 3 seconds. With nobody at the radio all the time, use automatic answering.
+- To answer only some stations automatically, leave `auto_respond = 0` and list them:
+  `answer = AB1CDE4, AB1CDE7`.
+
+## 6. Voice and data on a link
+
+**Voice.** Once linked, key the radio and talk as usual. The link ends when either station presses
+**Terminate link**, or after 2 minutes with nobody talking.
+
+**Data.** The channel goes to Mercury on both stations. The transfer has to start within 2 minutes, and the
+link ends by itself when the transfer is over.
+
+**Mail and files by themselves.** While ALE listens or scans, a call placed through the station API's queue
+(`POST /api/v2/queue/call`) links by ALE first, sends what is waiting and ends the link. For this:
+
+- the station called has to be in `auto_respond` or `answer`;
+- its ALE address has to be its callsign **without the suffix**: `AB1CDE-4` is called as `AB1CDE`. So each station
+  needs its own base callsign. In a network whose stations differ only in the suffix (`-4`, `-7`), this
+  does not work yet: use **Monitor** mode for mail, or call by hand from the ALE page.
+
+## 7. 2G or 4G, Deep or Fast
+
+A station with ALE on hears 2G and 4G at the same time and answers both. The choice is only for the calls
+you make.
+
+| | Use it when | Time to link | Weakest signal (SNR in 3 kHz) |
+|---|---|---|---|
+| **4G Deep** | the normal choice | about 8.5 s | about −8 dB |
+| **4G Fast** | signals are good | about 5.5 s | about +1 dB |
+| **2G** | the other radio is not a HERMES one | 16 to 19 s | about −5 dB (standard receiver) |
+
+- 4G is WALE, MIL-STD-188-141D Appendix G. Both stations need each other in `wale-addresses`.
+- 2G is MIL-STD-188-141B. It needs no address table.
+- Deep is the default. `wale_waveform = fast` in `core.ini` changes it, and a program can choose for each
+  call with `"waveform"` in `POST /api/v2/ale/call`. The station called answers in the waveform it
+  was called in.
+
+## 8. Several channels: scanning
+
+Frequencies that work at noon may not work at night, so a network can agree on a few and let ALE find one.
+List them in `/etc/hermes/ale-channels.ale`, the same on every station:
+
+```
+6978000 USB day
+4500000 USB night
+```
+
+Start every station in **Scan**. A caller tries the channels in turn until the other station answers. Keep the
+list short: each channel makes every call longer.
+
+The antenna has to be matched on every channel of the list. Check the SWR on each one before leaving a
+station scanning.
+
+## 9. When something doesn't work
+
+| What you see | What to do |
+|---|---|
+| The page says ALE is not running | Set `enable_ale = 1` and restart radiod. |
+| **Call** is grey | Press **Listen** or **Scan** first. If those are grey too, your login is not an operator's. |
+| "(no ale:self_address)" | Set `self_address`. |
+| 4G calls are refused, 2G ones work | Your address or the other one is missing from `wale-addresses`, or the file was changed and radiod was not restarted. |
+| A station shows as `#12` | That number isn't in this station's `wale-addresses`: the files differ. |
+| "the channel is busy" | Someone is transmitting, or there is noise on the frequency. Wait and call again. |
+| "no response" | Check that the other station is in Listen or Scan, on the same frequency and in USB. Ask it to press **Sound** and see if you hear it. Then check power and SWR. |
+| Mail stopped going out | The station is in Listen or Scan, and ALE has the radio. Press **Monitor**. |
+| The frequency can't be changed | The same: press **Monitor**. |
+| ALE went back to Monitor by itself | Another program released PTT, which stops ALE. Press **Listen** again. |
+
+`journalctl -u radiod | grep '\[ale\]'` has the details, with the signal strength of each 4G call.
+
+## 10. What has been tested
+
+Calls, answers, messages, voice and Mercury transfers over ALE have been tested between sBitx radios and
+an IC-7100, all on **dummy loads**. The times and levels above come from those tests and from simulation. Links
+between stations on real antennas have not been tested yet.
+
+Details: [ALE-DESIGN.md](ALE-DESIGN.md) for 2G, [WALE-PLAN.md](WALE-PLAN.md) for 4G.
