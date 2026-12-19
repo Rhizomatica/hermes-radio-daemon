@@ -132,7 +132,7 @@ static int              s_call_voice;        /* our call asked for voice: ALE_AM
 static char             s_voice_from[ALE_ADDRESS_MAX + 1];  /* a caller that asked for voice */
 static int              s_voice_from_mode;   /* ALE_AMD_VOICE_* */
 static int64_t          s_voice_from_ms;
-static ale_rx_activity  s_rx_activity;       /* speech heard, for a voice link */
+static ale_rx_activity  s_rx_activity;       /* a signal on the channel */
 static int64_t          s_rx_heard_ms;       /* when it last was (monotonic ms); 0 never */
 /* When others were last heard using the channel (wall ms; 0 never): ALE
  * words, or a signal over the noise, while this station is in no call or

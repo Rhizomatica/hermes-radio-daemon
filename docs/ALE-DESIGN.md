@@ -797,9 +797,10 @@ middle of a conversation: nothing else sends ALE words on it. Now, as for data (
 link idle is lifted while it is handed to voice, and radiod ends it itself:
 
 - **Activity:** keying by anyone but ALE here (`radio:ptt_other_*`), or speech heard. Speech is
-  the RX audio's power, 128 ms at a time, at least 6 dB over a noise floor that follows the
-  quietest blocks down at once and creeps up over about a minute (`ale_rx_activity_block`,
-  `modem/ale_handoff.c`). It runs on the audio ALE already gets, so on every backend: in SSB
+  the RX audio's power, 128 ms at a time, at least 6 dB over a noise floor: the level a
+  quarter of the last minute's blocks were under (`ale_rx_activity_block`,
+  `modem/ale_handoff.c`). The quietest block is no floor on an antenna: after a static crash a
+  rig's AGC drops the noise some 10 dB and lets it climb back over 2-3 s. It runs on the audio ALE already gets, so on every backend: in SSB
   that is the received audio, in RADE the decoded speech. It is not measured while this station
   transmits.
 - **The end:** `ale:voice_idle_timeout_s` (120 s) with neither; or either side's

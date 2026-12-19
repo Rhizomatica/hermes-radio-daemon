@@ -263,7 +263,7 @@ tests/modem/test_ale_sounding: tests/modem/test_ale_sounding.c modem/ale_soundin
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_sounding.c $(UNITY_SRC) -o $@
 
 tests/modem/test_ale_handoff: tests/modem/test_ale_handoff.c modem/ale_handoff.c modem/ale_handoff.h
-	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_handoff.c $(UNITY_SRC) -o $@
+	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_handoff.c $(UNITY_SRC) -o $@ -lm
 
 tests/modem/test_wale_tables: tests/modem/test_wale_tables.c modem/wale_tables.c modem/wale_tables.h
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/wale_tables.c $(UNITY_SRC) -o $@
