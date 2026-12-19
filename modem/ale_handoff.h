@@ -69,19 +69,30 @@ bool ale_address_same(const char *a, const char *b);
  * Otherwise the link goes where ale:handoff says. */
 bool ale_handoff_is_data(bool we_asked, bool they_asked, bool peer_listed);
 
-/* Received speech, for a voice link: the RX audio's power a block at a
- * time against the noise floor, which follows the quietest blocks down at
- * once and creeps up slowly. A block this far over it is speech (or any
- * signal: a voice link's channel carries only the call). */
+/* A signal on the channel (speech on a voice link, others' traffic before
+ * a call): the RX audio's power a block at a time against the noise floor,
+ * the level a quarter of the last minute's blocks were under.
+ *
+ * Not the quietest block: on an antenna, a static crash takes a rig's AGC
+ * some 10 dB down, and the noise then climbs back for 2-3 s. With the floor
+ * at the bottom of that, an IC-7100's plain noise read as a signal half the
+ * time (2026-12-19, 7 MHz), and no call got past listen before transmit. */
 #define ALE_RX_ACTIVE_OVER_FLOOR   4.0     /* 6 dB */
-#define ALE_RX_FLOOR_RISE          0.002   /* a block's share of the way up: ~50 s at 100 ms blocks */
 #define ALE_RX_FLOOR_MIN           1.0     /* mean square, of 16-bit samples: a floor never below it */
+#define ALE_RX_BLOCK               1024    /* samples a level is taken over: 128 ms at 8 kHz */
+#define ALE_RX_FLOOR_BLOCKS        469     /* the last minute's */
+#define ALE_RX_FLOOR_QUANTILE      0.25
 typedef struct
 {
-    double floor;               /* mean square; 0 until the first block */
+    float  level[ALE_RX_FLOOR_BLOCKS];  /* mean squares, a ring */
+    size_t count;                       /* levels in it */
+    size_t next;                        /* where the next one goes */
+    double sum;                         /* squares of the block under way */
+    size_t samples;                     /* in it so far */
 } ale_rx_activity;
 
-/* One block of RX audio (n samples); true when it is above the floor. */
+/* n more samples of RX audio, any number at a time; true when a block ended
+ * in them and the last to end was above the floor. */
 bool ale_rx_activity_block(ale_rx_activity *a, const int16_t *pcm, size_t n);
 
 typedef struct
