@@ -74,6 +74,7 @@ static void rx_hook(void *user, rade_v2_hook_frame *f)
         voice_crypto_set_key(rx_key);
     else
         voice_crypto_clear_key();
+    rade_voice_rx_proof(&vrxs[f->pos], f->clear ? RADE_VC_PROVEN_CLEAR : RADE_VC_UNPROVEN);
     f->align = rade_voice_rx_symbol(&vrxs[f->pos], f->z, (const float *) f->aux, f->sym);
     f->enc = vrxs[f->pos].enc_seen;
 }

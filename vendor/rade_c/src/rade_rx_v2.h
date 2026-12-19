@@ -75,6 +75,7 @@ typedef struct {
     float     z[RADE_V2_LATENT_DIM];
     RADE_COMP aux[RADE_V2_NS * RADE_V2_NAUX];
     int       align;                         /* as the latent hook set it */
+    int       proven;                        /* a score has shown it decodes as sent */
     int       enc_run;                       /* symbols in a row the hook saw encryption */
 } rade_rx_v2_pos;
 
@@ -156,7 +157,6 @@ typedef struct {
     rade_rx_v2_pos pos[RADE_V2_NPOS];
     int   carrier_pos;        /* the one in use */
     int   probing;            /* the others are being tried too */
-    int   probe_syms;         /* symbols since the trial began */
     int   settled;            /* symbols in a row carrier_pos was clearly right */
     int   hook_enc;           /* the hook sees encryption at carrier_pos */
     float pos_score;          /* running mean of the data symbol, after the trial */
@@ -213,7 +213,8 @@ float rade_rx_v2_get_data_symbol(const rade_rx_v2_state *rx);
 float rade_rx_v2_freq_offset(const rade_rx_v2_state *rx);
 
 /* 0 in a signal's first moments, while what is decoded may be noise from the
-   wrong carriers; 1 once they are known, or after 1 s of not telling. */
+   wrong carriers or scrambled; 1 once it decodes as sent or the hook
+   unscrambles it. */
 int rade_rx_v2_pos_known(const rade_rx_v2_state *rx);
 
 #ifdef __cplusplus

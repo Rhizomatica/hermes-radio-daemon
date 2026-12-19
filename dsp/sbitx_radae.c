@@ -112,6 +112,7 @@ static void radae_tx_hook(void *user, rade_v2_hook_frame *f)
 static void radae_rx_hook(void *user, rade_v2_hook_frame *f)
 {
     rade_voice_rx *r = (rade_voice_rx *) user + f->pos;     /* one for each carrier position */
+    rade_voice_rx_proof(r, f->clear ? RADE_VC_PROVEN_CLEAR : RADE_VC_UNPROVEN);
     f->align = rade_voice_rx_symbol(r, f->z, (const float *) f->aux, f->sym);
     f->enc   = r->enc_seen;
 }

@@ -73,8 +73,7 @@
 #define POS_MARGIN      0.25f    /* and its lead over the one in use */
 #define POS_SURE        0.6f     /* a score to end the trial, with the same lead, */
 #define POS_SURE_SYMS   25       /* for this many symbols (0.5 s) */
-#define POS_KNOWN       0.35f    /* a score to let what is decoded be heard (~5 frames), */
-#define POS_WAIT_SYMS   50       /* or this long without one (1 s) */
+#define POS_PROVEN      0.6f     /* a score noise and scrambled frames do not reach (~9 frames) */
 #define POS_ENC_SYMS    25       /* encryption seen this long at one position only */
 #define POS_ENC_HINT    5        /* or this long, to hold the sound back */
 #define POS_WATCH_IIR   0.97f    /* after the trial: ~33 frames, 1.3 s */
@@ -300,7 +299,9 @@ static float pos_score(const rade_rx_v2_pos *p) {
 /* A new signal: start on the carriers nearest the last one's, and try all. */
 static void start_probe(rade_rx_v2_state *rx, int keep_pos) {
     for (int i = 0; i < RADE_V2_NPOS; i++) {
+        const int proven = keep_pos && rx->pos[i].proven;
         memset(&rx->pos[i], 0, sizeof(rx->pos[i]));
+        rx->pos[i].proven = proven;
         rade_init_decoder_v2(&rx->pos[i].dec[0]);
         rade_init_decoder_v2(&rx->pos[i].dec[1]);
         if (!keep_pos && fabsf(rx->freq_offset + pos_hz(i) - rx->last_offset) <
@@ -308,7 +309,6 @@ static void start_probe(rade_rx_v2_state *rx, int keep_pos) {
             rx->carrier_pos = i;
     }
     rx->probing  = 1;
-    rx->probe_syms = keep_pos ? POS_WAIT_SYMS : 0;
     rx->settled  = 0;
     rx->hook_enc = 0;
 }
@@ -317,10 +317,9 @@ int rade_rx_v2_pos_known(const rade_rx_v2_state *rx) {
     const rade_rx_v2_pos *p = &rx->pos[rx->carrier_pos];
     /* an encrypted signal on other carriers: what is here is its noise */
     for (int i = 0; i < RADE_V2_NPOS; i++)
-        if (rx->probing && p->enc_run == 0 && rx->pos[i].enc_run >= POS_ENC_HINT)
+        if (rx->probing && !p->proven && p->enc_run == 0 && rx->pos[i].enc_run >= POS_ENC_HINT)
             return 0;
-    return !rx->probing || rx->probe_syms >= POS_WAIT_SYMS ||
-           pos_score(p) > POS_KNOWN || p->align >= 0;
+    return p->proven || p->align >= 0;
 }
 
 /* rx_i moved to carrier position pos, demodulated and through the hook. */
@@ -340,7 +339,7 @@ static void demod_at(rade_rx_v2_state *rx, int pos) {
 
     p->align = -1;
     if (rx->latent_hook) {
-        rade_v2_hook_frame f = { p->z, p->aux, (uint32_t) rx->s, -1, pos, 0 };
+        rade_v2_hook_frame f = { p->z, p->aux, (uint32_t) rx->s, -1, pos, 0, p->proven };
         rx->latent_hook(rx->latent_hook_user, &f);
         p->align   = f.align;
         p->enc_run = f.enc ? p->enc_run + 1 : 0;
@@ -368,8 +367,6 @@ static void probe_positions(rade_rx_v2_state *rx) {
     int best = rx->carrier_pos, enc = -1, n_enc = 0;
     float others = 0.0f;
 
-    if (rx->probe_syms < POS_WAIT_SYMS)
-        rx->probe_syms++;
 
     for (int i = 0; i < RADE_V2_NPOS; i++) {
         rade_rx_v2_pos *p = &rx->pos[i];
@@ -385,6 +382,8 @@ static void probe_positions(rade_rx_v2_state *rx) {
             p->score[parity] = POS_IIR * p->score[parity] +
                                (1.0f - POS_IIR) * dec_features[RADE_V2_NUM_USED_FEATURES];
         }
+        if (pos_score(p) > POS_PROVEN)
+            p->proven = 1;
         if (pos_score(p) > pos_score(&rx->pos[best]))
             best = i;
         if (p->enc_run >= POS_ENC_SYMS) {
@@ -411,7 +410,7 @@ static void probe_positions(rade_rx_v2_state *rx) {
         rx->settled = 0;
     if (rx->settled >= POS_SURE_SYMS) {
         rx->probing     = 0;
-        rx->pos_score   = -1.0f;
+        rx->pos_score   = pos_score(cur) > POS_SURE ? -1.0f : 0.0f;
         rx->last_offset = rade_rx_v2_freq_offset(rx);
     }
 }
@@ -491,9 +490,11 @@ static int update_frame_sync_decode(rade_rx_v2_state *rx,
        another one now: try again. An over the hook cannot unscramble yet
        says nothing either way. */
     if (!rx->probing) {
+        if (align >= 0 && rx->pos_score == 0.0f)
+            rx->pos_score = -1.0f;         /* just unscrambled: judge it from here */
         rx->pos_score = POS_WATCH_IIR * rx->pos_score + (1.0f - POS_WATCH_IIR) * rx->data_symbol;
         if (rx->hook_enc && align < 0)
-            rx->pos_score = -1.0f;
+            rx->pos_score = 0.0f;
         else if (fabsf(rx->pos_score) < POS_LOST)
             start_probe(rx, 1);
     }

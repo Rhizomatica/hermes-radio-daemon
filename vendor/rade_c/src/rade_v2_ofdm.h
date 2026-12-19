@@ -93,6 +93,8 @@ typedef struct {
                         middle one is none off): a separate stream of symbols
                         for the hook. TX: 0 */
     int        enc;  /* RX, set by the hook: 1 an encrypted signal is at pos */
+    int        clear;/* RX: 1 the signal at pos has decoded as sent, so it is not
+                        scrambled */
 } rade_v2_hook_frame;
 typedef void (*rade_v2_latent_hook)(void *user, rade_v2_hook_frame *f);
 #define RADE_V2_NUM_USED_FEATURES  20

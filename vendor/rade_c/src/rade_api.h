@@ -215,8 +215,9 @@ RADE_EXPORT void rade_rx_set_agc(struct rade *r, int enable);
 // V2 only (daemon-local): the carrier position the receiver is on, as in
 // rade_v2_hook_frame.pos; RADE_V2_POS_CENTRE until it finds another is right
 RADE_EXPORT int rade_rx_carrier_pos(struct rade *r);
-// and whether that is known yet: 0 for a signal's first moments (1 s at most),
-// when the decoded speech may be noise from the wrong carriers
+// and whether what is decoded there is known to be speech: 0 until it decodes
+// as sent or the hook unscrambles it, when it may be noise from
+// the wrong carriers, or a scrambled over's
 RADE_EXPORT int rade_rx_carrier_known(struct rade *r);
 
 RADE_EXPORT void rade_set_latent_hook(struct rade *r, rade_v2_latent_hook hook, void *user);

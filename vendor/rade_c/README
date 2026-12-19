@@ -29,7 +29,8 @@ re-apply it on update:
   alone, which repeats every 62.5 Hz: a signal over 31 Hz off kept sync and
   decoded to noise. After each acquisition the RX tries the carriers either
   side too, until the data symbol (the TX sends -1) shows which are right:
-  up to 94 Hz off. The latent hook is called for each position tried.
+  up to 94 Hz off. rade_rx_carrier_known says whether it decodes as sent yet,
+  and the hook is told (clear). The latent hook is called for each position tried.
 
 API: single unified `rade_api.h`; select V2 with rade_open(model, RADE_MODE_V2 | flags).
 
