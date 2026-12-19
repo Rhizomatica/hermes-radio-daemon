@@ -48,7 +48,9 @@
 \*---------------------------------------------------------------------------*/
 
 #define ALPHA      0.95f    /* Ry_smooth IIR coefficient                     */
-#define BETA       0.999f   /* delta_hat / freq_offset IIR coefficient       */
+#define BETA       0.999f   /* freq_offset / frame sync IIR coefficient      */
+#define BETA_TIMING 0.99f   /* delta_hat IIR coefficient, per symbol: 2 s. Two sound cards can be
+                               400 ppm apart, 3 samples/s: ~6 late, of the guard's 32 */
 #define TSIG       0.38f    /* Signal-detection threshold on |Ry_smooth|     */
 #define TSIN       4.0f     /* Sine-wave detection ratio threshold            */
 #define TEOO       0.75f    /* EOO smoothed sparsity threshold                */
@@ -661,7 +663,9 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
         /* the measure wraps at half a carrier either way: take the turn
            nearest the running offset */
         rx->freq_offset_g  += SPACING_HZ * roundf((rx->freq_offset - rx->freq_offset_g) / SPACING_HZ);
-        rx->delta_hat       = BETA * rx->delta_hat       + (1.0f - BETA) * (float)rx->delta_hat_g;
+        /* a fade's peak is anywhere: only a signal's, and near the running one */
+        if (sig_det && fabsf((float)rx->delta_hat_g - rx->delta_hat) < (float)RADE_V2_NCP)
+            rx->delta_hat   = BETA_TIMING * rx->delta_hat + (1.0f - BETA_TIMING) * (float)rx->delta_hat_g;
         rx->freq_offset     = BETA * rx->freq_offset     + (1.0f - BETA) * rx->freq_offset_g;
 
         /* Hangover counter */
