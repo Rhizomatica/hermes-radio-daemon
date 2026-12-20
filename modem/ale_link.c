@@ -488,7 +488,7 @@ static bool radio_follow(bool sending)
     if (step != ALE_DV_KEEP)
     {
         const bool on = step == ALE_DV_SWITCH_ON;
-        if (radio_backend_set_digital_voice(s_radio, on, s_radio->profile_active_idx))
+        if (radio_backend_borrow_digital_voice(s_radio, on, s_radio->profile_active_idx))
         {
             s_dv_by_ale = on;
             HLOGI(LOG_C, "RADEv2 %s", on ? "on: the link is for it" : "off");
@@ -584,13 +584,13 @@ static int take_radio(uint8_t mode)
     s_ale_saved_mode = s_radio->profiles[signals].mode;
     s_ale_saved_dv = signals != s_home_profile && radio_backend_get_digital_voice(s_radio, signals);
     if (s_ale_saved_dv)
-        radio_backend_set_digital_voice(s_radio, false, signals);
+        radio_backend_borrow_digital_voice(s_radio, false, signals);
     s_voice_link = false;
     s_saved_hz = p->freq;
     s_saved_mode = p->mode;
     s_saved_dv = radio_backend_get_digital_voice(s_radio, s_radio->profile_active_idx);
     if (s_saved_dv)
-        radio_backend_set_digital_voice(s_radio, false, s_radio->profile_active_idx);
+        radio_backend_borrow_digital_voice(s_radio, false, s_radio->profile_active_idx);
 
     /* ALE signals in USB (channels in ale:channel_file may say otherwise) */
     uint8_t side = ALE_MODE_USB;

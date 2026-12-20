@@ -735,7 +735,9 @@ channel in a handshake).
 `modem/ale_link.c`: modes monitor, listen and scan; a command mailbox (the API's actions run on
 the worker); an event ring; ownership (4.5) as `radio:owner` with two levels,
 `RADIO_OWNER_ALE_FULL` and, for the voice hand-off, `RADIO_OWNER_ALE_CHANNEL`; the operator's
-frequency, mode and digital voice saved at the start and restored at `ale.stop`. Calls wait
+frequency, mode and digital voice kept at the start and restored at `ale.stop` (ALE's own
+changes to them are never written to the configuration, so a power cut while ALE has the radio
+loses none of them). Calls wait
 for `ale.accept` unless `ale:auto_respond`; listen mode comes back to its channel after a call
 that tried the list. The station API: section 6's commands and topics as `ale.start`
 (`listen`/`scan`), `ale.stop`, `ale.call`, `ale.accept`, `ale.reject`, `ale.terminate`,

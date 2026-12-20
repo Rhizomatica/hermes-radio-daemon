@@ -45,6 +45,8 @@ typedef struct radio_backend_ops {
     void (*set_serial)(radio *radio_h, uint32_t serial);
     void (*set_profile_timeout)(radio *radio_h, int32_t timeout);
     void (*set_power_level)(radio *radio_h, uint16_t power_level, uint32_t profile);
+    /* The profile's RADEv2 flag, applied to the radio and not saved:
+     * radio_backend_set_digital_voice saves it. */
     void (*set_digital_voice)(radio *radio_h, bool digital_voice, uint32_t profile);
     void (*set_step_size)(radio *radio_h, uint32_t step_size);
     void (*set_tone_generation)(radio *radio_h, bool tone_generation);
@@ -221,6 +223,11 @@ void radio_backend_set_power_level(radio *radio_h, uint16_t power_level, uint32_
  * radio_backend_get_digital_voice, never from the flag. */
 bool radio_backend_set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile);
 bool radio_backend_get_digital_voice(const radio *radio_h, uint32_t profile);
+/* ALE's own switch of it, for its signals and its voice links: not saved, so
+ * that the configuration keeps the operator's while ALE has the radio. ON is
+ * RADEv2, which is what a link asks for: refused under D-STAR, where OFF
+ * takes the profile out of MODE_DSTAR. Refused while transmitting. */
+bool radio_backend_borrow_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile);
 /* Whether this backend can run the codec (DV_CODEC_*) as digital voice. */
 bool radio_backend_dv_codec_supported(const radio *radio_h, uint16_t codec);
 /* Switch codec; profiles with digital voice ON stay ON. False when the

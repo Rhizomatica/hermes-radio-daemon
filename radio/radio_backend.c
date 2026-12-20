@@ -601,7 +601,10 @@ static void set_dstar_digital_voice(radio *radio_h, bool digital_voice, uint32_t
 
     /* a RADEv2 flag still set would run both codecs */
     if (p->digital_voice && ops && ops->set_digital_voice)
+    {
         ops->set_digital_voice(radio_h, false, profile);
+        cfg_save_profile_u32(radio_h, profile, "digital_voice", 0);
+    }
 
     snprintf(key, sizeof(key), "profile%u:dv_restore_mode", profile);
     if (digital_voice && p->mode != MODE_DSTAR)
@@ -619,6 +622,17 @@ static void set_dstar_digital_voice(radio *radio_h, bool digital_voice, uint32_t
     }
 }
 
+/* Switching codec mid-over would cut it without its end: a D-STAR over
+ * left without its EOT starts the next one with stale TX state (no
+ * preamble or header), and RADEv2 would start mid-transmission. */
+static bool digital_voice_may_change(const radio *radio_h)
+{
+    if (radio_h->txrx_state != IN_TX)
+        return true;
+    HLOGE(LOG_C, "set_digital_voice: refused while transmitting");
+    return false;
+}
+
 bool radio_backend_set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile)
 {
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
@@ -629,18 +643,44 @@ bool radio_backend_set_digital_voice(radio *radio_h, bool digital_voice, uint32_
     if (radio_backend_get_digital_voice(radio_h, profile) == digital_voice)
         return true;
 
-    /* Switching codec mid-over would cut it without its end: a D-STAR over
-     * left without its EOT starts the next one with stale TX state (no
-     * preamble or header), and RADEv2 would start mid-transmission. */
-    if (radio_h->txrx_state == IN_TX)
-    {
-        HLOGE(LOG_C, "set_digital_voice: refused while transmitting");
+    if (!digital_voice_may_change(radio_h))
         return false;
-    }
 
     if (radio_h->digital_voice_codec == DV_CODEC_DSTAR)
     {
         set_dstar_digital_voice(radio_h, digital_voice, profile);
+        return true;
+    }
+
+    if (ops && ops->set_digital_voice)
+    {
+        ops->set_digital_voice(radio_h, digital_voice, profile);
+        cfg_save_profile_u32(radio_h, profile, "digital_voice", digital_voice);
+    }
+    return true;
+}
+
+bool radio_backend_borrow_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile)
+{
+    const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
+
+    if (!radio_h || profile >= radio_h->profiles_count)
+        return false;
+
+    if (radio_backend_get_digital_voice(radio_h, profile) == digital_voice)
+        return true;
+
+    if (!digital_voice_may_change(radio_h))
+        return false;
+
+    if (radio_h->digital_voice_codec == DV_CODEC_DSTAR)
+    {
+        radio_profile *p = &radio_h->profiles[profile];
+        if (digital_voice)
+            return false;
+        if (profile == radio_h->profile_active_idx)
+            return radio_backend_retune(radio_h, p->freq, p->dv_restore_mode);
+        p->mode = p->dv_restore_mode;
         return true;
     }
 
