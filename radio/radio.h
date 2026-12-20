@@ -982,8 +982,9 @@ bool digi_tx_queue_pending(digi_tx_queue *q);   /* true if any text is queued */
  * which reads as voice, and a modem works on it: allowed there. */
 static inline bool radio_modem_may_transmit(const radio *r)
 {
-    return r->backend_kind != RADIO_BACKEND_HFSIGNALS || r->profile_active_idx >= r->profiles_count
-           || radio_profile_is_data(&r->profiles[r->profile_active_idx]);
+    const uint32_t active = r->profile_active_idx;
+    return r->backend_kind != RADIO_BACKEND_HFSIGNALS || active >= r->profiles_count
+           || radio_profile_is_data(&r->profiles[active]);
 }
 
 /* The profile ALE's signals go out on: the active one, or on an sBitx's

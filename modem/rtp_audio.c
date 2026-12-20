@@ -132,7 +132,10 @@ static void send_status(void)
     double freq = 0.0;
 
     if (s_radio)
-        freq = (double) s_radio->profiles[s_radio->profile_active_idx].freq;
+    {
+        const uint32_t active = s_radio->profile_active_idx;    /* as an index, GCC reads it as if not atomic */
+        freq = (double) s_radio->profiles[active].freq;
+    }
     snprintf(desc, sizeof(desc), "hermes-radio-daemon %s", backend);
 
     pthread_mutex_lock(&s_mutex);
