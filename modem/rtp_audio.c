@@ -486,7 +486,11 @@ static void *tx_thread(void *arg)
 
         if (!we_hold_ptt())
             continue;
-        if (modem_audio_tx_ending())
+        /* Keyed before its status said it is Mercury (radiod or Mercury just
+         * started), or the profile changed under it. */
+        if (!may_key(s_tx_ssrc))
+            modem_audio_tx_unkey("stopped: Mercury's, on a voice profile");
+        else if (modem_audio_tx_ending())
             modem_audio_tx_poll();          /* unkeys once drained */
         else if (now - last_ms >= TX_DEAD_KEYER_MS)
             modem_audio_tx_unkey("stopped sending while keyed: unkeyed by the 200 ms dead-keyer");

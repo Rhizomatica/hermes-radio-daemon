@@ -136,6 +136,8 @@ static void *tx_clock(void *arg)
         }
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
 
+        if (modem_audio_tx_keyed_by(MERCURY_LINK_PTT_ID) && !radio_modem_may_transmit(s_radio))
+            modem_audio_tx_unkey("stopped: the profile changed to a voice one");
         if (modem_audio_tx_keyed_by(MERCURY_LINK_PTT_ID) &&
             now_ms() - s_last_rx_ms > RX_QUIET_MS)
             exchange(NULL, CLOCK_BLOCK);

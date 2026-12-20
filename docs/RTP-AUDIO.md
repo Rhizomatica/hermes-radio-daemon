@@ -114,8 +114,10 @@ It runs alongside the ALSA loopback and SHM bridges, which keep working.
   On the sBitx, Mercury transmits only on a data profile. radiod knows its
   stream by the status packets it sends to `rtp_tx_group:5006` (a
   DESCRIPTION that starts with `mercury`, and its OUTPUT_SSRC): on a voice
-  profile it does not key, and the log says so. Speech sent over RTP works
-  on a voice profile.
+  profile it does not key, and the log says so. An over of Mercury's already
+  under way is dropped when its first status packet arrives, or when the
+  profile changes to a voice one. Speech sent over RTP works on a voice
+  profile.
 
 ## Modem side (Mercury)
 

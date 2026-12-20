@@ -462,7 +462,22 @@ static void test_tx_voice_profile(void)
     msleep(50);
     TEST_ASSERT_EQUAL_INT_MESSAGE(2, ptt_on_count, "Mercury did not key on a data profile");
     TEST_ASSERT_EQUAL_INT(555, (int) ptt_id);
-    msleep(300);
+    /* the profile changes under its over: dropped at once, not by the dead keyer */
+    r.profiles[0].operating_mode = OPERATING_MODE_FULL_VOICE;
+    msleep(50);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, ptt_off_count, "Mercury's over went on on a voice profile");
+
+    /* a Mercury not yet known keys, until its status arrives */
+    send_tx(777, 1, RTP_AUDIO_FRAME);
+    msleep(50);
+    TEST_ASSERT_EQUAL_INT(3, ptt_on_count);
+    send_tx_status(777, "mercury tx");
+    msleep(50);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(3, ptt_off_count, "its over went on once it was known");
+    send_tx(777, 0, RTP_AUDIO_FRAME);
+    send_tx(777, 1, RTP_AUDIO_FRAME);
+    msleep(50);
+    TEST_ASSERT_EQUAL_INT(3, ptt_on_count);
     r.profiles_count = 0;
     restart_as(RADIO_BACKEND_HAMLIB);
 }
