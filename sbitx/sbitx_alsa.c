@@ -1373,9 +1373,9 @@ void *control_thread(void *device_ptr)
         if (modem_n > sizeof(modem_tx) / sizeof(modem_tx[0]))
             modem_n = sizeof(modem_tx) / sizeof(modem_tx[0]);
 
-        /* A modem holds PTT (modem_audio): its audio is what goes out, in the
-         * loopback's stereo S32 layout, on a voice profile too. ALE transmits
-         * on whichever profile is active. */
+        /* modem_audio holds PTT: its audio is what goes out, in the
+         * loopback's stereo S32 layout. On a data profile a modem's; on a
+         * voice profile speech sent over RTP, in the microphone's place. */
         const bool modem_keyed = modem_audio_running() &&
                                  modem_audio_pop_tx(modem_tx, modem_n) == modem_n;
         if (modem_keyed)

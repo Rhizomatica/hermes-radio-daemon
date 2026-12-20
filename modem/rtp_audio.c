@@ -323,7 +323,19 @@ static int open_output(const struct sockaddr_in *group, const char *iface, int t
 
 #define TX_DEAD_KEYER_MS  200
 
+/* Mercury says who it is: a status packet every 0.5 s on the TX group's
+ * status port, whose description starts with this and which names its SSRC.
+ * Speech sent over RTP has none, or another description. */
+#define MERCURY_DESCRIPTION  "mercury"
+#define TLV_EOL              0
+#define TLV_DESCRIPTION      4
+#define TLV_OUTPUT_SSRC      18
+#define SSRC_OCTETS          4
+
 static int             s_tx_fd = -1;
+static int             s_tx_status_fd = -1;
+static bool            s_have_mercury;  /* s_mercury_ssrc is Mercury's, the TX thread's */
+static uint32_t        s_mercury_ssrc;
 static pthread_t       s_tx_tid;
 static _Atomic bool    s_tx_run;
 static bool            s_tx_started;
@@ -366,6 +378,58 @@ static bool we_hold_ptt(void)
     return s_tx_have_ssrc && modem_audio_tx_keyed_by((long) s_tx_ssrc);
 }
 
+/* A status packet from the TX group: remember Mercury's SSRC. */
+static void read_tx_status(const uint8_t *p, size_t len)
+{
+    bool mercury = false, have_ssrc = false;
+    uint32_t ssrc = 0;
+    size_t at = 1;                      /* after the packet type, 0: status */
+    if (len < 1 || p[0] != 0)
+        return;
+    while (at + 2 <= len && p[at] != TLV_EOL)
+    {
+        const uint8_t type = p[at], n = p[at + 1];
+        const uint8_t *v = p + at + 2;
+        at += 2u + n;
+        if (n > 127 || at > len)        /* no value here is that long */
+            return;
+        if (type == TLV_DESCRIPTION)
+            mercury = n >= strlen(MERCURY_DESCRIPTION)
+                      && !memcmp(v, MERCURY_DESCRIPTION, strlen(MERCURY_DESCRIPTION));
+        else if (type == TLV_OUTPUT_SSRC && n <= SSRC_OCTETS)
+        {
+            ssrc = 0;
+            for (uint8_t i = 0; i < n; i++)
+                ssrc = ssrc << 8 | v[i];
+            have_ssrc = true;
+        }
+    }
+    if (mercury && have_ssrc)
+    {
+        s_mercury_ssrc = ssrc;
+        s_have_mercury = true;
+    }
+}
+
+/* Whether the stream may key: Mercury's not on a voice profile. Said once
+ * per run of refusals, as Mercury tries again. */
+static bool may_key(uint32_t ssrc)
+{
+    static bool logged;
+    if (!s_have_mercury || ssrc != s_mercury_ssrc)
+        return true;
+    if (radio_modem_may_transmit(s_radio))
+    {
+        logged = false;
+        return true;
+    }
+    if (!logged)
+        HLOGW(LOG_C, "Mercury's transmission refused: profile %u is for voice, Mercury needs a data one",
+              s_radio->profile_active_idx);
+    logged = true;
+    return false;
+}
+
 static void *tx_thread(void *arg)
 {
     (void) arg;
@@ -374,11 +438,18 @@ static void *tx_thread(void *arg)
 
     while (s_tx_run)
     {
-        struct pollfd pfd = { .fd = s_tx_fd, .events = POLLIN };
-        int ready = poll(&pfd, 1, 10);
+        struct pollfd pfd[2] = { { .fd = s_tx_fd, .events = POLLIN },
+                                 { .fd = s_tx_status_fd, .events = POLLIN } };
+        int ready = poll(pfd, 2, 10);
         int64_t now = now_ns(CLOCK_MONOTONIC) / 1000000;
 
-        if (ready > 0)
+        if (ready > 0 && (pfd[1].revents & POLLIN))
+        {
+            ssize_t len = recv(s_tx_status_fd, pkt, sizeof(pkt), 0);
+            if (len > 0)
+                read_tx_status(pkt, (size_t) len);
+        }
+        if (ready > 0 && (pfd[0].revents & POLLIN))
         {
             ssize_t len = recv(s_tx_fd, pkt, sizeof(pkt), 0);
             bool marker;
@@ -390,7 +461,7 @@ static void *tx_thread(void *arg)
             {
                 if (!we_hold_ptt() && marker && plen > 0)
                 {
-                    if (!modem_audio_tx_begin((long) ssrc))
+                    if (!may_key(ssrc) || !modem_audio_tx_begin((long) ssrc))
                         continue;           /* bad TX rate, or another modem holds PTT */
                     s_tx_ssrc = ssrc;
                     s_tx_have_ssrc = true;
@@ -458,11 +529,22 @@ static bool tx_start(radio *radio_h)
     s_tx_fd = open_input(&tx_addr, radio_h->rtp_iface, radio_h->rtp_ttl);
     if (s_tx_fd < 0)
         return false;
+    tx_addr.sin_port = htons(RTP_AUDIO_STATUS_PORT);
+    s_tx_status_fd = open_input(&tx_addr, radio_h->rtp_iface, radio_h->rtp_ttl);
+    if (s_tx_status_fd < 0)
+    {
+        close(s_tx_fd);
+        s_tx_fd = -1;
+        return false;
+    }
+    s_have_mercury = false;
     s_tx_have_ssrc = false;
     s_tx_run = true;
     if (pthread_create(&s_tx_tid, NULL, tx_thread, NULL) != 0)
     {
         s_tx_run = false;
+        close(s_tx_status_fd);
+        s_tx_status_fd = -1;
         close(s_tx_fd);
         s_tx_fd = -1;
         return false;
@@ -479,6 +561,8 @@ static void tx_stop(void)
     s_tx_run = false;
     pthread_join(s_tx_tid, NULL);
     s_tx_started = false;
+    close(s_tx_status_fd);
+    s_tx_status_fd = -1;
     close(s_tx_fd);
     s_tx_fd = -1;
 }

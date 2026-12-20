@@ -455,6 +455,16 @@ static inline bool radio_profile_denoised(const radio_profile *p)
            (m == MODE_USB || m == MODE_LSB || m == MODE_AM || m == MODE_FM || m == MODE_CW);
 }
 
+#define RADIO_NO_PROFILE UINT32_MAX
+
+/* Whether the profile is for data (a modem: Mercury, ALE's signals) and not
+ * for voice. Where a voice profile's speech comes from, the microphone or
+ * RTP, does not change what it is. */
+static inline bool radio_profile_is_data(const radio_profile *p)
+{
+    return p->operating_mode == OPERATING_MODE_FULL_LOOPBACK;
+}
+
 /* Whether radiod makes the profile's whole transmission itself: FT8, CW and
  * RTTY are typed text, sent as tones into tx_audio_ring. Audio from outside
  * (the ALSA loopback) must stay out of that ring then, or it interleaves
@@ -966,5 +976,26 @@ void digi_tx_queue_destroy(digi_tx_queue *q);
 bool digi_tx_queue_push(digi_tx_queue *q, const char *text);
 bool digi_tx_queue_pop(digi_tx_queue *q, char *out, size_t out_len);
 bool digi_tx_queue_pending(digi_tx_queue *q);   /* true if any text is queued */
+
+/* Whether a modem may transmit on the active profile. On the sBitx, only on
+ * a data profile. A Hamlib rig's profile may have no operating_mode set,
+ * which reads as voice, and a modem works on it: allowed there. */
+static inline bool radio_modem_may_transmit(const radio *r)
+{
+    return r->backend_kind != RADIO_BACKEND_HFSIGNALS || r->profile_active_idx >= r->profiles_count
+           || radio_profile_is_data(&r->profiles[r->profile_active_idx]);
+}
+
+/* The profile ALE's signals go out on: the active one, or on an sBitx's
+ * voice profile the first data profile; RADIO_NO_PROFILE if it has none. */
+static inline uint32_t radio_ale_profile(const radio *r)
+{
+    if (radio_modem_may_transmit(r))
+        return r->profile_active_idx;
+    for (uint32_t k = 0; k < r->profiles_count; k++)
+        if (radio_profile_is_data(&r->profiles[k]))
+            return k;
+    return RADIO_NO_PROFILE;
+}
 
 #endif /* RADIO_H_ */

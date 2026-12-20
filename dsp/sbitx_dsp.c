@@ -3222,12 +3222,15 @@ void dsp_process_tx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
              tx_mode_for_sb != MODE_DRM && tx_mode_for_sb != MODE_DSTAR)
         memset((void *) fft_out + (MAX_BINS/2 * sizeof(fftw_complex)), 0, sizeof(fftw_complex) * (MAX_BINS/2));
 
-    /* Controlled-envelope SSB: voice from the mic on a sideband only (the
-     * loopback is the modem's or a digital program's audio). Never on the
-     * TX calibration's tone, which must stay the plain full-scale tone. */
+    /* Controlled-envelope SSB: voice on a sideband only, from the mic or on
+     * a voice profile over RTP (on a data profile the 48 kHz input is the
+     * modem's or a digital program's audio). Never on the TX calibration's
+     * tone, which must stay the plain full-scale tone. */
+    const bool data_input = input_is_48k_stereo &&
+        radio_profile_is_data(&radio_h_dsp->profiles[radio_h_dsp->profile_active_idx]);
     const bool cessb_on = tx_cessb && radio_h_dsp->tx_cessb_db > 0 &&
                           (tx_mode_for_sb == MODE_USB || tx_mode_for_sb == MODE_LSB) &&
-                          !digital_voice && !input_is_48k_stereo && !radio_h_dsp->tone_generation &&
+                          !digital_voice && !data_input && !radio_h_dsp->tone_generation &&
                           !(tx_cal_drive > 0.0);
     if (cessb_on && !cessb_was_on)
         cessb_reset(tx_cessb);

@@ -118,6 +118,26 @@ static void send_tx(uint32_t ssrc, int marker, int n)
     tx_ts += (uint32_t) n;
 }
 
+/* A sender's status packet on the TX group: its description and SSRC. */
+static void send_tx_status(uint32_t ssrc, const char *desc)
+{
+    uint8_t pkt[64], *p = pkt;
+    size_t dlen = strlen(desc);
+    struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons(RTP_AUDIO_STATUS_PORT) };
+    inet_pton(AF_INET, TX_GROUP, &sa.sin_addr);
+    *p++ = 0;                                   /* STATUS */
+    *p++ = 4;                                   /* DESCRIPTION */
+    *p++ = (uint8_t) dlen;
+    memcpy(p, desc, dlen);
+    p += dlen;
+    *p++ = 18;                                  /* OUTPUT_SSRC, leading zeros left out */
+    *p++ = 2;
+    *p++ = (uint8_t) (ssrc >> 8);
+    *p++ = (uint8_t) ssrc;
+    *p++ = 0;                                   /* EOL */
+    sendto(tx_fd, pkt, (size_t) (p - pkt), 0, (struct sockaddr *) &sa, sizeof(sa));
+}
+
 static int open_tx_sender(void)
 {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -416,6 +436,37 @@ static void test_tx_sbitx(void)
     restart_as(RADIO_BACKEND_HAMLIB);
 }
 
+/* On an sBitx's voice profile, Mercury (known by its status packets) does
+ * not key and speech does, even when it says who it is; on a data profile
+ * Mercury keys. */
+static void test_tx_voice_profile(void)
+{
+    restart_as(RADIO_BACKEND_HFSIGNALS);
+    r.profiles_count = 1;
+    r.profiles[0].operating_mode = OPERATING_MODE_FULL_VOICE;
+    send_tx_status(555, "mercury tx");
+    send_tx_status(666, "speech");
+    msleep(50);
+    send_tx(555, 1, RTP_AUDIO_FRAME);
+    msleep(50);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, ptt_on_count, "Mercury keyed on a voice profile");
+    send_tx(666, 1, RTP_AUDIO_FRAME);
+    msleep(50);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, ptt_on_count, "speech did not key on a voice profile");
+    TEST_ASSERT_EQUAL_INT(666, (int) ptt_id);
+    msleep(300);                                /* the dead keyer ends it */
+    TEST_ASSERT_EQUAL_INT(1, ptt_off_count);
+
+    r.profiles[0].operating_mode = OPERATING_MODE_FULL_LOOPBACK;
+    send_tx(555, 1, RTP_AUDIO_FRAME);
+    msleep(50);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(2, ptt_on_count, "Mercury did not key on a data profile");
+    TEST_ASSERT_EQUAL_INT(555, (int) ptt_id);
+    msleep(300);
+    r.profiles_count = 0;
+    restart_as(RADIO_BACKEND_HAMLIB);
+}
+
 int main(void)
 {
     data_fd = join(RTP_AUDIO_DATA_PORT);
@@ -442,6 +493,7 @@ int main(void)
     RUN_TEST(test_tx_hamlib);
     RUN_TEST(test_tx_dead_keyer);
     RUN_TEST(test_tx_sbitx);
+    RUN_TEST(test_tx_voice_profile);
     int failed = UNITY_END();
 
     rtp_audio_shutdown();

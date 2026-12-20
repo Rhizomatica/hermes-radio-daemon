@@ -57,7 +57,18 @@ static int key(bool tx, void *user)
 {
     (void) user;
     if (tx)
+    {
+        static _Atomic bool logged;
+        if (!radio_modem_may_transmit(s_radio))
+        {
+            if (!atomic_exchange(&logged, true))
+                HLOGW(LOG_C, "transmission refused: profile %u is for voice, Mercury needs a data one",
+                      s_radio->profile_active_idx);
+            return -1;
+        }
+        atomic_store(&logged, false);
         return modem_audio_tx_begin(MERCURY_LINK_PTT_ID) ? 0 : -1;
+    }
     /* Mercury has already waited out the frame and its tail: unkey now.  Only
      * if mercury holds PTT: it also unkeys once at shutdown, and after a
      * key(true) refused because an RTP modem was on the air. */

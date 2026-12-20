@@ -102,13 +102,20 @@ It runs alongside the ALSA loopback and SHM bridges, which keep working.
   Both are low-passed at 3.4 kHz and decimated to 8 kHz; the input rate
   must be a multiple of 8000.
 - **TX:** the stream's audio is interpolated to the radio's rate.
-  - **sBitx:** it replaces the loopback capture while the stream holds PTT
-    (in the digital, loopback operating mode), after 40 ms of prebuffer.
+  - **sBitx:** it replaces the loopback capture on a data profile
+    (`operating_mode` 1), or the microphone on a voice one (0), while the
+    stream holds PTT, after 40 ms of prebuffer.
   - **Hamlib rigs:** it goes to the codec playback ring.
 
   PTT is keyed as its own owner (`rtp ssrc <n>` in the log). An end packet
   unkeys once the queued audio has played (at most 1 s). A dead-keyer
   unkeys 200 ms after the last TX packet, and so does shutdown.
+
+  On the sBitx, Mercury transmits only on a data profile. radiod knows its
+  stream by the status packets it sends to `rtp_tx_group:5006` (a
+  DESCRIPTION that starts with `mercury`, and its OUTPUT_SSRC): on a voice
+  profile it does not key, and the log says so. Speech sent over RTP works
+  on a voice profile.
 
 ## Modem side (Mercury)
 
