@@ -1287,6 +1287,7 @@ static void set_power_knob(radio *radio_h, uint16_t power_level, uint32_t profil
     radio_h->cfg_user_dirty = true;
 }
 
+/* Applied, not saved (radio_backend_ops.set_digital_voice). */
 static void set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile)
 {
     if (profile >= radio_h->profiles_count)
@@ -1310,13 +1311,6 @@ static void set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profi
             HLOGE(LOG_C, "set_digital_voice: rig_set_mode failed: %s",
                     rigerror(ret));
     }
-
-    char key[64];
-    char val[4];
-    snprintf(key, sizeof(key), "profile%u:digital_voice", profile);
-    snprintf(val, sizeof(val), "%d", digital_voice ? 1 : 0);
-    cfg_set(radio_h, radio_h->cfg_user, key, val);
-    radio_h->cfg_user_dirty = true;
 }
 
 static void set_step_size(radio *radio_h, uint32_t step_size)

@@ -242,6 +242,7 @@ static void set_power_knob(radio *radio_h, uint16_t power_level, uint32_t profil
     radio_h->cfg_user_dirty = true;
 }
 
+/* Applied, not saved (radio_backend_ops.set_digital_voice). */
 static void set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile)
 {
     if (profile >= radio_h->profiles_count)
@@ -257,15 +258,6 @@ static void set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profi
 
     radio_h->profiles[profile].digital_voice = digital_voice;
     radio_pipeline_refresh(radio_h);
-
-    char tmp1[64]; char tmp2[64];
-    sprintf(tmp1, "profile%u:digital_voice", profile);
-    sprintf(tmp2, "%d", digital_voice ? 1 : 0);
-    int rc = cfg_set(radio_h, radio_h->cfg_user, tmp1, tmp2);
-    if (rc != 0)
-        HLOGE(LOG_C, "Error modifying config file");
-
-    radio_h->cfg_user_dirty = true;
 }
 
 /* Make profile the active one, on the hardware and in the DSP; not saved. */
