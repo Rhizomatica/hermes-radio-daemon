@@ -150,6 +150,14 @@ ALE signalling needs the radio in a known audio state: USB (or the channel's mod
 signalling, and the DV switch is "refused while transmitting" (existing rule), so the switch is
 always made while idle.
 
+On an sBitx it also needs a **data profile** (`operating_mode` 1), with that profile's power and
+filter. Started on a voice profile (`operating_mode` 0), ALE changes to the first data profile, on
+the channel, to listen, call and answer; when a voice link is up it changes to the operator's voice
+profile on the link's frequency, and back when the link ends; a data link stays on the data profile,
+where Mercury transmits. None of these changes is saved, and `ale.stop` gives back the operator's
+profile. With no data profile ALE does not start, and the log says why. A Hamlib rig's profile is
+used as it is.
+
 ## 5. Hand-off
 
 ALE links are for something. The call says what: `handoff.type` is `voice` or `mercury`

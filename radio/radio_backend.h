@@ -34,6 +34,10 @@ typedef struct radio_backend_ops {
      * (ALE's channels): the profile shows them while ALE runs, and the
      * configuration keeps what the operator set. */
     bool (*retune)(radio *radio_h, uint32_t frequency, uint16_t mode);
+    /* Make profile the active one, tuned to frequency and mode, and save
+     * none of it (ALE, between its data profile and the voice one). NULL
+     * where ALE never changes profile. */
+    bool (*borrow_profile)(radio *radio_h, uint32_t profile, uint32_t frequency, uint16_t mode);
     void (*set_txrx_state)(radio *radio_h, bool txrx_state);
     void (*set_bfo)(radio *radio_h, uint32_t frequency);
     void (*set_reflected_threshold)(radio *radio_h, uint32_t ref_threshold);
@@ -146,6 +150,8 @@ bool radio_backend_set_mode(radio *radio_h, uint16_t mode, uint32_t profile);
 /* ALE's own tuning (radio_backend_ops.retune): not saved, never refused.
  * False when the backend cannot. */
 bool radio_backend_retune(radio *radio_h, uint32_t frequency, uint16_t mode);
+/* ALE's own change of profile (radio_backend_ops.borrow_profile): the same. */
+bool radio_backend_borrow_profile(radio *radio_h, uint32_t profile, uint32_t frequency, uint16_t mode);
 /* Whether a client other than ALE may change frequency, mode, filter or
  * profile, and whether it may key (src, id). */
 bool radio_backend_tuning_free(const radio *radio_h);

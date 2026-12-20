@@ -52,10 +52,52 @@ static void test_denoised(void)
     TEST_ASSERT_FALSE(radio_profile_denoised(&p));
 }
 
+static radio two_profiles(radio_backend_kind kind, uint16_t first, uint16_t second)
+{
+    static radio r;
+    memset(&r, 0, sizeof(r));
+    r.backend_kind = kind;
+    r.profiles_count = 2;
+    r.profiles[0].operating_mode = first;
+    r.profiles[1].operating_mode = second;
+    return r;
+}
+
+/* On the sBitx a modem transmits on a data profile and not on a voice one.
+ * A Hamlib rig's profiles may say nothing: allowed. */
+static void test_modem_needs_a_data_profile(void)
+{
+    static radio r;
+    r = two_profiles(RADIO_BACKEND_HFSIGNALS, OPERATING_MODE_FULL_LOOPBACK, OPERATING_MODE_FULL_VOICE);
+    TEST_ASSERT_TRUE(radio_modem_may_transmit(&r));
+    r.profile_active_idx = 1;
+    TEST_ASSERT_FALSE(radio_modem_may_transmit(&r));
+    r.backend_kind = RADIO_BACKEND_HAMLIB;
+    TEST_ASSERT_TRUE(radio_modem_may_transmit(&r));
+}
+
+/* ALE's signals: the active profile, or the first data one from a voice
+ * profile, or none. */
+static void test_ale_profile(void)
+{
+    static radio r;
+    r = two_profiles(RADIO_BACKEND_HFSIGNALS, OPERATING_MODE_FULL_VOICE, OPERATING_MODE_FULL_LOOPBACK);
+    TEST_ASSERT_EQUAL_UINT32(1, radio_ale_profile(&r));
+    r.profile_active_idx = 1;
+    TEST_ASSERT_EQUAL_UINT32(1, radio_ale_profile(&r));
+    r.profile_active_idx = 0;
+    r.profiles[1].operating_mode = OPERATING_MODE_FULL_VOICE;
+    TEST_ASSERT_EQUAL_UINT32(RADIO_NO_PROFILE, radio_ale_profile(&r));
+    r.backend_kind = RADIO_BACKEND_HAMLIB;
+    TEST_ASSERT_EQUAL_UINT32(0, radio_ale_profile(&r));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_tx_is_text);
     RUN_TEST(test_denoised);
+    RUN_TEST(test_modem_needs_a_data_profile);
+    RUN_TEST(test_ale_profile);
     return UNITY_END();
 }

@@ -182,6 +182,13 @@ bool radio_backend_retune(radio *radio_h, uint32_t frequency, uint16_t mode)
     return ops && ops->retune && ops->retune(radio_h, frequency, mode);
 }
 
+bool radio_backend_borrow_profile(radio *radio_h, uint32_t profile, uint32_t frequency, uint16_t mode)
+{
+    const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
+    return profile < radio_h->profiles_count && ops && ops->borrow_profile
+           && ops->borrow_profile(radio_h, profile, frequency, mode);
+}
+
 static void ptt_check_ownerless(radio *radio_h);
 
 bool radio_backend_set_mode(radio *radio_h, uint16_t mode, uint32_t profile)

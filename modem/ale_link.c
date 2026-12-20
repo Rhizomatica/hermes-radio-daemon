@@ -46,6 +46,9 @@ _Static_assert(ALE_WALE_DEEP == WALE_WAVEFORM_DEEP && ALE_WALE_FAST == WALE_WAVE
 #define ALE_WORKER_PERIOD_MS 5
 /* Dropped audio is reported at most this often. */
 #define ALE_DROP_LOG_MS      10000
+/* Keyed this long with none of our audio leaving: the radio is released. A
+ * CAT rig takes up to a second to key. */
+#define ALE_TX_STALL_MS      3000
 /* Samples the worker feeds the engine at a time. */
 #define ALE_FEED_BLOCK       1024
 /* How long an operator's action waits for the worker. */
@@ -118,8 +121,17 @@ static uint8_t         s_mode;           /* ALE_START_*, the worker's */
 static uint32_t        s_saved_hz;
 static uint16_t        s_saved_mode;
 static bool            s_saved_dv;
+/* The operator's profile, and the one ALE's signals go out on: the same, but
+ * on an sBitx on a voice profile (radio_ale_profile). ALE is on its own, and
+ * for a voice link on the operator's (radio_follow). */
+static uint32_t        s_home_profile;
+static uint32_t        s_ale_profile;
+static uint32_t        s_ale_saved_hz;   /* what s_ale_profile had, to put back */
+static uint16_t        s_ale_saved_mode;
+static bool            s_ale_saved_dv;
+static bool            s_voice_link;     /* the link up now is for voice */
 static bool            s_dv_by_ale;      /* RADEv2 switched on for a voice hand-off */
-static bool            s_dv_wanted;      /* the link up now is for RADEv2 (dv_follow) */
+static bool            s_dv_wanted;      /* the link up now is for RADEv2 (radio_follow) */
 /* Listen mode's channel: a call tries the channel list (PC-ALE calls on
  * each in turn), and the station comes back here after it. */
 static uint32_t        s_listen_hz;
@@ -446,14 +458,32 @@ static bool op_retune(uint32_t hz, uint8_t mode, void *user)
     return ok;
 }
 
-/* RADEv2 as the link up now wants it, switched when the radio is not
- * transmitting: the called station links with its own confirm still going
- * out, and ALE's termination ends the link before the radio has unkeyed.
- * On every turn of the worker, so a switch that had to wait is made then.
- * sending: ALE is about to transmit, which RADEv2 must not carry. False
- * when RADEv2 is still on and has to be off. */
-static bool dv_follow(bool sending)
+/* From ALE's profile to the operator's (home) or back, on the channel. */
+static void change_profile(bool home)
 {
+    const uint32_t to = home ? s_home_profile : s_ale_profile;
+    const radio_profile *p = &s_radio->profiles[s_radio->profile_active_idx];
+    if (!radio_backend_borrow_profile(s_radio, to, p->freq, p->mode))
+        HLOGE(LOG_C, "could not change to profile %u", to);
+    else
+        HLOGI(LOG_C, "on profile %u, %s", to, home ? "the operator's, to talk" : "for ALE's signals");
+    rx_restart();
+}
+
+/* The profile and RADEv2 as the link up now wants them, switched when the
+ * radio is not transmitting: the called station links with its own confirm
+ * still going out, and ALE's termination ends the link before the radio has
+ * unkeyed. On every turn of the worker, so a switch that had to wait is made
+ * then. sending: ALE is about to transmit, which RADEv2 must not carry, nor
+ * a voice profile. False when they are not yet as ALE's signals need them. */
+static bool radio_follow(bool sending)
+{
+    const bool two = s_ale_profile != s_home_profile;
+    const int where = !two ? ALE_DV_KEEP
+                           : ale_dv_next(s_voice_link, s_radio->profile_active_idx == s_home_profile, sending,
+                                         s_radio->txrx_state == IN_TX);
+    if (where == ALE_DV_SWITCH_ON)
+        change_profile(true);       /* before RADEv2 goes on there */
     const int step = ale_dv_next(s_dv_wanted, s_dv_by_ale, sending, s_radio->txrx_state == IN_TX);
     if (step != ALE_DV_KEEP)
     {
@@ -464,7 +494,9 @@ static bool dv_follow(bool sending)
             HLOGI(LOG_C, "RADEv2 %s", on ? "on: the link is for it" : "off");
         }
     }
-    return !(sending && s_dv_by_ale);
+    if (where == ALE_DV_SWITCH_OFF)
+        change_profile(false);      /* RADEv2 is off there by now */
+    return !sending || (!s_dv_by_ale && (!two || s_radio->profile_active_idx == s_ale_profile));
 }
 
 static bool op_key(bool on, void *user)
@@ -475,7 +507,7 @@ static bool op_key(bool on, void *user)
         modem_audio_tx_end();
         return true;
     }
-    if (!dv_follow(true) || !modem_audio_tx_begin(ALE_LINK_PTT_ID))
+    if (!radio_follow(true) || !modem_audio_tx_begin(ALE_LINK_PTT_ID))
     {
         HLOGW(LOG_C, "cannot key: another client holds PTT");
         return false;
@@ -514,6 +546,22 @@ static uint64_t op_tx_played(void *user)
 
 /* ── taking and releasing the radio (on the worker) ── */
 
+/* The operator's profile active again, and each profile on its own channel. */
+static void give_back_profile(void)
+{
+    if (s_ale_profile == s_home_profile)
+    {
+        radio_backend_retune(s_radio, s_saved_hz, s_saved_mode);
+        return;
+    }
+    radio_backend_borrow_profile(s_radio, s_home_profile, s_saved_hz, s_saved_mode);
+    s_radio->profiles[s_ale_profile].freq = s_ale_saved_hz;
+    s_radio->profiles[s_ale_profile].mode = s_ale_saved_mode;
+    if (s_ale_saved_dv)
+        radio_backend_set_digital_voice(s_radio, true, s_ale_profile);
+    s_ale_profile = s_home_profile;
+}
+
 static int take_radio(uint8_t mode)
 {
     if (!ale_address_valid(s_radio->ale_self))
@@ -522,7 +570,22 @@ static int take_radio(uint8_t mode)
               s_radio->ale_self);
         return ALE_LINK_EINVAL;
     }
+    const uint32_t signals = radio_ale_profile(s_radio);
+    if (signals == RADIO_NO_PROFILE)
+    {
+        HLOGE(LOG_C, "not started: profile %u is for voice, and no profile is for data (operating_mode 1), "
+                     "which ALE's signals need", s_radio->profile_active_idx);
+        return ALE_LINK_EINVAL;
+    }
     radio_profile *p = &s_radio->profiles[s_radio->profile_active_idx];
+    s_home_profile = s_radio->profile_active_idx;
+    s_ale_profile = signals;
+    s_ale_saved_hz = s_radio->profiles[signals].freq;
+    s_ale_saved_mode = s_radio->profiles[signals].mode;
+    s_ale_saved_dv = signals != s_home_profile && radio_backend_get_digital_voice(s_radio, signals);
+    if (s_ale_saved_dv)
+        radio_backend_set_digital_voice(s_radio, false, signals);
+    s_voice_link = false;
     s_saved_hz = p->freq;
     s_saved_mode = p->mode;
     s_saved_dv = radio_backend_get_digital_voice(s_radio, s_radio->profile_active_idx);
@@ -542,22 +605,25 @@ static int take_radio(uint8_t mode)
     cfg.auto_sounding = s_radio->ale_auto_sounding;
     cfg.auto_sounding_twas = s_radio->ale_sounding_twas;
     cfg.tx_tail_ms = s_radio->ale_tx_tail_ms;
-    cfg.start_hz = p->freq;
+    cfg.start_hz = s_saved_hz;
     cfg.start_mode = side;
     ale_radio_ops ops = { op_retune, op_key, op_tx_audio, op_tx_played, NULL };
     s_radio->owner = RADIO_OWNER_ALE_FULL;
-    radio_backend_retune(s_radio, p->freq, side == ALE_MODE_LSB ? MODE_LSB : MODE_USB);
+    radio_backend_retune(s_radio, s_saved_hz, side == ALE_MODE_LSB ? MODE_LSB : MODE_USB);
+    if (s_ale_profile != s_home_profile)
+        change_profile(false);
     ale_engine_set_stock(s_engine, 1);            /* the link needs every word */
     if (ale_engine_link_start(s_engine, &cfg, &ops, on_link_event, NULL) != 0)
     {
+        give_back_profile();
         s_radio->owner = RADIO_OWNER_NONE;
         return ALE_LINK_EINVAL;
     }
-    s_listen_hz = p->freq;
+    s_listen_hz = s_saved_hz;
     wale_link_up();
     if (mode == ALE_START_SCAN && !ale_engine_scan(s_engine))
     {
-        HLOGW(LOG_C, "no channels to scan in %s; listening on %u Hz", s_radio->ale_channel_file, p->freq);
+        HLOGW(LOG_C, "no channels to scan in %s; listening on %u Hz", s_radio->ale_channel_file, s_saved_hz);
         mode = ALE_START_LISTEN;
     }
     s_mode = mode;
@@ -578,9 +644,9 @@ static void release_radio(const char *why)
     s_retunes = s_retune_sum_ms = s_retune_max_ms = 0;
     if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
         modem_audio_tx_unkey("ALE stopped");
-    s_dv_wanted = false;
-    dv_follow(false);               /* refused while another client transmits: then from the worker */
-    radio_backend_retune(s_radio, s_saved_hz, s_saved_mode);
+    s_dv_wanted = s_voice_link = false;
+    give_back_profile();
+    radio_follow(false);            /* refused while another client transmits: then from the worker */
     s_radio->owner = RADIO_OWNER_NONE;
     if (s_saved_dv && radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx))
         s_dv_by_ale = false;        /* the operator's, not ours to switch off */
@@ -652,8 +718,9 @@ static void begin_handoff(uint8_t generation, uint8_t handoff, bool rade, const 
         return;
     }
     /* a voice link: it stays up while anyone talks (watch_voice) */
+    s_voice_link = true;
     s_dv_wanted = rade;
-    dv_follow(false);
+    radio_follow(false);
     HLOGI(LOG_C, "voice on %u Hz with %s (%s, %s): PTT is free", hz, peer, rade ? "RADEv2" : "SSB", why);
 }
 
@@ -758,8 +825,8 @@ static void watch_link(void)
 /* The link is down: back to ALE alone. */
 static void take_back(void)
 {
-    s_dv_wanted = false;
-    dv_follow(false);
+    s_dv_wanted = s_voice_link = false;
+    radio_follow(false);
     if (s_handoff != ALE_HANDOFF_NONE)
     {
         if (s_link_gen == ALE_GENERATION_2G)
@@ -1017,7 +1084,7 @@ static bool wale_transmit(const wale_tx_opts *o, const uint8_t (*pdus)[WALE_PDU_
         HLOGE(LOG_C, "4G: cannot render a transmission");
         return false;
     }
-    if (!dv_follow(true) || !modem_audio_tx_begin(ALE_LINK_PTT_ID))
+    if (!radio_follow(true) || !modem_audio_tx_begin(ALE_LINK_PTT_ID))
     {
         free(pcm);
         HLOGW(LOG_C, "4G: cannot key: another client holds PTT");
@@ -1641,12 +1708,19 @@ static void *worker(void *arg)
         ale_engine_tick(s_engine, now);
         answer_listed();
         if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
+        {
             modem_audio_tx_poll();      /* unkeys once an ended over has drained */
+            if (modem_audio_tx_stalled(ALE_TX_STALL_MS))
+            {
+                HLOGE(LOG_C, "the radio is keyed and has played nothing of ALE's for %d s", ALE_TX_STALL_MS / 1000);
+                release_radio("a transmission stalled");
+            }
+        }
 
         if (atomic_exchange(&s_radio->ale_stop_asked, false))
             release_radio("PTT off from another client");
         follow_handoff();
-        dv_follow(false);
+        radio_follow(false);
         keep_listening();
         serve_command();
         update_status();
