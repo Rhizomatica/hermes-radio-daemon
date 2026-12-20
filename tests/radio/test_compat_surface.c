@@ -82,6 +82,25 @@ bool radio_backend_release_ptt(radio *radio_h, ptt_source src, long id, const ch
     return true;
 }
 
+/* radio_backend_claim_ptt: keys only when nobody else holds PTT */
+int radio_backend_claim_ptt(radio *radio_h, ptt_source src, long id)
+{
+    bool mine = ptt_owner.src == src && ptt_owner.id == id;
+    if (ptt_owner.src != PTT_SRC_NONE && !mine)
+        return -1;
+    if (ptt_owner.src == PTT_SRC_NONE && radio_h->txrx_state == IN_TX)
+        return -1;                      /* keyed with no owner on record */
+    if (ptt_owner.src == PTT_SRC_NONE)
+        radio_backend_set_ptt(radio_h, IN_TX, src, id);
+    return 0;
+}
+
+bool radio_backend_holds_ptt(radio *radio_h, ptt_source src, long id)
+{
+    return src != PTT_SRC_NONE && ptt_owner.src == src && ptt_owner.id == id
+           && radio_h->txrx_state == IN_TX;
+}
+
 void radio_backend_set_bfo(radio *radio_h, uint32_t f)
 { backend_call.bfo = f; radio_h->bfo_frequency = f; }
 
@@ -151,6 +170,9 @@ bool shm_destroy(key_t k, size_t s)
 { (void) k; if (!seg_size || s > seg_size) return false; seg_size = 0; seg_destroys++; return true; }
 void *shm_attach(key_t k, size_t s)
 { static controller_conn connector; (void) k; return seg_size && s <= seg_size ? &connector : NULL; }
+
+/* the id of a modem keyed over RTP (its stream's SSRC) */
+#define MODEM_TEST_SSRC 4242L
 
 /* modem_audio: whether a modem keyed over RTP holds PTT, and the asks. */
 static struct { bool keyed; int calls; unsigned max_ms; } modem_stub;
@@ -380,6 +402,8 @@ static void test_shm_ptt_off_lets_a_modem_over_drain(void)
     memset(&modem_stub, 0, sizeof(modem_stub));
     modem_stub.keyed = true;
     radio_h.txrx_state = IN_TX;
+    ptt_owner.src = PTT_SRC_MODEM;
+    ptt_owner.id = MODEM_TEST_SSRC;
     int ctl;
     pid_t pid = keyer_fork_named(conn, &ctl, "uucpd");
     process_radio_command(off, response);
@@ -418,6 +442,81 @@ static void test_shm_ptt_off_lets_a_modem_over_drain(void)
     destroy_test_radio(&radio_h);
     munmap(conn, sizeof(*conn));
     puts("  shm PTT off lets a modem over drain .. ok");
+}
+
+/* A client that relays the modem's PTT (uucpd -o shm) keys while the
+ * modem's own key-up is still on its way to a CAT radio, whose cached state
+ * reads RX until the rig answers. It must not take PTT from the modem: the
+ * modem's unkey would then end nothing and leave the radio keyed (bench,
+ * 20 Dec 2026). Nor may its PTT off wait for the modem while the client
+ * holds PTT itself. */
+static void test_shm_ptt_on_leaves_the_modem_its_ptt(void)
+{
+    radio radio_h;
+    uint8_t on[5] = {0, 0, 0, 0, CMD_PTT_ON};
+    uint8_t off[5] = {0, 0, 0, 0, CMD_PTT_OFF};
+    uint8_t response[5] = {0};
+
+    controller_conn *conn = mmap(NULL, sizeof(*conn), PROT_READ | PROT_WRITE,
+                                 MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    TEST_ASSERT_TRUE(conn != MAP_FAILED);
+    memset(conn, 0, sizeof(*conn));
+    TEST_ASSERT_TRUE(initialize_connector(conn));
+    init_test_radio(&radio_h, RADIO_BACKEND_HAMLIB, false);
+    connector_local = conn;
+    radio_h_shm = &radio_h;
+
+    /* the modem holds PTT, the rig has not answered yet: refused */
+    reset_backend_call();
+    memset(&modem_stub, 0, sizeof(modem_stub));
+    modem_stub.keyed = true;
+    ptt_owner.src = PTT_SRC_MODEM;
+    ptt_owner.id = MODEM_TEST_SSRC;
+    radio_h.txrx_state = IN_RX;
+    int ctl;
+    pid_t pid = keyer_fork_named(conn, &ctl, "uucpd");
+    process_radio_command(on, response);
+    TEST_ASSERT_EQUAL_INT64(1, write(ctl, "U", 1));
+    keyer_reap(pid, ctl);
+    TEST_ASSERT_EQUAL_INT64(CMD_RESP_PTT_ON_NACK, response[0]);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(PTT_SRC_MODEM, ptt_owner.src, "the shm client took PTT from the modem");
+    TEST_ASSERT_EQUAL_INT64(MODEM_TEST_SSRC, ptt_owner.id);
+    TEST_ASSERT_EQUAL_INT64(0, backend_call.txrx_calls);
+
+    /* the rig answered; the client's PTT off waits for the modem's drain */
+    radio_h.txrx_state = IN_TX;
+    pid = keyer_fork_named(conn, &ctl, "uucpd");
+    process_radio_command(off, response);
+    TEST_ASSERT_EQUAL_INT64(1, write(ctl, "U", 1));
+    keyer_reap(pid, ctl);
+    TEST_ASSERT_EQUAL_INT64(1, modem_stub.calls);
+    TEST_ASSERT_EQUAL_INT64(0, backend_call.txrx_calls);
+    TEST_ASSERT_EQUAL_INT64(PTT_SRC_MODEM, ptt_owner.src);
+
+    /* the client holds PTT itself, a modem keyed too: its PTT off unkeys
+     * at once, the modem not asked */
+    reset_backend_call();
+    memset(&modem_stub, 0, sizeof(modem_stub));
+    modem_stub.keyed = true;
+    ptt_owner.src = PTT_SRC_NONE;
+    ptt_owner.id = 0;
+    radio_h.txrx_state = IN_RX;
+    pid = keyer_fork_named(conn, &ctl, "uucpd");
+    process_radio_command(on, response);
+    TEST_ASSERT_EQUAL_INT64(CMD_RESP_ACK, response[0]);
+    TEST_ASSERT_EQUAL_INT64(PTT_SRC_SHM, ptt_owner.src);
+    process_radio_command(off, response);
+    TEST_ASSERT_EQUAL_INT64(1, write(ctl, "U", 1));
+    keyer_reap(pid, ctl);
+    TEST_ASSERT_EQUAL_INT64(0, modem_stub.calls);
+    TEST_ASSERT_EQUAL_INT64_MESSAGE(IN_RX, radio_h.txrx_state, "the shm client's own PTT was left to the modem");
+    TEST_ASSERT_EQUAL_INT64(PTT_SRC_NONE, ptt_owner.src);
+
+    memset(&modem_stub, 0, sizeof(modem_stub));
+    shm_keyer_forget();
+    destroy_test_radio(&radio_h);
+    munmap(conn, sizeof(*conn));
+    puts("  shm PTT on leaves the modem its PTT .. ok");
 }
 
 /* A client that keys over hermes_shm and dies without unkeying (killed
@@ -578,6 +677,7 @@ int main(void)
     RUN_TEST(test_shm_ptt_off_always_unkeys);
     RUN_TEST(test_shm_keyer_death_releases_ptt);
     RUN_TEST(test_shm_ptt_off_lets_a_modem_over_drain);
+    RUN_TEST(test_shm_ptt_on_leaves_the_modem_its_ptt);
     RUN_TEST(test_shm_init_replaces_a_smaller_segment);
     RUN_TEST(test_pipeline_follows_digital_voice);
     return UNITY_END();

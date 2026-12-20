@@ -204,12 +204,16 @@ static void process_radio_command(uint8_t *cmd, uint8_t *response)
         {
             response[0] = CMD_ALERT_PROTECTION_ON;
         }
+        /* Claimed, not set: a client that relays a modem's PTT (uucpd -o
+         * shm) asks while the modem's own key-up is still on its way to a
+         * CAT radio, whose cached state reads RX until the rig answers. A
+         * set would take PTT from the modem, whose unkey then ends nothing
+         * and leaves the radio keyed (bench, 20 Dec 2026). The claim is
+         * refused while anyone else holds PTT. */
         else if (radio_h->txrx_state == IN_RX
-                 && radio_backend_ptt_free(radio_h, PTT_SRC_SHM, shm_command_sender(connector_local)))
+                 && radio_backend_claim_ptt(radio_h, PTT_SRC_SHM, shm_command_sender(connector_local)) == 0)
         {
-            pid_t pid = shm_command_sender(connector_local);
-            shm_keyer_watch(pid);
-            radio_backend_set_ptt(radio_h, IN_TX, PTT_SRC_SHM, pid);
+            shm_keyer_watch(shm_command_sender(connector_local));
             response[0] = CMD_RESP_ACK;
         }
         else
@@ -234,8 +238,11 @@ static void process_radio_command(uint8_t *cmd, uint8_t *response)
          * modem's audio still queued here would be cut, the last 0-220 ms
          * of its frame (bench, 25 Nov 2026). Let the over end once that has
          * played, within SHM_PTT_OFF_DRAIN_MAX_MS. An operator's stop (the
-         * one-shot clients, as the web panel's PTT button) cuts at once. */
+         * one-shot clients, as the web panel's PTT button) cuts at once, and
+         * so does the client's own PTT: the modem's end unkeys only a PTT
+         * the modem holds. */
         if (!(was_tx && !shm_client_is_one_shot(comm)
+              && !radio_backend_holds_ptt(radio_h, PTT_SRC_SHM, sender)
               && modem_audio_tx_end_within(SHM_PTT_OFF_DRAIN_MAX_MS)))
             radio_backend_set_ptt(radio_h, IN_RX, PTT_SRC_SHM, sender);
         if (radio_h->swr_protection_enabled)
