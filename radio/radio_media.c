@@ -595,8 +595,8 @@ static void *playback_thread(void *ctx_v)
             (int) radio_h->audio_half_duplex);
 
     int hard_errors = 0;
-    unsigned tx_periods = 0, tx_short_periods = 0;
-    media_tx_reserve reserve = { .before_first = true };
+    media_tx_gaps gaps = { 0 };
+    media_tx_reserve reserve = { 0 };
     while (!shutdown_)
     {
         /* In half-duplex the playback stream may only hold the codec during TX
@@ -683,21 +683,14 @@ static void *playback_thread(void *ctx_v)
              * samples in `buffer`. */
             got = audio_bridge_pop_tx_native(&bridge, radio_h, buffer, frames);
         }
-        /* While transmitting, a period the TX queue could not fill is a
-         * gap on the air: counted, and said at the end of the over. Digital
-         * voice waiting for its first sound is not one. */
         if (keyed)
+            media_tx_gaps_add(&gaps, got, frames);
+        else if (gaps.periods)
         {
-            tx_periods++;
-            if (got < frames && !((radae_active || dstar_active) && reserve.before_first))
-                tx_short_periods++;
-        }
-        else if (tx_periods)
-        {
-            if (tx_short_periods)
+            if (gaps.gaps)
                 HLOGW(LOG_C, "TX playback: %u of %u periods short (silence filled in)",
-                      tx_short_periods, tx_periods);
-            tx_periods = tx_short_periods = 0;
+                      gaps.gaps, gaps.periods);
+            gaps = (media_tx_gaps) { 0 };
         }
         if (got == 0)
         {

@@ -45,7 +45,6 @@ static inline void media_pick_channel(int16_t *buf, size_t frames, unsigned ch)
 
 typedef struct {
     bool     playing;       /* the reserve was reached */
-    bool     before_first;  /* this over has not played anything yet */
     size_t   waited;        /* samples of silence since there was something to play */
 } media_tx_reserve;
 
@@ -58,7 +57,7 @@ static inline size_t media_tx_reserve_take(media_tx_reserve *s, bool keyed, size
 
     if (!keyed)
     {
-        *s = (media_tx_reserve) { .before_first = true };
+        *s = (media_tx_reserve) { 0 };
         return n;
     }
     if (!s->playing)
@@ -72,7 +71,6 @@ static inline size_t media_tx_reserve_take(media_tx_reserve *s, bool keyed, size
             return 0;
         }
         s->playing = true;
-        s->before_first = false;
     }
     if (n < frames)
     {
@@ -80,6 +78,29 @@ static inline size_t media_tx_reserve_take(media_tx_reserve *s, bool keyed, size
         s->waited = 0;
     }
     return n;
+}
+
+/* The gaps of an over: periods the TX queue could not fill, between its first
+ * sound and its last. The wait for the sound to start, and for the radio to
+ * unkey once it has ended, are not on the air as gaps. */
+typedef struct {
+    unsigned periods;       /* keyed */
+    unsigned gaps;
+    unsigned pending;       /* short periods with no sound after them yet */
+    bool     sounded;
+} media_tx_gaps;
+
+static inline void media_tx_gaps_add(media_tx_gaps *g, size_t got, size_t frames)
+{
+    g->periods++;
+    if (got)
+    {
+        g->gaps += g->pending;
+        g->pending = 0;
+        g->sounded = true;
+    }
+    if (got < frames && g->sounded)
+        g->pending++;
 }
 
 bool radio_media_init(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);

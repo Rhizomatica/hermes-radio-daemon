@@ -14,7 +14,7 @@ enum { RATE = 48000, MS = RATE / MEDIA_MS_PER_S, FRAMES = 10 * MS, BLOCK = 40 * 
  * and all of it does. */
 static void test_late_blocks_leave_no_hole(void)
 {
-    media_tx_reserve s = { .before_first = true };
+    media_tx_reserve s = { 0 };
     size_t queued = 0, played = 0, holes = 0;
     int in = 0;
     for (size_t t = 0; played < (size_t) BLOCKS * BLOCK; t += FRAMES)
@@ -33,24 +33,21 @@ static void test_late_blocks_leave_no_hole(void)
     TEST_ASSERT_EQUAL_size_t(0, holes);
 }
 
-/* After a hole the reserve is built again, and the wait counts as a gap. */
+/* After a hole the reserve is built again. */
 static void test_rebuilt_after_a_hole(void)
 {
-    media_tx_reserve s = { .before_first = true };
+    media_tx_reserve s = { 0 };
     TEST_ASSERT_EQUAL_size_t(0, media_tx_reserve_take(&s, true, BLOCK, FRAMES, RATE));
-    TEST_ASSERT_TRUE(s.before_first);
     TEST_ASSERT_EQUAL_size_t(FRAMES, media_tx_reserve_take(&s, true, 2 * BLOCK, FRAMES, RATE));
-    TEST_ASSERT_FALSE(s.before_first);
     TEST_ASSERT_EQUAL_size_t(0, media_tx_reserve_take(&s, true, 0, FRAMES, RATE));
     TEST_ASSERT_EQUAL_size_t(0, media_tx_reserve_take(&s, true, BLOCK, FRAMES, RATE));
-    TEST_ASSERT_FALSE(s.before_first);
     TEST_ASSERT_EQUAL_size_t(FRAMES, media_tx_reserve_take(&s, true, 2 * BLOCK, FRAMES, RATE));
 }
 
 /* An over shorter than the reserve plays all the same. */
 static void test_short_over_plays(void)
 {
-    media_tx_reserve s = { .before_first = true };
+    media_tx_reserve s = { 0 };
     size_t queued = BLOCK, t = 0;
     for (; queued && t < (size_t) RATE; t += FRAMES)
         queued -= media_tx_reserve_take(&s, true, queued, FRAMES, RATE);
@@ -64,8 +61,18 @@ static void test_nothing_left_for_the_next_over(void)
     media_tx_reserve s = { .playing = true };
     TEST_ASSERT_EQUAL_size_t(FRAMES, media_tx_reserve_take(&s, false, BLOCK, FRAMES, RATE));
     TEST_ASSERT_EQUAL_size_t(5, media_tx_reserve_take(&s, false, 5, FRAMES, RATE));
-    TEST_ASSERT_TRUE(s.before_first);
     TEST_ASSERT_EQUAL_size_t(0, media_tx_reserve_take(&s, true, BLOCK, FRAMES, RATE));
+}
+
+/* Gaps are what falls between two sounds: not the start, not the unkeying. */
+static void test_gaps_are_between_sounds(void)
+{
+    media_tx_gaps g = { 0 };
+    const size_t got[] = { 0, 0, FRAMES, FRAMES, FRAMES / 2, FRAMES, 0, 0, FRAMES, 5, 0, 0 };
+    for (size_t i = 0; i < sizeof(got) / sizeof(got[0]); i++)
+        media_tx_gaps_add(&g, got[i], FRAMES);
+    TEST_ASSERT_EQUAL_UINT(3, g.gaps);
+    TEST_ASSERT_EQUAL_UINT(sizeof(got) / sizeof(got[0]), g.periods);
 }
 
 int main(void)
@@ -75,5 +82,6 @@ int main(void)
     RUN_TEST(test_rebuilt_after_a_hole);
     RUN_TEST(test_short_over_plays);
     RUN_TEST(test_nothing_left_for_the_next_over);
+    RUN_TEST(test_gaps_are_between_sounds);
     return UNITY_END();
 }
