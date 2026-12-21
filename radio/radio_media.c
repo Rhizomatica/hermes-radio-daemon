@@ -595,7 +595,8 @@ static void *playback_thread(void *ctx_v)
             (int) radio_h->audio_half_duplex);
 
     int hard_errors = 0;
-    unsigned tx_periods = 0, tx_short_periods = 0;
+    media_tx_gaps gaps = { 0 };
+    media_tx_reserve reserve = { 0 };
     while (!shutdown_)
     {
         /* In half-duplex the playback stream may only hold the codec during TX
@@ -660,24 +661,14 @@ static void *playback_thread(void *ctx_v)
         bool dstar_active = (radio_h->backend_kind == RADIO_BACKEND_HAMLIB) &&
                             radio_h->profiles[prof].mode == MODE_DSTAR;
         size_t got;
-        if (radae_active) {
-            audio_ring_buffer *r = &radio_h->tx_radae_ring;
+        const bool keyed = radio_h->txrx_state == IN_TX;
+        if (radae_active || dstar_active) {
+            audio_ring_buffer *r = radae_active ? &radio_h->tx_radae_ring
+                                                : &radio_h->tx_dstar_ring;
             pthread_mutex_lock(&r->mutex);
+            const size_t play = media_tx_reserve_take(&reserve, keyed, r->count, frames, ring_rate);
             size_t take = 0;
-            while (take < frames && r->count > 0) {
-                buffer[take++] = r->samples[r->read_pos];
-                r->read_pos = (r->read_pos + 1) % r->capacity;
-                r->count--;
-            }
-            pthread_mutex_unlock(&r->mutex);
-            got = take;
-            if (got > 0)
-                radio_media_tap_tx_audio(radio_h, buffer, got);
-        } else if (dstar_active) {
-            audio_ring_buffer *r = &radio_h->tx_dstar_ring;
-            pthread_mutex_lock(&r->mutex);
-            size_t take = 0;
-            while (take < frames && r->count > 0) {
+            while (take < play) {
                 buffer[take++] = r->samples[r->read_pos];
                 r->read_pos = (r->read_pos + 1) % r->capacity;
                 r->count--;
@@ -692,20 +683,14 @@ static void *playback_thread(void *ctx_v)
              * samples in `buffer`. */
             got = audio_bridge_pop_tx_native(&bridge, radio_h, buffer, frames);
         }
-        /* While transmitting, a period the TX queue could not fill is a
-         * gap on the air: counted, and said at the end of the over. */
-        if (radio_h->txrx_state == IN_TX)
+        if (keyed)
+            media_tx_gaps_add(&gaps, got, frames);
+        else if (gaps.periods)
         {
-            tx_periods++;
-            if (got < frames)
-                tx_short_periods++;
-        }
-        else if (tx_periods)
-        {
-            if (tx_short_periods)
+            if (gaps.gaps)
                 HLOGW(LOG_C, "TX playback: %u of %u periods short (silence filled in)",
-                      tx_short_periods, tx_periods);
-            tx_periods = tx_short_periods = 0;
+                      gaps.gaps, gaps.periods);
+            gaps = (media_tx_gaps) { 0 };
         }
         if (got == 0)
         {
