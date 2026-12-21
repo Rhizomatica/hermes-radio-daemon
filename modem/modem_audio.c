@@ -345,6 +345,14 @@ static void tx_ring_clear(void)
     pthread_mutex_unlock(&s_tx_mutex);
 }
 
+static size_t ring_queued(audio_ring_buffer *ring)
+{
+    pthread_mutex_lock(&ring->mutex);
+    size_t n = ring->count;
+    pthread_mutex_unlock(&ring->mutex);
+    return n;
+}
+
 static size_t tx_queued(void)
 {
     if (tx_to_sbitx())
@@ -354,11 +362,16 @@ static size_t tx_queued(void)
         pthread_mutex_unlock(&s_tx_mutex);
         return n;
     }
-    audio_ring_buffer *ring = &s_radio->tx_audio_ring;
-    pthread_mutex_lock(&ring->mutex);
-    size_t n = ring->count;
-    pthread_mutex_unlock(&ring->mutex);
-    return n;
+    return ring_queued(&s_radio->tx_audio_ring);
+}
+
+/* Speech already encoded as digital voice and not played yet: the Hamlib
+ * playback keeps a reserve of it (media_tx_reserve). */
+static size_t tx_voice_queued(void)
+{
+    if (tx_to_sbitx())
+        return 0;
+    return ring_queued(&s_radio->tx_radae_ring) + ring_queued(&s_radio->tx_dstar_ring);
 }
 
 static void tx_deliver(const int16_t *pcm8k, size_t n)
@@ -508,7 +521,7 @@ bool modem_audio_tx_poll(void)
     if (!s_tx_keyed || !s_tx_ending)
         return s_tx_keyed;
     int64_t now = now_ms();
-    if (tx_queued() == 0 || now - s_tx_end_ms >= TX_DRAIN_MAX_MS)
+    if (tx_queued() + tx_voice_queued() == 0 || now - s_tx_end_ms >= TX_DRAIN_MAX_MS)
         modem_audio_tx_unkey(s_tx_deadline_ms ? "ended (unkey asked by another client)" : "ended");
     else if (s_tx_deadline_ms && now >= s_tx_deadline_ms)
         modem_audio_tx_unkey("cut: another client asked to unkey and the modem went on");

@@ -35,6 +35,53 @@ static inline void media_pick_channel(int16_t *buf, size_t frames, unsigned ch)
         buf[i] = buf[MEDIA_STEREO * i + ch];
 }
 
+/* Digital voice to a rig: the encoder hands over 40 ms at a time, so playing
+ * from its first sound on leaves no margin, and one late block is a hole on the
+ * air: the receiver loses its timing. An over starts with this much in reserve,
+ * and rebuilds it after a hole. */
+#define MEDIA_TX_RESERVE_MS     80
+#define MEDIA_TX_RESERVE_MAX_MS 160     /* then play what there is: a short over */
+#define MEDIA_MS_PER_S          1000
+
+typedef struct {
+    bool     playing;       /* the reserve was reached */
+    bool     before_first;  /* this over has not played anything yet */
+    size_t   waited;        /* samples of silence since there was something to play */
+} media_tx_reserve;
+
+/* How many of the `queued` samples to play in a period of `frames`. Not keyed:
+ * whatever is left, so that nothing stays for the next over. */
+static inline size_t media_tx_reserve_take(media_tx_reserve *s, bool keyed, size_t queued,
+                                           size_t frames, uint32_t rate)
+{
+    const size_t n = queued < frames ? queued : frames;
+
+    if (!keyed)
+    {
+        *s = (media_tx_reserve) { .before_first = true };
+        return n;
+    }
+    if (!s->playing)
+    {
+        if (!queued)
+            return 0;
+        if (queued < (size_t) rate * MEDIA_TX_RESERVE_MS / MEDIA_MS_PER_S &&
+            s->waited < (size_t) rate * MEDIA_TX_RESERVE_MAX_MS / MEDIA_MS_PER_S)
+        {
+            s->waited += frames;
+            return 0;
+        }
+        s->playing = true;
+        s->before_first = false;
+    }
+    if (n < frames)
+    {
+        s->playing = false;
+        s->waited = 0;
+    }
+    return n;
+}
+
 bool radio_media_init(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);
 void radio_media_shutdown(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);
 
