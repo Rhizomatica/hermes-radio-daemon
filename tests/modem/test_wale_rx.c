@@ -301,6 +301,26 @@ static void receive(const audio *a, events *e)
     wale_rx_free(rx);
 }
 
+/* Fast begins with the shared part itself. A recording can start exactly
+ * there, without a capture probe or a Deep preamble's worth of silence. */
+static void test_fast_at_start(void)
+{
+    uint8_t pdu[1][WALE_PDU_OCTETS];
+    audio a = {0};
+    events e;
+    srand(SEED);
+    test_pdu(pdu[0]);
+    audio_probe_transmission(&a, WALE_WAVEFORM_FAST, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu,
+                             1, NULL, 0.0, 0);
+    receive(&a, &e);
+    free(a.x);
+    TEST_ASSERT_EQUAL_INT(1, e.n);
+    TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+    TEST_ASSERT_EQUAL_INT(WALE_WAVEFORM_FAST, e.ev[0].waveform);
+    TEST_ASSERT_LESS_THAN_UINT64(WALE_RX_RATE / 50, e.ev[0].sample);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+}
+
 static void one_waveform(int waveform, const char *chan, double snr_db, double offset)
 {
     uint8_t pdu[1][WALE_PDU_OCTETS];
@@ -610,6 +630,7 @@ int main(void)
     RUN_TEST(test_decode_rejects_damage);
     RUN_TEST(test_deep_awgn);
     RUN_TEST(test_fast_awgn);
+    RUN_TEST(test_fast_at_start);
     RUN_TEST(test_deep_offset);
     RUN_TEST(test_fast_offset);
     RUN_TEST(test_deep_poor);
