@@ -907,6 +907,9 @@ typedef struct {
     _Atomic bool    cfg_user_dirty;
 
     /* ── media: rings, recording, spectrum ───────────────────────── */
+    _Atomic bool media_rings_ready;
+    bool media_threads_started;
+    _Atomic uint32_t tx_generation;  /* changes on every Hamlib TX -> RX edge */
     audio_ring_buffer rx_audio_ring;
     audio_ring_buffer tx_audio_ring;
     /* RADAE bypass rings (digital voice). When `digital_voice` is active

@@ -138,11 +138,15 @@ static size_t ring_pop_i16(audio_ring_buffer *ring, int16_t *out, size_t n_want)
 }
 
 static void ring_push_f_gain(audio_ring_buffer *ring, const float *in, size_t n,
-                             float gain)
+                             float gain, const radio *tx, uint32_t generation)
 {
     if (!ring->samples || !ring->capacity || !in || !n)
         return;
     pthread_mutex_lock(&ring->mutex);
+    if (tx && (tx->txrx_state != IN_TX || tx->tx_generation != generation)) {
+        pthread_mutex_unlock(&ring->mutex);
+        return;
+    }
     for (size_t i = 0; i < n; i++) {
         if (ring->count == ring->capacity) {
             ring->read_pos = (ring->read_pos + 1) % ring->capacity;
@@ -161,13 +165,14 @@ static void ring_push_f_gain(audio_ring_buffer *ring, const float *in, size_t n,
 
 static void ring_push_f(audio_ring_buffer *ring, const float *in, size_t n)
 {
-    ring_push_f_gain(ring, in, n, 1.0f);
+    ring_push_f_gain(ring, in, n, 1.0f, NULL, 0);
 }
 
 /* ─── per-mode init/teardown ──────────────────────────────────── */
 
 typedef struct {
     radio *radio_h;
+    uint32_t tx_generation;
     pthread_t tid;
     bool started;
 
@@ -353,7 +358,7 @@ static void tx_pend_feed(hamlib_digi_state *s)
     if (n > space)
         n = space;
     if (n) {
-        ring_push_f_gain(ring, s->tx_pend + s->tx_pend_pos, n, s->radio_h->digi_tx_gain);
+        ring_push_f_gain(ring, s->tx_pend + s->tx_pend_pos, n, s->radio_h->digi_tx_gain, NULL, 0);
         s->tx_pend_pos += n;
     }
 }
@@ -827,7 +832,7 @@ static void do_dstar_tx(hamlib_digi_state *s, uint32_t ring_rate)
             ring_audio = s->dstar_24k_to_ring.out;
         }
         ring_push_f_gain(&s->radio_h->tx_dstar_ring, ring_audio, n_ring,
-                         s->radio_h->dstar_tx_gain);
+                         s->radio_h->dstar_tx_gain, s->radio_h, s->tx_generation);
     }
 }
 
@@ -981,7 +986,7 @@ static void do_radae_tx(hamlib_digi_state *s, uint32_t ring_rate)
         ring_audio = s->radae_modem_to_ring.out;
     }
     ring_push_f_gain(&s->radio_h->tx_radae_ring, ring_audio, n_ring,
-                     s->radio_h->digi_tx_gain);
+                     s->radio_h->digi_tx_gain, s->radio_h, s->tx_generation);
 }
 
 static void do_radae_rx(hamlib_digi_state *s, uint32_t ring_rate)
@@ -1054,10 +1059,35 @@ static void *hamlib_digi_thread(void *radio_h_v)
     s->radio_h = radio_h;
 
     while (!shutdown_) {
+        if (!radio_h->media_rings_ready) {
+            usleep(5000);
+            continue;
+        }
+        uint32_t generation = radio_h->tx_generation;
+        if (generation != s->tx_generation) {
+            /* The next key may already have arrived. Forget partial frames,
+             * resampler history and any queued GMSK from the previous over. */
+            if (s->radae_tx_running) {
+                radae_tx_emit_eoo(&s->radae_ctx);
+                radae_tx_stop(&s->radae_ctx);
+                s->radae_tx_running = false;
+            }
+            if (s->dstar_tx)
+                sbitx_dstar_tx_reset(s->dstar_tx);
+            s->dstar_tx_keyed = false;
+            s->dstar_mic8k_n = 0;
+            stream_resampler_reset(&s->ring_to_dstar_8k.rs);
+            stream_resampler_reset(&s->dstar_24k_to_ring.rs);
+            stream_resampler_reset(&s->ring_to_radae_speech.rs);
+            stream_resampler_reset(&s->radae_modem_to_ring.rs);
+            s->tx_generation = generation;
+        }
         uint32_t profile = radio_h->profile_active_idx;
         uint16_t mode = radio_h->profiles[profile].mode;
         uint32_t freq_hz = radio_h->profiles[profile].freq;
         bool in_tx = (radio_h->txrx_state == IN_TX);
+        if (generation != radio_h->tx_generation)
+            continue;
         uint32_t ring_rate = radio_h->audio_sample_rate ?
                              radio_h->audio_sample_rate : 48000;
 

@@ -48,6 +48,7 @@
 #endif
 
 #include "radio.h"
+#include "radio_media.h"
 #include "radio_hamlib.h"
 #include "hamlib_conf.h"
 #include "radio_pipeline.h"
@@ -626,7 +627,7 @@ static void hamlib_sync_txrx_state(radio *radio_h, bool fallback_state)
     if (!cat_up(radio_h))
     {
         if (radio_h)
-            radio_h->txrx_state = fallback_state;
+            media_set_hamlib_ptt(radio_h, fallback_state);
         return;
     }
 
@@ -639,9 +640,9 @@ static void hamlib_sync_txrx_state(radio *radio_h, bool fallback_state)
     RIG_UNLOCK();
     cat_note(&cat_ptt_failing, ret);
     if (ret == RIG_OK)
-        radio_h->txrx_state = (ptt_state == RIG_PTT_OFF) ? IN_RX : IN_TX;
+        media_set_hamlib_ptt(radio_h, (ptt_state == RIG_PTT_OFF) ? IN_RX : IN_TX);
     else
-        radio_h->txrx_state = fallback_state;
+        media_set_hamlib_ptt(radio_h, fallback_state);
 }
 
 /* A frequency in another band brings back the rig's band memory: the
@@ -1187,7 +1188,7 @@ static void tr_switch(radio *radio_h, bool txrx_state)
         return;
     }
 
-    radio_h->txrx_state = txrx_state;
+    media_set_hamlib_ptt(radio_h, txrx_state);
 }
 
 static void set_bfo(radio *radio_h, uint32_t frequency)

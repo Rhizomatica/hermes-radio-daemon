@@ -180,6 +180,7 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
     pthread_t capture_tid = 0;
     pthread_t playback_tid = 0;
     pthread_t websocket_tid = 0;
+    bool clean = false;
     bool cfg_started = false;
     bool backend_started = false;
     bool io_started = false;
@@ -376,50 +377,12 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
 
     pthread_join(io_tid, NULL);
     io_started = false;
-    pthread_join(tx_watchdog_tid, NULL);
-    tx_watchdog_started = false;
-
-    js8_worker_shutdown();
-    pskreporter_shutdown();    /* before the GPS: it reads the fix */
-    gps_shutdown();
-
-    if (headset_started)
-        audio_headset_shutdown(&radio_h);
-    if (shm_started)
-        shm_controller_shutdown(&shm_tid);
-    if (websocket_started)
-        radio_websocket_shutdown(&websocket_tid);
-    if (shm_audio_started)
-        shm_audio_shutdown();
-    if (loop_audio_started)
-        loop_audio_shutdown();
-    if (rtp_audio_started)
-        rtp_audio_shutdown();
-#ifdef HAVE_MERCURY
-    if (bcast_started)
-        bcast_plane_stop();
-    if (mercury_started)
-        mercury_link_stop();
-#endif
-#ifdef HAVE_ALE
-    if (ale_started)
-        ale_link_stop();
-#endif
-    if (beacon_started)
-        beacon_receiver_stop();     /* after the plane: it saves the table last */
-    modem_audio_shutdown();         /* after every modem transport */
-    if (media_started)
-        radio_media_shutdown(&radio_h, &capture_tid, &playback_tid);
-    if (backend_started)
-        radio_backend_shutdown(&radio_h);
-    if (cfg_started)
-        cfg_shutdown(&radio_h, &cfg_tid);
-    pthread_mutex_destroy(&radio_h.message_mutex);
-
-    HLOGI(LOG_C, "clean shutdown complete");
-    return EXIT_SUCCESS;
+    clean = true;
+    goto cleanup;
 
 fail:
+    shutdown_ = true;
+cleanup:
     if (io_started)
         pthread_join(io_tid, NULL);
     if (tx_watchdog_started)
@@ -452,12 +415,15 @@ fail:
     if (beacon_started)
         beacon_receiver_stop();     /* after the plane: it saves the table last */
     modem_audio_shutdown();         /* after every modem transport */
-    if (media_started)
-        radio_media_shutdown(&radio_h, &capture_tid, &playback_tid);
+    /* Join backend audio producers before destroying their queues. */
     if (backend_started)
         radio_backend_shutdown(&radio_h);
+    if (media_started)
+        radio_media_shutdown(&radio_h, &capture_tid, &playback_tid);
     if (cfg_started)
         cfg_shutdown(&radio_h, &cfg_tid);
     pthread_mutex_destroy(&radio_h.message_mutex);
-    return EXIT_FAILURE;
+    if (clean)
+        HLOGI(LOG_C, "clean shutdown complete");
+    return clean ? EXIT_SUCCESS : EXIT_FAILURE;
 }
