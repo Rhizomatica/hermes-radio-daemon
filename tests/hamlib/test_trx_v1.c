@@ -475,6 +475,24 @@ static void test_backend_frequency_and_mode(void)
     radio_backend_set_mode(&r, MODE_LSB, 0);
 }
 
+/* A poll already in progress when the setter suppresses read-back must
+ * leave the requested settings alone. The following polls still track
+ * the front panel once the rig has settled. */
+static void test_vfo_poll_during_mode_change(void)
+{
+    r.profiles[0].mode = MODE_LSB;
+    r.profiles[0].freq = 7050000;
+    FW(fw.usb = true; fw.freq = 7100000);
+    vfo_poll_suppress = 1;
+    hamlib_poll_vfo_state(&r);
+    TEST_ASSERT_EQUAL_UINT16(MODE_LSB, r.profiles[0].mode);
+    TEST_ASSERT_EQUAL_UINT32(7050000, r.profiles[0].freq);
+    vfo_poll_suppress = 0;
+    hamlib_poll_vfo_state(&r);
+    TEST_ASSERT_EQUAL_UINT16(MODE_USB, r.profiles[0].mode);
+    TEST_ASSERT_EQUAL_UINT32(7100000, r.profiles[0].freq);
+}
+
 static void test_backend_ptt_and_meters(void)
 {
     radio_backend_set_txrx_state(&r, IN_TX);
@@ -626,6 +644,7 @@ int main(void)
     RUN_TEST(test_driver_2022_firmware);
     RUN_TEST(test_backend_start);
     RUN_TEST(test_backend_frequency_and_mode);
+    RUN_TEST(test_vfo_poll_during_mode_change);
     RUN_TEST(test_backend_ptt_and_meters);
     RUN_TEST(test_backend_firmware_trip_and_reset);
     RUN_TEST(test_backend_refused_key_sets_the_flag);
