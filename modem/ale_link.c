@@ -305,6 +305,7 @@ static void update_status(void)
     s_st.handoff = s_link_up ? s_handoff : ALE_HANDOFF_NONE;
     s_st.channel_heard_ms = s_channel_heard_ms;
     s_st.generation = ALE_GENERATION_2G;
+    s_st.call_waiting = ls.call_waiting;    /* one from ale:answer is accepted before we get here */
     wale_update_status(&s_st);
     pthread_mutex_unlock(&s_st_mutex);
 }
@@ -1349,6 +1350,7 @@ static void wale_update_status(ale_link_status *st)
     uint16_t peer = wale_link_peer(s_wale) ? wale_link_peer(s_wale) : s_wcall.active ? s_wcall.to : 0;
     if (peer)
         wname(peer, st->peer, sizeof(st->peer));
+    st->call_waiting = ws == WALE_RINGING;
     st->transmitting = s_wtx.on;
     st->link_seconds = s_link_up ? (uint32_t) ((mono_ms64() - s_data.up_ms) / MS_PER_S) : 0;
 }
@@ -1567,6 +1569,7 @@ static void serve_command(void)
     if (s_cmd.op != CMD_NONE && !s_cmd.done)
     {
         s_cmd.result = run_command();
+        update_status();            /* the reply gives the state after the command */
         s_cmd.done = true;
         pthread_cond_broadcast(&s_cmd_cond);
     }

@@ -110,6 +110,7 @@ typedef struct
                                      * has the channel (WALE's states: IDLE, CAPTURED, LBT,
                                      * CALLING, WAITING, RINGING, CONFIRMING, ANSWERING,
                                      * LINKED, TERMINATING, SOUNDING) */
+    bool     call_waiting;          /* a call, 2G or 4G, waits for ale_link_accept or _reject */
     uint64_t samples_heard;
     uint64_t samples_dropped;
 } ale_link_status;

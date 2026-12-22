@@ -466,6 +466,7 @@ struct LinkHost : public pal::IAudioDriver, public pal::IRadio
     pal::Channel channel;
     std::string peer;
     size_t tail_samples = 0;            /* ale_link_config.tx_tail_ms */
+    bool manual_accept = false;         /* ale_link_config.manual_accept */
     bool call_waiting = false;          /* a call alerted, waiting for accept or reject */
     bool held = false;                  /* ale_engine_hold: the channel is another's */
     Delivered combined_sent;
@@ -718,6 +719,7 @@ extern "C" int ale_engine_link_start(ale_engine *e, const ale_link_config *cfg,
     }
     if (cfg->scan_dwell_ms)
         c.set_scan_dwell_ms(cfg->scan_dwell_ms);
+    h->manual_accept = cfg->manual_accept;
     c.set_manual_accept_mode(cfg->manual_accept, cfg->accept_timeout_ms);
     c.enable_automatic_sounding(cfg->auto_sounding);
     c.set_automatic_sounding_twas(cfg->auto_sounding_twas);
@@ -917,4 +919,6 @@ extern "C" void ale_engine_link_get_state(ale_engine *e, ale_link_state *out)
     out->votes = (uint8_t) q.votes;
     out->fec_errors = (uint8_t) q.fec_errors;
     out->channels = (uint16_t) l.ctrl.channels().size();
+    /* without manual_accept the controller answers by itself */
+    out->call_waiting = l.manual_accept && call_waiting(e);
 }

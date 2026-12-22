@@ -4353,6 +4353,7 @@ components:
         samples_dropped: {type: integer, format: int64, description: RX audio the receivers fell behind on.}
         generation: {type: string, enum: ["2g", "4g"], description: "Whose state this is: 2G (PC-ALE), or 4G (WALE) while a 4G call, link or sounding has the channel."}
         calls_generation: {type: string, enum: ["2g", "4g"], description: "`ale:generation`: the calls and soundings this station places when they do not say."}
+        call_waiting: {type: boolean, description: "A call for this station waits for `ale.accept` or `ale.reject`, 2G (`state` HANDSHAKE) or 4G (RINGING); `peer` is its caller. False for a call radiod answers itself (`ale:auto_respond`, `ale:answer`)."}
     AleEvent:
       type: object
       required: [id, at, kind]
@@ -4398,7 +4399,7 @@ components:
       additionalProperties: false
       properties:
         to: {type: string, minLength: 1, maxLength: 15, pattern: "^[A-Z0-9@?]+$"}
-        amd: {type: string, maxLength: 90, description: "The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message."}
+        amd: {type: string, maxLength: 90, description: "The expanded set: the characters from 0x20 (space) to 0x5F (underscore), so capital letters, digits and punctuation, and no lower case. A space is sent as a space. With `handoff`, the 90 characters include its token and the space after it: 87 are left with `data`, 83 with `voice` in SSB, 82 in RADEv2. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message."}
         handoff:
           type: string
           enum: [data, voice]

@@ -122,6 +122,30 @@ func TestEventsAndTopics(t *testing.T) {
 	}
 }
 
+// A call waiting for the operator is call_waiting in the state, whichever
+// generation it is (2G waits in HANDSHAKE, which is not only for that), and
+// the topic carries it.
+func TestCallWaiting(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	if st := e.Do("GET", "/ale", "").JSON(t); st["call_waiting"] != false {
+		t.Fatalf("no call: call_waiting = %v", st["call_waiting"])
+	}
+	w := e.Open()
+	w.Send(`{"type":"subscribe","id":"s","topics":["ale.state"]}`)
+	isState := func(m map[string]any) bool { return m["type"] == "event" && m["topic"] == "ale.state" }
+	w.Next(isState, time.Second)
+	e.Radio.SetAle(rad.AleState{Running: true, Mode: "scan", State: "HANDSHAKE", Self: "BOB", Peer: "SAM",
+		FrequencyHz: 7050000, USB: true, Channels: 2, Owner: "ale", CallWaiting: true})
+	if ev := w.Next(isState, 2*time.Second); ev["data"].(map[string]any)["call_waiting"] != true {
+		t.Fatalf("ale.state with a call = %v", ev)
+	}
+	r := e.Cmd("ale.accept", "")
+	if d, ok := r["data"].(map[string]any); !ok || d["call_waiting"] != false || d["state"] != "LINKED" {
+		t.Fatalf("ale.accept = %v", r)
+	}
+}
+
 // A sounding is TIS unless asked for TWAS ("here, but not taking calls");
 // another station's sounding is an event with its votes.
 func TestSoundingTisAndTwas(t *testing.T) {
