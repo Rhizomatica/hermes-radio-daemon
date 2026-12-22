@@ -305,8 +305,7 @@ static void update_status(void)
     s_st.handoff = s_link_up ? s_handoff : ALE_HANDOFF_NONE;
     s_st.channel_heard_ms = s_channel_heard_ms;
     s_st.generation = ALE_GENERATION_2G;
-    /* one from ale:answer is accepted right after this tick: it waits for nobody */
-    s_st.call_waiting = ls.call_waiting && !s_answer_pending;
+    s_st.call_waiting = ls.call_waiting;    /* one from ale:answer is accepted before we get here */
     wale_update_status(&s_st);
     pthread_mutex_unlock(&s_st_mutex);
 }
@@ -1570,6 +1569,7 @@ static void serve_command(void)
     if (s_cmd.op != CMD_NONE && !s_cmd.done)
     {
         s_cmd.result = run_command();
+        update_status();            /* the reply gives the state after the command */
         s_cmd.done = true;
         pthread_cond_broadcast(&s_cmd_cond);
     }
