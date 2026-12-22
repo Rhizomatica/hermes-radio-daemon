@@ -356,3 +356,78 @@ func TestBroadcastPlaneInProcess(t *testing.T) {
 		t.Errorf("the carousel was not stopped\n%s", d.Log())
 	}
 }
+
+// A gateway report over Mercury's KISS connection must survive a restart,
+// even if recording_dir is new or the first rename fails.
+func TestGatewayPersistence(t *testing.T) {
+	needGoAPI(t)
+	for _, scenario := range []string{"existing", "new", "retry"} {
+		t.Run(scenario, func(t *testing.T) {
+			m := newFakeMercury(t)
+			dir := t.TempDir()
+			state := filepath.Join(dir, "recordings")
+			path := filepath.Join(state, "beacon-gateways.tsv")
+			if scenario != "new" {
+				if err := os.Mkdir(state, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "retry" {
+				// A directory in the way only blocks the final rename.
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d := startAPIDaemon(t, "recording_dir = "+state, "broadcast_enable = 1",
+				"broadcast_port = "+strconv.Itoa(m.port()),
+				"broadcast_tx_dir = "+filepath.Join(dir, "tx"),
+				"broadcast_rx_dir = "+filepath.Join(dir, "rx"))
+			token := setupAPI(t, d)
+			select {
+			case c := <-m.conn:
+				// The K6ORJ vector in test_beacon.c, with a duplicate,
+				// DTN and a service this version does not know.
+				for _, code := range []byte{63, 6, 6, 9} {
+					frame := []byte{0xE2, 0xF3, 0x96, 0x98, 0x01, 0, 0, 0x24, 0x60, 0x6C, 0, 0x18, 0x13, 2 | (code << 2)}
+					if _, err := c.Write(kissEncode(frame)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("no Mercury connection")
+			}
+			check := func(d *Daemon, token string) {
+				t.Helper()
+				var r httpResult
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+					r = callAuth(t, "GET", apiBase(d)+"/gps/gateways", "", token)
+					if r.status == 200 && strings.Contains(r.raw, "K6ORJ") && strings.Contains(r.raw, `"services":[{"code":6,"name":"p2p"},{"code":9,"name":"dtn"},{"code":63,"name":null}]`) {
+						return
+					}
+				}
+				t.Fatalf("gateway response %d %s", r.status, r.raw)
+			}
+			check(d, token)
+			if scenario == "retry" {
+				if !waitLog(t, d, "cannot save "+path) {
+					t.Fatalf("save did not fail: %s", d.Log())
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				// Retry while running, with no further reports or stop.
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+					if _, err := os.Stat(path); err == nil {
+						break
+					}
+				}
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("no retry: %v", err)
+				}
+			}
+			d.Stop()
+			d2 := startAPIDaemon(t, "recording_dir = "+state)
+			check(d2, setupAPI(t, d2))
+		})
+	}
+}

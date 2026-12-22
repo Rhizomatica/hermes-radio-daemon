@@ -11,9 +11,9 @@
  *
  * Receiving: each valid beacon goes into the digital-message log (mode
  * BEACON) and becomes its callsign's last-known position, kept in
- * <main:state_dir>/beacon-stations.tsv across restarts.  A Mercury gateway
+ * <main:recording_dir>/beacon-stations.tsv across restarts.  A Mercury gateway
  * beacon (layout 2) has no position: it goes into a table of its own, the
- * gateways heard, kept in <main:state_dir>/beacon-gateways.tsv.  Beacons also
+ * gateways heard, kept in <main:recording_dir>/beacon-gateways.tsv.  Beacons also
  * arrive over UUCP or NNCP (an SOS sent to main:sos_recipients): the
  * dec_beacon handler drops each in BEACON_DROP_DIR, and the beacon thread
  * takes them from there as if heard on the air.

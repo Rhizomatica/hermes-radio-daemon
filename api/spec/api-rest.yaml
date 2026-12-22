@@ -3811,7 +3811,7 @@ components:
         code: {type: integer, minimum: 1, maximum: 63}
         name:
           type: [string, "null"]
-          description: "docs/BEACON-FORMAT.md §2: hermes, uucp, nncp, chat, rms, p2p, bbs, other; null for a code this version has no name for."
+          description: "docs/BEACON-FORMAT.md §2: hermes, uucp, nncp, chat, rms, p2p, bbs, other, dtn. Null for a code this version has no name for."
     StationPatch:
       type: object
       properties:

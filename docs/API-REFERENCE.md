@@ -4295,7 +4295,7 @@ Type: one of `FT8`, `JS8`, `CW`, `RTTY`, `DSTAR`, `BEACON`
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `code` | integer | yes | min 1; max 63 |
-| `name` | string or null | yes | docs/BEACON-FORMAT.md §2: hermes, uucp, nncp, chat, rms, p2p, bbs, other; null for a code this version has no name for |
+| `name` | string or null | yes | docs/BEACON-FORMAT.md §2: hermes, uucp, nncp, chat, rms, p2p, bbs, other, dtn. Null for a code this version has no name for |
 
 <a id="schema-gps"></a>
 ### Gps
