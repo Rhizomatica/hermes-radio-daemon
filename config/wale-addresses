@@ -1,0 +1,12 @@
+# 4G ALE (WALE) addresses (core.ini [ale] wale_address_file)
+#
+# WALE puts 16-bit numbers on the air for the stations, not their names
+# (MIL-STD-188-141D G.5.3). Every station of a network keeps this same
+# table: one station a line, its ALE address (ale:self_address, 1 to 15 of
+# A-Z 0-9 @ ?) and its number, decimal or 0x hex. A station not listed can
+# be neither called nor answered in 4G. 0, and 0xFF00 to 0xFFFF, are not
+# for stations.
+#
+# GATEWAY  1
+# REMOTE1  2
+# REMOTE2  3

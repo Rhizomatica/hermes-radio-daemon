@@ -2,6 +2,7 @@
  * ale:answer list, and when a data link ends (no session, a quiet channel,
  * or asked to, once quiet). */
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -30,6 +31,24 @@ static void test_data_token_is_a_whole_word(void)
     TEST_ASSERT_FALSE(ale_amd_has_token("QSY 7102", ALE_TOKEN_DATA));
     TEST_ASSERT_FALSE(ale_amd_has_token("", ALE_TOKEN_DATA));
     TEST_ASSERT_FALSE(ale_amd_has_token(NULL, ALE_TOKEN_DATA));
+}
+
+/* A 4G call's text: the AMD without the tokens its traffic type carries. */
+#define SHORT_OUT 6
+#define AMD_OUT   96      /* an AMD (90) and room */
+static void test_amd_without_handoff(void)
+{
+    char out[AMD_OUT];
+    ale_amd_without_handoff("^D", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("", out);
+    ale_amd_without_handoff("  ^D  HELLO   THERE ^V:RADE ^Q:2 ", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("HELLO THERE ^Q:2", out);
+    ale_amd_without_handoff("^DX ^V:SSB", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("^DX", out);
+    ale_amd_without_handoff(NULL, out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("", out);
+    ale_amd_without_handoff("HELLO THERE", out, SHORT_OUT);
+    TEST_ASSERT_EQUAL_STRING("HELLO", out);
 }
 
 static void test_answer_list(void)
@@ -124,6 +143,8 @@ static void test_voice_token(void)
 #define BLOCK 1024                  /* the worker's feed block: 128 ms */
 #define NOISE_AMPL 30               /* the radio's noise, peak */
 #define SPEECH_AMPL 3000
+#define AGC_NOISE_AMPL 2000         /* noise an AGC has brought up */
+#define BLOCKS_PER_S 8              /* 7.8 */
 
 static void fill(int16_t *pcm, int ampl)
 {
@@ -141,9 +162,61 @@ static void test_rx_activity(void)
     for (int i = 0; i < 500; i++)
         TEST_ASSERT_FALSE(ale_rx_activity_block(&a, noise, BLOCK));
     TEST_ASSERT_TRUE(ale_rx_activity_block(&a, speech, BLOCK));
-    TEST_ASSERT_TRUE(ale_rx_activity_block(&a, speech, BLOCK));    /* the floor creeps up slowly */
-    TEST_ASSERT_FALSE(ale_rx_activity_block(&a, noise, BLOCK));    /* and comes down at once */
+    for (int i = 0; i < 30 * BLOCKS_PER_S; i++)     /* a long over is a signal to its end */
+        TEST_ASSERT_TRUE(ale_rx_activity_block(&a, speech, BLOCK));
+    TEST_ASSERT_FALSE(ale_rx_activity_block(&a, noise, BLOCK));
     TEST_ASSERT_FALSE(ale_rx_activity_block(&a, speech, 0));
+}
+
+/* The audio comes in pieces of any size: the levels are whole blocks'. */
+static void test_rx_activity_pieces(void)
+{
+    ale_rx_activity a = { 0 };
+    int16_t noise[BLOCK], speech[BLOCK];
+    fill(noise, NOISE_AMPL);
+    fill(speech, SPEECH_AMPL);
+    for (int i = 0; i < 100; i++)
+        for (int k = 0; k < BLOCK; k += BLOCK / 8)
+            TEST_ASSERT_FALSE(ale_rx_activity_block(&a, noise + k, BLOCK / 8));
+    for (int k = 0; k < BLOCK; k += BLOCK / 8)
+        TEST_ASSERT_EQUAL(k == BLOCK - BLOCK / 8, ale_rx_activity_block(&a, speech + k, BLOCK / 8));
+}
+
+/* Noise through a rig's AGC after static crashes: every 6 s it drops 11 dB
+ * and climbs back over 2.5 s. That is no signal; one 10 dB over it is. */
+static void test_rx_activity_agc(void)
+{
+    ale_rx_activity a = { 0 };
+    int16_t pcm[BLOCK];
+    const int every = 6 * BLOCKS_PER_S, climb = 5 * BLOCKS_PER_S / 2;
+    for (int i = 0; i < 120 * BLOCKS_PER_S; i++)
+    {
+        int since = i % every;
+        double db = since < climb ? -11.0 * (climb - since) / climb : 0;
+        fill(pcm, (int) (AGC_NOISE_AMPL * pow(10, db / 20)));
+        bool active = ale_rx_activity_block(&a, pcm, BLOCK);
+        if (i >= 20 * BLOCKS_PER_S)
+            TEST_ASSERT_FALSE(active);
+    }
+    fill(pcm, (int) (AGC_NOISE_AMPL * 3.2));
+    TEST_ASSERT_TRUE(ale_rx_activity_block(&a, pcm, BLOCK));
+}
+
+/* A RADEv2 link from its start to its end, as the worker goes through it. */
+static void test_digital_voice_waits_for_the_radio(void)
+{
+    /* the called station links while its confirm is still on the radio */
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(true, false, false, true));
+    TEST_ASSERT_EQUAL(ALE_DV_SWITCH_ON, ale_dv_next(true, false, false, false));
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(true, true, false, false));
+    /* the termination: off before it is sent, and not on again under it */
+    TEST_ASSERT_EQUAL(ALE_DV_SWITCH_OFF, ale_dv_next(true, true, true, false));
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(true, false, true, false));
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(true, false, false, true));
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(false, false, false, false));
+    /* the peer ended the link while the operator talks: off after the over */
+    TEST_ASSERT_EQUAL(ALE_DV_KEEP, ale_dv_next(false, true, false, true));
+    TEST_ASSERT_EQUAL(ALE_DV_SWITCH_OFF, ale_dv_next(false, true, false, false));
 }
 
 static void test_reasons(void)
@@ -156,6 +229,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_data_token_is_a_whole_word);
+    RUN_TEST(test_amd_without_handoff);
     RUN_TEST(test_answer_list);
     RUN_TEST(test_no_session_ends_at_the_start_timeout);
     RUN_TEST(test_a_session_runs_then_ends_when_quiet);
@@ -166,6 +240,9 @@ int main(void)
     RUN_TEST(test_handoff_is_data);
     RUN_TEST(test_voice_token);
     RUN_TEST(test_rx_activity);
+    RUN_TEST(test_rx_activity_pieces);
+    RUN_TEST(test_rx_activity_agc);
+    RUN_TEST(test_digital_voice_waits_for_the_radio);
     RUN_TEST(test_reasons);
     return UNITY_END();
 }

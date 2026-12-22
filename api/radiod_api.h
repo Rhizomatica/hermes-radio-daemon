@@ -49,6 +49,7 @@ typedef struct {
     bool     s_meter_valid;
     double   s_meter_db;          /* dB relative to S9 */
     bool     protection;          /* high-SWR protection tripped */
+    bool     tx_timed_out;        /* the last transmission was cut by the transmit timeout */
     bool     digital_voice;
     bool     noise_reduction;     /* the active profile's, on received audio */
     char     backend[8];          /* sbitx, hamlib */
@@ -95,6 +96,7 @@ typedef struct {
     uint32_t swr_limit_x10;              /* SWR x 10 that trips protection */
     bool     has_bfo;                    /* the sBitx; false on Hamlib radios */
     uint32_t bfo_hz;                     /* absolute frequency, when has_bfo */
+    uint32_t tx_timeout_s;               /* longest single transmission; 0: none */
 } radiod_api_settings;
 
 void     radiod_api_state_get(radiod_api_state *out);
@@ -117,6 +119,10 @@ int radiod_api_set_default_profile_fallback(int32_t seconds);   /* -1: never */
 int radiod_api_set_step(uint32_t hz);
 int radiod_api_set_swr_limit(uint32_t swr_x10);                  /* >= 10 */
 int radiod_api_set_bfo(uint32_t hz);                             /* ENOTSUP on Hamlib */
+/* The transmit timeout: 0 (none) or at least RADIOD_API_TX_TIMEOUT_MIN_S
+ * (radio.h's TX_TIMEOUT_MIN_S); saved to main:tx_timeout. */
+#define RADIOD_API_TX_TIMEOUT_MIN_S 10
+int radiod_api_set_tx_timeout(uint32_t seconds);
 /* PTT for hermes.v1 connection conn_id, which then owns it: the radio
  * unkeys when that connection closes, as for any websocket client.
  * on: 0; EPROTECT with the SWR protection tripped; EBUSY while another
@@ -523,7 +529,9 @@ typedef struct {
 typedef struct {
     bool     running;            /* built in, ale:enable_ale on */
     uint8_t  mode;               /* 0 monitor, 1 listen, 2 scan (ALE_START_*) */
-    char     state[16];          /* OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR */
+    char     state[16];          /* OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR;
+                                  * with generation 4: IDLE, CAPTURED, LBT, CALLING, WAITING,
+                                  * RINGING, CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING */
     char     self[16];
     char     peer[16];           /* "" for none */
     uint32_t frequency_hz;
@@ -537,6 +545,8 @@ typedef struct {
     int64_t  channel_heard_ms;   /* others last heard using the channel, ms since the epoch; 0 never */
     bool     auto_respond;
     uint64_t samples_dropped;
+    uint8_t  generation;         /* whose state: 2 (2G), or 4 while 4G (WALE) has the channel */
+    uint8_t  calls_generation;   /* ale:generation: the calls placed, 2 or 4 */
 } radiod_api_ale_state;
 
 void radiod_api_ale_state_get(radiod_api_ale_state *out);
@@ -547,13 +557,14 @@ typedef struct {
     uint64_t seq;
     int64_t  time_ms;            /* since the epoch */
     uint8_t  kind;               /* 1 state, 2 call, 3 linked, 4 terminated, 5 amd, 6 channel, 100 word,
-                                  * 101 sounding (text TIS or TWAS) */
+                                  * 101 sounding (text TIS or TWAS), 102 a 4G PDU heard */
     char     peer[RADIOD_API_ALE_EVENT_PEER];
     char     text[RADIOD_API_ALE_EVENT_TEXT];
     uint32_t frequency_hz;
     uint8_t  combined;           /* a word's: 0 the stock receiver, else K */
     uint8_t  preamble;           /* a word's: 0 DATA .. 7 REP */
     uint8_t  unanimous;
+    uint8_t  generation;         /* 2 (2G) or 4 (4G, WALE) */
 } radiod_api_ale_event;
 
 /* Up to max events after seq `after`, oldest first; returns how many, or
@@ -565,11 +576,15 @@ int radiod_api_ale_events(uint64_t after, radiod_api_ale_event *out, int max, ui
  * scan), ENOTSUP (no ALE running). */
 int radiod_api_ale_start(const char *mode);           /* "listen" or "scan" */
 int radiod_api_ale_stop(void);
-int radiod_api_ale_call(const char *to, const char *amd);   /* amd may be NULL */
+/* generation: "2g", "4g", or NULL or "" for ale:generation.  waveform: a
+ * 4G call's or sounding's, "deep" or "fast", or NULL or "" for
+ * ale:wale_waveform; RADIOD_API_EINVAL if given for a 2G one. */
+int radiod_api_ale_call(const char *to, const char *amd, const char *generation,
+                        const char *waveform);   /* amd may be NULL */
 int radiod_api_ale_accept(void);
 int radiod_api_ale_reject(void);
 int radiod_api_ale_terminate(void);
-int radiod_api_ale_sound(bool twas);                 /* TWAS: "here, not taking calls" */
+int radiod_api_ale_sound(bool twas, const char *generation, const char *waveform);   /* TWAS: "here, not taking calls" */
 
 /* ── station ── */
 

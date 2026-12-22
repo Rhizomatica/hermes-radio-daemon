@@ -92,6 +92,10 @@ bool modem_audio_tx_keyed_by(long id);
  * it keyed, less what is still queued here.  The radio's own buffer (a USB
  * codec's) is not counted.  After the over, all it was fed. */
 uint64_t modem_audio_tx_played(void);
+/* Whether the over's audio has not moved for max_ms: audio is queued, or none
+ * was fed, and none has left. The radio is keyed and sends nothing of ours.
+ * To be called every few ms while keyed, by the keyer's own thread. */
+bool modem_audio_tx_stalled(unsigned max_ms);
 bool modem_audio_tx_ending(void);
 
 /* ── TX consumers ── */

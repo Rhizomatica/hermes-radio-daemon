@@ -39,9 +39,17 @@ static void stub_set_digital_voice(radio *radio_h, bool dv, uint32_t profile)
     radio_h->profiles[profile].digital_voice = dv;
 }
 
+static bool stub_retune(radio *radio_h, uint32_t frequency, uint16_t mode)
+{
+    radio_h->profiles[radio_h->profile_active_idx].freq = frequency;
+    radio_h->profiles[radio_h->profile_active_idx].mode = mode;
+    return true;
+}
+
 static const radio_backend_ops stub_ops = {
     .name = "stub",
     .set_mode = stub_set_mode,
+    .retune = stub_retune,
     .set_digital_voice = stub_set_digital_voice,
 };
 
@@ -82,8 +90,54 @@ static void test_radev2(void)
     TEST_ASSERT_TRUE(radio_h.profiles[1].digital_voice);
     TEST_ASSERT_EQUAL_INT64(MODE_LSB, radio_h.profiles[1].mode);
     TEST_ASSERT_TRUE(radio_backend_get_digital_voice(&radio_h, 1));
+    TEST_ASSERT_EQUAL_STRING("1", user_key("profile1:digital_voice"));
+    TEST_ASSERT_TRUE(radio_h.cfg_user_dirty);
     TEST_ASSERT_TRUE(radio_backend_set_digital_voice(&radio_h, false, 1));
     TEST_ASSERT_FALSE(radio_backend_get_digital_voice(&radio_h, 1));
+    TEST_ASSERT_EQUAL_STRING("0", user_key("profile1:digital_voice"));
+}
+
+/* ALE switches digital voice off for its signals and on for a voice link: the
+ * configuration keeps the operator's setting, in case radiod never gets to
+ * put it back (a power cut). */
+static void test_borrowed_is_not_saved(void)
+{
+    setup(DV_CODEC_RADEV2);
+    TEST_ASSERT_TRUE(radio_backend_set_digital_voice(&radio_h, true, 1));
+    radio_h.cfg_user_dirty = false;
+    TEST_ASSERT_TRUE(radio_backend_borrow_digital_voice(&radio_h, false, 1));
+    TEST_ASSERT_FALSE(radio_backend_get_digital_voice(&radio_h, 1));
+    TEST_ASSERT_EQUAL_STRING("1", user_key("profile1:digital_voice"));
+    TEST_ASSERT_TRUE(radio_backend_borrow_digital_voice(&radio_h, true, 0));
+    TEST_ASSERT_TRUE(radio_backend_get_digital_voice(&radio_h, 0));
+    TEST_ASSERT_EQUAL_STRING("", user_key("profile0:digital_voice"));
+    TEST_ASSERT_FALSE(radio_h.cfg_user_dirty);
+
+    radio_h.txrx_state = IN_TX;
+    TEST_ASSERT_FALSE(radio_backend_borrow_digital_voice(&radio_h, false, 0));
+    TEST_ASSERT_TRUE(radio_backend_get_digital_voice(&radio_h, 0));
+}
+
+static void test_borrowed_under_dstar(void)
+{
+    setup(DV_CODEC_DSTAR);
+    for (uint32_t k = 0; k < radio_h.profiles_count; k++)
+        TEST_ASSERT_TRUE(radio_backend_set_digital_voice(&radio_h, true, k));
+    radio_h.cfg_user_dirty = false;
+    /* profile 0 is the active one, 1 is not: each back in the mode it had */
+    for (uint32_t k = 0; k < radio_h.profiles_count; k++)
+    {
+        TEST_ASSERT_TRUE(radio_backend_borrow_digital_voice(&radio_h, false, k));
+        TEST_ASSERT_FALSE(radio_backend_get_digital_voice(&radio_h, k));
+    }
+    TEST_ASSERT_EQUAL_INT64(MODE_USB, radio_h.profiles[0].mode);
+    TEST_ASSERT_EQUAL_INT64(MODE_LSB, radio_h.profiles[1].mode);
+    TEST_ASSERT_EQUAL_STRING("USB", user_key("profile0:dv_restore_mode"));
+    TEST_ASSERT_EQUAL_STRING("LSB", user_key("profile1:dv_restore_mode"));
+    /* ON is RADEv2, which D-STAR is not */
+    TEST_ASSERT_FALSE(radio_backend_borrow_digital_voice(&radio_h, true, 0));
+    TEST_ASSERT_EQUAL_INT64(MODE_USB, radio_h.profiles[0].mode);
+    TEST_ASSERT_FALSE(radio_h.cfg_user_dirty);
 }
 
 static void test_dstar_round_trip(void)
@@ -177,6 +231,8 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_radev2);
+    RUN_TEST(test_borrowed_is_not_saved);
+    RUN_TEST(test_borrowed_under_dstar);
     RUN_TEST(test_dstar_round_trip);
     RUN_TEST(test_refused_while_transmitting);
     RUN_TEST(test_codec_switch_keeps_digital_voice);

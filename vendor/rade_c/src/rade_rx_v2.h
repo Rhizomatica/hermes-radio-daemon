@@ -66,6 +66,19 @@ extern "C" {
 /* Output: dec_stride feature frames, padded to 36 floats each */
 #define RADE_V2_FEATURES_OUT  (RADE_V2_FRAMES_PER_STEP * RADE_V2_NB_TOTAL_FEATURES)
 
+/* One carrier position on trial (daemon-local): its own decoders, one per
+   frame alignment, judged by the data symbol, which the transmitter holds at
+   -1. On the wrong carriers it decodes to noise around -0.2. */
+typedef struct {
+    RADEDecV2State dec[2];
+    float     score[2];                      /* running mean of the data symbol */
+    float     z[RADE_V2_LATENT_DIM];
+    RADE_COMP aux[RADE_V2_NS * RADE_V2_NAUX];
+    int       align;                         /* as the latent hook set it */
+    int       proven;                        /* a score has shown it decodes as sent */
+    int       enc_run;                       /* symbols in a row the hook saw encryption */
+} rade_rx_v2_pos;
+
 /*---------------------------------------------------------------------------*\
                               RECEIVER STATE
 \*---------------------------------------------------------------------------*/
@@ -139,6 +152,18 @@ typedef struct {
     rade_v2_latent_hook latent_hook;
     void *latent_hook_user;
 
+    /* Which carriers the signal is on (daemon-local): freq_offset is known
+       only to within a carrier spacing */
+    rade_rx_v2_pos pos[RADE_V2_NPOS];
+    int   carrier_pos;        /* the one in use */
+    int   probing;            /* the others are being tried too */
+    int   settled;            /* symbols in a row carrier_pos was clearly right */
+    int   hook_enc;           /* the hook sees encryption at carrier_pos */
+    float pos_score;          /* running mean of the data symbol, after the trial */
+    float last_offset;        /* the last confirmed total offset, Hz */
+    int   rot;                /* rx_i[0]'s place in a period of one carrier spacing */
+    RADE_COMP rx_pos[2 * RADE_V2_SYM_LEN];   /* rx_i moved to a carrier position */
+
     /* Last received BPSK data symbol (soft decision, +/-1 range) */
     float data_symbol;
 
@@ -183,6 +208,14 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
 /* Returns the last received BPSK data symbol (soft decision, valid after
    rade_rx_v2_process returns with bit 0 set). */
 float rade_rx_v2_get_data_symbol(const rade_rx_v2_state *rx);
+
+/* The whole frequency offset, carriers included, in Hz. */
+float rade_rx_v2_freq_offset(const rade_rx_v2_state *rx);
+
+/* 0 in a signal's first moments, while what is decoded may be noise from the
+   wrong carriers or scrambled; 1 once it decodes as sent or the hook
+   unscrambles it. */
+int rade_rx_v2_pos_known(const rade_rx_v2_state *rx);
 
 #ifdef __cplusplus
 }

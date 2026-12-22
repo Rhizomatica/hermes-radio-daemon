@@ -1688,6 +1688,9 @@ paths:
       tags: [digi]
       operationId: updateDigiSettings
       summary: Change CW, RTTY, D-STAR or RADE V2 settings, voice encryption included.
+      description: |
+        Applied at the next over, and saved to radiod's configuration within seconds, so a
+        restart keeps them.
       x-hermes-role: operator
       requestBody:
         required: true
@@ -2781,6 +2784,16 @@ paths:
         scan mode. AMD text with the word `^D` asks for a data link: once linked, the channel is
         Mercury's, for the caller's UUCP or NNCP call (the transport layer places these itself
         when ALE owns the radio, see `callNow`).
+
+        With `generation` 4g (or none, and `ale:generation = 4g`) the call is 4G ALE (WALE,
+        MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `waveform` (or none, and
+        `ale:wale_waveform`), to
+        the station's 16-bit address from `ale:wale_address_file`; in scan mode it goes round the
+        channel list. Its traffic type carries what `^D`, `handoff` and `voice_mode` ask for; the
+        rest of the AMD text goes after the LSU_Req as a 4G text message (Text_Msg PDUs, G.5.6),
+        8 characters a PDU (in Deep WALE, 1.28 s each). The station called reports it as 2G's:
+        the `call` event's text, and an `amd` event; a station that overhears it, as a `wale_pdu`
+        event naming the station it is for.
       x-hermes-role: operator
       requestBody:
         required: true
@@ -2794,7 +2807,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/AleState"}
         "422":
-          description: Not an ALE address, or AMD text outside the expanded set.
+          description: Not an ALE address, AMD text outside the expanded set, or a `waveform` for a 2G call.
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -2811,7 +2824,10 @@ paths:
       operationId: acceptAle
       summary: Answer the call waiting for this station.
       description: |
-        The radio transmits the handshake's response.
+        The radio transmits the handshake's response. A 4G call waits (state `RINGING`) only as
+        long as its caller still waits for the confirm: `ale:wale_response_ms` and
+        `ale:wale_tune_ms` from the end of the call, less the confirm's air time (in Deep WALE
+        with the defaults, about 2.5 s; Fast, 3.7 s), or `ale:accept_timeout_s` if sooner.
       x-hermes-role: operator
       responses:
         "200":
@@ -2832,7 +2848,9 @@ paths:
       operationId: rejectAle
       summary: Refuse the call waiting for this station.
       description: |
-        The radio transmits a TWAS to the caller.
+        The radio transmits a TWAS to the caller; to a 4G caller, an LSU_Term whose reason is
+        radiod's vendor code 32 (REFUSED). Either way the caller ends the call and does not try
+        again.
       x-hermes-role: operator
       responses:
         "200":
@@ -2892,6 +2910,11 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/AleState"}
+        "422":
+          description: Not a generation or a waveform, or a `waveform` for a 2G sounding.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
         "409":
           description: The ALE state does not allow it now (`busy`).
           content:
@@ -3902,6 +3925,11 @@ components:
           type: [number, "null"]
           description: dB relative to S9; null when the rig gives no reading.
         protection: {type: boolean, description: High-SWR protection tripped.}
+        tx_timeout:
+          type: boolean
+          description: |
+            The last transmission was cut by the transmit timeout (`RadioSettings.tx_timeout_s`);
+            false again at the next key-up.
         digital_voice: {type: boolean}
         noise_reduction: {type: boolean, description: The active profile's noise_reduction.}
         backend: {type: string, enum: [sbitx, hamlib, none]}
@@ -3967,7 +3995,7 @@ components:
       type: object
       description: |
         Settings radiod keeps once for the station, not per profile.
-      required: [default_profile, default_profile_fallback_s, step_hz, swr_limit, bfo_hz]
+      required: [default_profile, default_profile_fallback_s, step_hz, swr_limit, bfo_hz, tx_timeout_s]
       properties:
         default_profile: {type: integer, minimum: 0}
         default_profile_fallback_s:
@@ -3992,11 +4020,13 @@ components:
             The sBitx's beat-frequency oscillator, an absolute frequency in Hz
             (`main:bfo`, e.g. 40035000). null on Hamlib radios, which don't use it.
         tx_timeout_s:
-          type: [integer, "null"]
-          minimum: 10
+          type: integer
+          minimum: 0
           description: |
-            The longest single transmission; after it the station unkeys and reports
-            `tx_timeout`. null when the radio backend doesn't support one yet.
+            The longest single transmission, in seconds; 0: none. After it the station unkeys,
+            whoever keyed it (a client, CAT, a modem, ALE, the rig's front panel), and
+            `RadioState.tx_timeout` says so. AM and DRM broadcasts are exempt: they stay keyed
+            until unkeyed. `main:tx_timeout` in core.ini; 300 by default.
     RadioSettingsPatch:
       type: object
       properties:
@@ -4005,7 +4035,7 @@ components:
         step_hz: {type: integer, minimum: 1}
         swr_limit: {type: number, minimum: 1.0, multipleOf: 0.1}
         bfo_hz: {type: integer, minimum: 0, description: "sBitx only; refused (422) on Hamlib radios."}
-        tx_timeout_s: {type: integer, minimum: 10, description: "Refused (422) while the radio has no transmit timeout (`tx_timeout_s` null)."}
+        tx_timeout_s: {type: integer, minimum: 0, description: "0 (none) or at least 10 seconds."}
 
     ModemStatus:
       type: object
@@ -4350,8 +4380,8 @@ components:
         mode: {type: string, enum: [monitor, listen, scan]}
         state:
           type: string
-          enum: [OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR]
-          description: The link layer's; OFF in monitor mode.
+          enum: [OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR, CAPTURED, LBT, WAITING, RINGING, CONFIRMING, ANSWERING, TERMINATING]
+          description: "The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request and message awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), RINGING (a call for this station, waiting for `ale.accept` or `ale.reject`), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING."
         self: {type: string, maxLength: 15}
         peer: {type: [string, "null"], maxLength: 15, description: "Called, calling or linked."}
         frequency_hz: {type: integer, format: int64}
@@ -4367,6 +4397,8 @@ components:
           oneOf: [{$ref: "#/components/schemas/Timestamp"}, {type: "null"}]
           description: "When others were last heard using the channel: ALE words, or a signal over the noise, while this station was in no call or link of its own. The caller waits `main:caller_busy_hold_s` after it before calling."
         samples_dropped: {type: integer, format: int64, description: RX audio the receivers fell behind on.}
+        generation: {type: string, enum: ["2g", "4g"], description: "Whose state this is: 2G (PC-ALE), or 4G (WALE) while a 4G call, link or sounding has the channel."}
+        calls_generation: {type: string, enum: ["2g", "4g"], description: "`ale:generation`: the calls and soundings this station places when they do not say."}
     AleEvent:
       type: object
       required: [id, at, kind]
@@ -4375,20 +4407,31 @@ components:
         at: {$ref: "#/components/schemas/Timestamp"}
         kind:
           type: string
-          enum: [word, state, call, linked, terminated, amd, channel, sounding]
-          description: "`sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes."
+          enum: [word, state, call, linked, terminated, amd, channel, sounding, wale_pdu]
+          description: "`sounding`: another station's sounding, with its whole address, TIS or TWAS, and the weakest of its words' votes (4G: its status, TIS or TWAS). `wale_pdu`: a 4G PDU heard, any station's: `peer` the station that sent it (an LSU_Term's caller, as either end sends it), `text` what it says."
         peer: {type: [string, "null"], maxLength: 15, description: "An address; a word's 3 characters."}
-        text: {type: [string, "null"], maxLength: 90, description: "AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls)."}
+        text: {type: [string, "null"], maxLength: 90, description: "AMD text, the new state, why a link ended, or a sounding's TIS (calls welcome) or TWAS (not taking calls). A 4G AMD (a text message, a call's or stand-alone) shows `~` for each character lost to a PDU that failed its check."}
         frequency_hz: {type: [integer, "null"], format: int64}
         receiver: {type: [string, "null"], enum: [stock, combining, null], description: A word's receiver.}
         combined: {type: [integer, "null"], description: Words the combining receiver summed.}
         preamble: {type: [string, "null"], enum: [DATA, THRU, TO, TWAS, FROM, TIS, CMD, REP, null]}
         unanimous: {type: [integer, "null"], minimum: 0, maximum: 48, description: "A word's or a sounding's unanimous votes."}
+        generation: {type: string, enum: ["2g", "4g"], description: "2G (PC-ALE) or 4G (WALE)."}
     AleSoundArgs:
       type: object
       additionalProperties: false
       properties:
         twas: {type: boolean, default: false, description: "A TWAS sounding: here, but not taking calls."}
+        generation: {$ref: "#/components/schemas/AleGeneration"}
+        waveform: {$ref: "#/components/schemas/AleWaveform"}
+    AleGeneration:
+      type: string
+      enum: ["2g", "4g"]
+      description: "2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G). Without it, `ale:generation`."
+    AleWaveform:
+      type: string
+      enum: [deep, fast]
+      description: "A 4G call's or sounding's WALE waveform: Deep (about 1.5 s a call, down to -8 dB SNR) or Fast (0.24 s, from +1 dB). Without it, `ale:wale_waveform` (default deep). Only for 4G: with a 2G call or sounding, 422. The station called answers in the call's waveform."
     AleStartArgs:
       type: object
       required: [mode]
@@ -4401,12 +4444,14 @@ components:
       additionalProperties: false
       properties:
         to: {type: string, minLength: 1, maxLength: 15, pattern: "^[A-Z0-9@?]+$"}
-        amd: {type: string, maxLength: 90, description: "The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link."}
+        amd: {type: string, maxLength: 90, description: "The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message."}
         handoff:
           type: string
           enum: [data, voice]
           description: "What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer`."
         voice_mode: {type: string, enum: [ssb, rade], description: "With handoff voice: SSB (the default) or RADEv2."}
+        generation: {$ref: "#/components/schemas/AleGeneration"}
+        waveform: {$ref: "#/components/schemas/AleWaveform"}
     DigiEntry:
       type: object
       required: [id, at, mode, dir, frequency_hz]

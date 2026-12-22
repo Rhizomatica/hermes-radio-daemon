@@ -53,6 +53,8 @@ type Stub struct {
 	aleEvents       []AleEvent
 	aleSounds       []bool // AleSound's: true for TWAS
 	aleLastAmd      string // AleCall's
+	aleLastGen      string // AleCall's generation
+	aleLastWaveform string // AleCall's or AleSound's waveform
 	wfall           bool
 	logs            []string
 	Sent            map[int64][][]byte // frames by connection; 0 = broadcast
@@ -82,7 +84,7 @@ func NewStub() *Stub {
 			{Profile: 0, FrequencyHz: 7100000, Mode: "USB", Power: 10, Volume: 50},
 			{Profile: 1, FrequencyHz: 14200000, Mode: "USB", Power: 100, Volume: 50},
 		},
-		settings: Settings{DefaultProfile: 0, DefaultProfileFallback: -1, StepHz: 100, SWRLimitX10: 25},
+		settings: Settings{DefaultProfile: 0, DefaultProfileFallback: -1, StepHz: 100, SWRLimitX10: 25, TxTimeoutS: 300},
 		controls: []Control{
 			{Name: "AF", Kind: Level, Float: true, CanGet: true, CanSet: true, Min: 0, Max: 1, Step: 0.01},
 			{Name: "RF", Kind: Level, Float: true, CanGet: true, CanSet: true, Min: 0, Max: 1, Step: 0.01},
@@ -440,6 +442,20 @@ func (s *Stub) SetStep(hz uint32) error {
 	})
 }
 
+func (s *Stub) SetTxTimeout(v uint32) error {
+	return s.setting(func(st *Settings) error {
+		if v != 0 && v < TxTimeoutMinS {
+			return ErrInvalid
+		}
+		st.TxTimeoutS = v
+		return nil
+	})
+}
+
+// SetTxTimedOut sets the flag State reports when the transmit timeout cut
+// the last transmission, for tests.
+func (s *Stub) SetTxTimedOut(on bool) { s.mu.Lock(); s.state.TxTimedOut = on; s.mu.Unlock() }
+
 func (s *Stub) SetSWRLimit(v uint32) error {
 	return s.setting(func(st *Settings) error {
 		if v < 10 {
@@ -525,7 +541,16 @@ func (s *Stub) AleStop() error {
 	})
 }
 
-func (s *Stub) AleCall(to, amd string) error {
+// aleArgsValid: a generation and a waveform the radio takes.
+func aleArgsValid(generation, waveform string) bool {
+	return (generation == "" || generation == "2g" || generation == "4g") &&
+		(waveform == "" || waveform == "deep" || waveform == "fast")
+}
+
+func (s *Stub) AleCall(to, amd, generation, waveform string) error {
+	if !aleArgsValid(generation, waveform) {
+		return ErrInvalid
+	}
 	return s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
@@ -534,9 +559,25 @@ func (s *Stub) AleCall(to, amd string) error {
 			return ErrBusy
 		}
 		a.State, a.Peer, a.Transmitting = "CALLING", to, true
-		s.aleLastAmd = amd
+		s.aleLastAmd, s.aleLastGen, s.aleLastWaveform = amd, generation, waveform
 		return nil
 	})
+}
+
+// AleLastGeneration is the generation the last call asked for ("" for
+// ale:generation).
+func (s *Stub) AleLastGeneration() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.aleLastGen
+}
+
+// AleLastWaveform is the waveform the last call or sounding asked for (""
+// for ale:wale_waveform).
+func (s *Stub) AleLastWaveform() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.aleLastWaveform
 }
 
 // AleLastAmd is the AMD text of the last call placed.
@@ -565,7 +606,10 @@ func (s *Stub) aleFrom(want, to string) error {
 func (s *Stub) AleAccept() error    { return s.aleFrom("HANDSHAKE", "LINKED") }
 func (s *Stub) AleReject() error    { return s.aleFrom("HANDSHAKE", "IDLE") }
 func (s *Stub) AleTerminate() error { return s.aleFrom("LINKED", "IDLE") }
-func (s *Stub) AleSound(twas bool) error {
+func (s *Stub) AleSound(twas bool, generation, waveform string) error {
+	if !aleArgsValid(generation, waveform) {
+		return ErrInvalid
+	}
 	return s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
@@ -574,6 +618,7 @@ func (s *Stub) AleSound(twas bool) error {
 			return ErrBusy
 		}
 		s.aleSounds = append(s.aleSounds, twas)
+		s.aleLastWaveform = waveform
 		return nil
 	})
 }

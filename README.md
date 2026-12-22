@@ -108,16 +108,11 @@ are installed; without them `rtc.offer` answers `not_supported`.
 
 **libcsdr** provides FM/AM modulation/demodulation, AGC, DC blocking, resampling, and filter design.
 
-**mbelib-neo** (`-lmbe-neo`) provides the D-STAR AMBE 3600x2400 codec, encoder included. Build it
-from upstream [arancormonk/mbelib-neo](https://github.com/arancormonk/mbelib-neo) `main` (the
-encoder, with its caller-owned `mbe_ambe2400_encoder` context, landed in PR #85), not from a
-Debian package or an older fork, and install it with CMake:
-
-```bash
-git clone https://github.com/arancormonk/mbelib-neo && cd mbelib-neo
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-sudo cmake --install build && sudo ldconfig
-```
+**mbelib-neo** (`-lmbe-neo`) provides the D-STAR AMBE 3600x2400 codec, encoder included: install
+`libmbe-neo-dev` from the HERMES package repository (2.6.2+git20261020.a3c7bbd, upstream
+[arancormonk/mbelib-neo](https://github.com/arancormonk/mbelib-neo) with the encoder and its
+caller-owned `mbe_ambe2400_encoder` context, PR #85), not an older Debian package or fork. Building
+it from source no longer works as it is: its CMake fetches pffft from a repository that is gone.
 
 **Dream** (optional, for DRM mode): its console build, from the `main`
 branch of `rafael2k/dream`, which reads and writes raw s16le on stdin and

@@ -192,3 +192,99 @@ func TestCallHandoffTokens(t *testing.T) {
 		}
 	}
 }
+
+// A call or a sounding says its generation, or leaves it to the station's
+// ale:generation; the state and events say theirs.
+func TestGeneration(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	for _, c := range []struct{ body, gen string }{
+		{`{"to":"SAM","handoff":"data","generation":"4g"}`, "4g"},
+		{`{"to":"SAM","generation":"2g"}`, "2g"},
+		{`{"to":"SAM"}`, ""},
+	} {
+		if r := e.Do("POST", "/ale/start", `{"mode":"listen"}`); r.Status != 200 {
+			t.Fatalf("start = %d %s", r.Status, r.Body)
+		}
+		if r := e.Do("POST", "/ale/call", c.body); r.Status != 200 {
+			t.Fatalf("call %s = %d %s", c.body, r.Status, r.Body)
+		}
+		if got := e.Radio.AleLastGeneration(); got != c.gen {
+			t.Errorf("call %s asked for %q, want %q", c.body, got, c.gen)
+		}
+		if r := e.Do("POST", "/ale/stop", ""); r.Status != 200 {
+			t.Fatalf("stop = %d %s", r.Status, r.Body)
+		}
+	}
+	for _, body := range []string{`{"to":"SAM","generation":"3g"}`, `{"to":"SAM","generation":4}`} {
+		if r := e.Do("POST", "/ale/call", body); r.Status != 422 {
+			t.Errorf("call %s = %d, want 422", body, r.Status)
+		}
+	}
+	if r := e.Do("POST", "/ale/start", `{"mode":"listen"}`); r.Status != 200 {
+		t.Fatalf("start = %d %s", r.Status, r.Body)
+	}
+	if r := e.Cmd("ale.sound", `{"generation":"4g"}`); r["ok"] != true {
+		t.Fatalf("ale.sound 4g = %v", r)
+	}
+	if r := e.Do("POST", "/ale/sound", `{"generation":"5g"}`); r.Status != 422 {
+		t.Errorf("sound 5g = %d, want 422", r.Status)
+	}
+	r := e.Do("GET", "/ale", "")
+	if st := r.JSON(t); r.Status != 200 || st["generation"] != "2g" || st["calls_generation"] != "2g" {
+		t.Errorf("state = %d %s", r.Status, r.Body)
+	}
+}
+
+// A 4G call or sounding may say its waveform, or leave it to the station's
+// ale:wale_waveform; a 2G one has none.
+func TestWaveform(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	for _, c := range []struct{ body, wf string }{
+		{`{"to":"SAM","generation":"4g","waveform":"fast"}`, "fast"},
+		{`{"to":"SAM","generation":"4g","waveform":"deep"}`, "deep"},
+		{`{"to":"SAM","generation":"4g"}`, ""},
+	} {
+		if r := e.Do("POST", "/ale/start", `{"mode":"listen"}`); r.Status != 200 {
+			t.Fatalf("start = %d %s", r.Status, r.Body)
+		}
+		if r := e.Do("POST", "/ale/call", c.body); r.Status != 200 {
+			t.Fatalf("call %s = %d %s", c.body, r.Status, r.Body)
+		}
+		if got := e.Radio.AleLastWaveform(); got != c.wf {
+			t.Errorf("call %s asked for %q, want %q", c.body, got, c.wf)
+		}
+		if r := e.Do("POST", "/ale/stop", ""); r.Status != 200 {
+			t.Fatalf("stop = %d %s", r.Status, r.Body)
+		}
+	}
+	// not a waveform; a waveform for a 2G call, said or ale:generation's
+	for _, body := range []string{
+		`{"to":"SAM","generation":"4g","waveform":"slow"}`,
+		`{"to":"SAM","generation":"2g","waveform":"fast"}`,
+		`{"to":"SAM","waveform":"fast"}`,
+	} {
+		if r := e.Do("POST", "/ale/call", body); r.Status != 422 {
+			t.Errorf("call %s = %d, want 422", body, r.Status)
+		}
+	}
+	if r := e.Do("POST", "/ale/sound", `{"waveform":"fast"}`); r.Status != 422 {
+		t.Errorf("2G sound with a waveform = %d, want 422", r.Status)
+	}
+	// with ale:generation 4g, a call that does not say is 4G: its waveform goes
+	e.Radio.SetAle(rad.AleState{Running: true, Mode: "listen", State: "IDLE", Self: "BOB",
+		FrequencyHz: 7050000, USB: true, Channels: 2, Owner: "ale", CallsGeneration: "4g"})
+	if r := e.Cmd("ale.sound", `{"waveform":"fast"}`); r["ok"] != true {
+		t.Fatalf("ale.sound fast = %v", r)
+	}
+	if got := e.Radio.AleLastWaveform(); got != "fast" {
+		t.Errorf("sound asked for %q, want fast", got)
+	}
+	if r := e.Do("POST", "/ale/call", `{"to":"SAM","waveform":"deep"}`); r.Status != 200 {
+		t.Fatalf("call = %d %s", r.Status, r.Body)
+	}
+	if got := e.Radio.AleLastWaveform(); got != "deep" {
+		t.Errorf("call asked for %q, want deep", got)
+	}
+}

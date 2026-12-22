@@ -64,6 +64,27 @@ bool cfg_drm_param_valid(const char *key, const char *value);
 bool cfg_drm_param_set(radio *radio_h, const char *key, const char *value);
 bool cfg_drm_param_is_key(const char *key);
 extern const char cfg_drm_param_ranges[];
+
+/* The config thread writes a changed config this often (s). */
+#define CFG_FLUSH_INTERVAL_S 2
+/* A config is written to its name plus this, then renamed over it. */
+#define CFG_TMP_SUFFIX ".new"
+/* The permission bits a written config keeps from the one it replaces, and
+ * a config's mode when there was none (rw for root, readable by all, as the
+ * installer leaves them). */
+#define CFG_MODE_BITS      07777
+#define CFG_FILE_MODE_NEW  0644
+
+/* Every setting changed at runtime is saved: these change one in radio_h
+ * and in the config it was read from, which the config thread writes
+ * within CFG_FLUSH_INTERVAL_S.  cfg_digi_param_set takes cw_wpm, cw_pitch,
+ * rtty_baud, rtty_mark, rtty_shift, dstar_verbose, dstar_denoise,
+ * dstar_encrypt and rade_encrypt; false (nothing changed) for another key or
+ * a value out of range.  cfg_drm_param_save is cfg_drm_param_set, saved. */
+bool cfg_digi_param_set(radio *radio_h, const char *key, long value);
+bool cfg_drm_param_save(radio *radio_h, const char *key, const char *value);
+/* profileN:field = value in the user config, saved. */
+void cfg_save_profile_u32(radio *radio_h, uint32_t profile, const char *field, uint32_t value);
 const char *cfg_mode_name(uint16_t mode);
 
 /* DV_CODEC_* <-> main:digital_voice_codec ("RADEV2" or "DSTAR"). */

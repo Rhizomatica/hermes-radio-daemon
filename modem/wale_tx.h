@@ -109,7 +109,8 @@ size_t wale_deep_pdu(uint8_t *sym, const uint8_t il[WALE_CODED_BITS], wale_deep_
 
 /* G.5.1.8.3: one PDU's interleaved bits as Fast WALE data: U K U K, 256
  * symbols, after the K that follows the preamble. The scrambler starts
- * again for each PDU (WALE-PLAN 9, point 2), and the K blocks are shared:
+ * again at each 96-symbol data block U, as recordings of other
+ * implementations do (WALE-PLAN 9, point 2), and the K blocks are shared:
  * the K closing one PDU opens the next. */
 size_t wale_fast_pdu(uint8_t *sym, const uint8_t il[WALE_CODED_BITS]);
 /* The Fast probe block K, 32 symbols. */

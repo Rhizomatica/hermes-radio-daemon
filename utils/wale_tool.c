@@ -5,6 +5,10 @@
  *       a transmission: Deep WALE, or Fast with -f; -c capture probe blocks
  *       (an asynchronous call) or -t TLC blocks; -n test PDUs (default 1),
  *       each 10 octets counting up from its number, then its CRC.
+ *   wale_tool rx [-n pdus] [-v] IN.raw
+ *       receive a file at 8 kHz (as gen -r 8000 writes it, after a channel:
+ *       utils/hf_chan.c): prints 1 if the n test PDUs gen sends (default 1)
+ *       were all decoded right, else 0; -v a line per event on stderr.
  *
  * Audio: mono signed 16-bit, native byte order, at 48 kHz, or 8 kHz with
  * -r 8000 (as modem_audio and the RTP stream carry it; the signal is
@@ -16,12 +20,15 @@
  */
 
 #include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "wale_audio.h"
+#include "wale_rx.h"
 #include "wale_tables.h"
 #include "wale_tx.h"
 
@@ -35,10 +42,13 @@
 #define HAMMING_A1      0.46
 #define S16_FULL_SCALE  32767.0
 #define BLOCKS_MAX      1000
+/* rx: samples read and resampled at a time */
+#define RX_CHUNK        4096
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: wale_tool gen [-f] [-c blocks] [-t blocks] [-n pdus] [-r 48000|8000] OUT.raw\n");
+    fprintf(stderr, "usage: wale_tool gen [-f] [-c blocks] [-t blocks] [-n pdus] [-r 48000|8000] OUT.raw\n"
+                    "       wale_tool rx [-n pdus] [-v] IN.raw\n");
     exit(2);
 }
 
@@ -55,6 +65,14 @@ static int16_t to_s16(double x)
 {
     x *= S16_FULL_SCALE;
     return (int16_t) (x > S16_FULL_SCALE ? S16_FULL_SCALE : x < -S16_FULL_SCALE ? -S16_FULL_SCALE : lrint(x));
+}
+
+/* gen's test PDU number p */
+static void test_pdu(unsigned p, uint8_t pdu[WALE_PDU_OCTETS])
+{
+    for (int i = 0; i < WALE_PDU_CRC_OCTET; i++)
+        pdu[i] = (uint8_t) (p * WALE_PDU_CRC_OCTET + i);
+    wale_crc_fill(pdu);
 }
 
 static int gen(int argc, char **argv)
@@ -77,11 +95,7 @@ static int gen(int argc, char **argv)
 
     uint8_t pdus[WALE_TX_MAX_PDUS][WALE_PDU_OCTETS];
     for (unsigned p = 0; p < n_pdus; p++)
-    {
-        for (int i = 0; i < WALE_PDU_CRC_OCTET; i++)
-            pdus[p][i] = (uint8_t) (p * WALE_PDU_CRC_OCTET + i);
-        wale_crc_fill(pdus[p]);
-    }
+        test_pdu(p, pdus[p]);
 
     size_t n_sym = wale_tx_symbol_count(&o, n_pdus), len = wale_modulated_len(n_sym);
     uint8_t *sym = malloc(n_sym);
@@ -132,9 +146,80 @@ static int gen(int argc, char **argv)
     return 0;
 }
 
+typedef struct {
+    unsigned want, good, wrong;
+    bool verbose;
+} rx_count;
+
+static void on_rx(const wale_rx_event *ev, void *user)
+{
+    rx_count *c = user;
+    if (ev->kind == WALE_RX_PROBE)
+    {
+        if (c->verbose)
+            fprintf(stderr, "capture probe at %.3f s\n", (double) ev->sample / WALE_RX_RATE);
+        return;
+    }
+    uint8_t want[WALE_PDU_OCTETS];
+    test_pdu(ev->index, want);
+    bool right = ev->crc_ok && ev->index < c->want && !memcmp(ev->pdu, want, WALE_PDU_OCTETS);
+    if (right)
+        c->good++;
+    else if (ev->crc_ok)
+        c->wrong++;
+    if (c->verbose)
+        fprintf(stderr, "%s PDU %u at %.3f s, %+.1f Hz, %.1f dB: %s\n",
+                ev->waveform == WALE_WAVEFORM_FAST ? "Fast" : "Deep", ev->index,
+                (double) ev->sample / WALE_RX_RATE, ev->freq_hz, ev->snr_db,
+                right ? "right" : ev->crc_ok ? "WRONG" : "CRC failed");
+}
+
+static int rx(int argc, char **argv)
+{
+    rx_count c = { .want = 1 };
+    int o;
+    while ((o = getopt(argc, argv, "n:v")) != -1)
+        switch (o)
+        {
+        case 'n': c.want = arg_uint(optarg, WALE_TX_MAX_PDUS); break;
+        case 'v': c.verbose = true; break;
+        default: usage();
+        }
+    if (optind + 1 != argc || c.want == 0)
+        usage();
+    FILE *f = fopen(argv[optind], "rb");
+    if (!f)
+    {
+        perror(argv[optind]);
+        return 1;
+    }
+    wale_rx *r = wale_rx_new(on_rx, &c);
+    wale_resampler *res = wale_rx_resampler_new();
+    static int16_t pcm[RX_CHUNK];
+    static float in[RX_CHUNK], out[RX_CHUNK * WALE_RX_RATE / RATE_LOW + 1];
+    if (!r || !res)
+        return 1;
+    size_t n;
+    while ((n = fread(pcm, sizeof(*pcm), RX_CHUNK, f)) > 0)
+    {
+        for (size_t i = 0; i < n; i++)
+            in[i] = (float) (pcm[i] / S16_FULL_SCALE);
+        size_t m = wale_resample(res, in, n, out, sizeof(out) / sizeof(out[0]));
+        wale_rx_feed(r, out, m);
+    }
+    fclose(f);
+    wale_rx_flush(r);
+    wale_rx_free(r);
+    wale_resampler_free(res);
+    printf("%d\n", c.good == c.want && !c.wrong);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc < 2 || strcmp(argv[1], "gen") != 0)
-        usage();
-    return gen(argc - 1, argv + 1);
+    if (argc >= 2 && !strcmp(argv[1], "gen"))
+        return gen(argc - 1, argv + 1);
+    if (argc >= 2 && !strcmp(argv[1], "rx"))
+        return rx(argc - 1, argv + 1);
+    usage();
 }

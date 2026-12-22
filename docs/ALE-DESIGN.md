@@ -150,6 +150,14 @@ ALE signalling needs the radio in a known audio state: USB (or the channel's mod
 signalling, and the DV switch is "refused while transmitting" (existing rule), so the switch is
 always made while idle.
 
+On an sBitx it also needs a **data profile** (`operating_mode` 1), with that profile's power and
+filter. Started on a voice profile (`operating_mode` 0), ALE changes to the first data profile, on
+the channel, to listen, call and answer; when a voice link is up it changes to the operator's voice
+profile on the link's frequency, and back when the link ends; a data link stays on the data profile,
+where Mercury transmits. None of these changes is saved, and `ale.stop` gives back the operator's
+profile. With no data profile ALE does not start, and the log says why. A Hamlib rig's profile is
+used as it is.
+
 ## 5. Hand-off
 
 ALE links are for something. The call says what: `handoff.type` is `voice` or `mercury`
@@ -162,7 +170,9 @@ changes the radio to what the session needs, and watches for its end.
 channel, `digital_voice` off), `fm` (MODE_FM). Sequence, both sides, after `link_established`:
 
 1. ALE stops transmitting. The radio is set to the voice mode (mode, filter width, then
-   `digital_voice` on for `rade`). The DV switch is made while not transmitting.
+   `digital_voice` on for `rade`). The DV switch is made while not transmitting: the called station
+   links with its own confirm still going out, so radiod makes the switch once the radio has unkeyed,
+   and switches it off before any signal of ALE's own (the termination included).
 2. State `handoff` (`type: voice`, `voice_mode`); ownership `ale-link` (4.5). The operator talks
    with `radio.ptt` and WebRTC audio as today; nothing else in the voice path changes.
 3. Demodulator policy by `voice_mode` (**open item 8**): `ssb`/`fm` keep the ALE demodulator
@@ -346,8 +356,8 @@ Go layer polls the event ring cursor, as it does for `digi`.
   requires the station to enable it explicitly, an `operator` change, audit-logged, and
   `listen_before_tx` true. Note licence terms: in amateur service the ALE address is the station
   identification; outside it, the channel plan and address come from the network's licence.
-- Transmit timeout: ALE enforces a per-transmission cap (a call longer than the
-  `tx_timeout_s` once radiod implements it ends with `tx_timeout`).
+- Transmit timeout: the station's `tx_timeout_s` (`/radio/settings`) cuts an ALE
+  transmission as it cuts any other, and `RadioState.tx_timeout` says so.
 - Rate limit: `ale.call` and `ale.sound`: station-wide budget, as `digi.send`.
 - A connection's PTT or link is released on close (`rt.OnClose`): if a client that placed a call
   closes without terminating, the call is *not* dropped (calls belong to the station, not the
@@ -725,7 +735,9 @@ channel in a handshake).
 `modem/ale_link.c`: modes monitor, listen and scan; a command mailbox (the API's actions run on
 the worker); an event ring; ownership (4.5) as `radio:owner` with two levels,
 `RADIO_OWNER_ALE_FULL` and, for the voice hand-off, `RADIO_OWNER_ALE_CHANNEL`; the operator's
-frequency, mode and digital voice saved at the start and restored at `ale.stop`. Calls wait
+frequency, mode and digital voice kept at the start and restored at `ale.stop` (ALE's own
+changes to them are never written to the configuration, so a power cut while ALE has the radio
+loses none of them). Calls wait
 for `ale.accept` unless `ale:auto_respond`; listen mode comes back to its channel after a call
 that tried the list. The station API: section 6's commands and topics as `ale.start`
 (`listen`/`scan`), `ale.stop`, `ale.call`, `ale.accept`, `ale.reject`, `ale.terminate`,
@@ -797,9 +809,10 @@ middle of a conversation: nothing else sends ALE words on it. Now, as for data (
 link idle is lifted while it is handed to voice, and radiod ends it itself:
 
 - **Activity:** keying by anyone but ALE here (`radio:ptt_other_*`), or speech heard. Speech is
-  the RX audio's power, 128 ms at a time, at least 6 dB over a noise floor that follows the
-  quietest blocks down at once and creeps up over about a minute (`ale_rx_activity_block`,
-  `modem/ale_handoff.c`). It runs on the audio ALE already gets, so on every backend: in SSB
+  the RX audio's power, 128 ms at a time, at least 6 dB over a noise floor: the level a
+  quarter of the last minute's blocks were under (`ale_rx_activity_block`,
+  `modem/ale_handoff.c`). The quietest block is no floor on an antenna: after a static crash a
+  rig's AGC drops the noise some 10 dB and lets it climb back over 2-3 s. It runs on the audio ALE already gets, so on every backend: in SSB
   that is the received audio, in RADE the decoded speech. It is not measured while this station
   transmits.
 - **The end:** `ale:voice_idle_timeout_s` (120 s) with neither; or either side's

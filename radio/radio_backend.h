@@ -34,6 +34,10 @@ typedef struct radio_backend_ops {
      * (ALE's channels): the profile shows them while ALE runs, and the
      * configuration keeps what the operator set. */
     bool (*retune)(radio *radio_h, uint32_t frequency, uint16_t mode);
+    /* Make profile the active one, tuned to frequency and mode, and save
+     * none of it (ALE, between its data profile and the voice one). NULL
+     * where ALE never changes profile. */
+    bool (*borrow_profile)(radio *radio_h, uint32_t profile, uint32_t frequency, uint16_t mode);
     void (*set_txrx_state)(radio *radio_h, bool txrx_state);
     void (*set_bfo)(radio *radio_h, uint32_t frequency);
     void (*set_reflected_threshold)(radio *radio_h, uint32_t ref_threshold);
@@ -41,6 +45,8 @@ typedef struct radio_backend_ops {
     void (*set_serial)(radio *radio_h, uint32_t serial);
     void (*set_profile_timeout)(radio *radio_h, int32_t timeout);
     void (*set_power_level)(radio *radio_h, uint16_t power_level, uint32_t profile);
+    /* The profile's RADEv2 flag, applied to the radio and not saved:
+     * radio_backend_set_digital_voice saves it. */
     void (*set_digital_voice)(radio *radio_h, bool digital_voice, uint32_t profile);
     void (*set_step_size)(radio *radio_h, uint32_t step_size);
     void (*set_tone_generation)(radio *radio_h, bool tone_generation);
@@ -146,6 +152,8 @@ bool radio_backend_set_mode(radio *radio_h, uint16_t mode, uint32_t profile);
 /* ALE's own tuning (radio_backend_ops.retune): not saved, never refused.
  * False when the backend cannot. */
 bool radio_backend_retune(radio *radio_h, uint32_t frequency, uint16_t mode);
+/* ALE's own change of profile (radio_backend_ops.borrow_profile): the same. */
+bool radio_backend_borrow_profile(radio *radio_h, uint32_t profile, uint32_t frequency, uint16_t mode);
 /* Whether a client other than ALE may change frequency, mode, filter or
  * profile, and whether it may key (src, id). */
 bool radio_backend_tuning_free(const radio *radio_h);
@@ -173,7 +181,9 @@ typedef enum {
 
 /* Keying by someone other than ALE is refused while ALE owns the radio
  * (RADIO_OWNER_ALE_FULL; see radio_backend_ptt_free); unkeying never is, and
- * one from someone else then also asks ALE to stop (radio:ale_stop_asked). */
+ * one from someone else then also asks ALE to stop (radio:ale_stop_asked),
+ * unless it only ends that client's own over, begun before ALE took the
+ * radio back, or comes from a modem. */
 void radio_backend_set_ptt(radio *radio_h, bool txrx_state,
                            ptt_source src, long id);
 /* Whether (src, id) may key now: anyone, but only ALE (PTT_SRC_MODEM,
@@ -195,6 +205,14 @@ bool radio_backend_unkey_ptt(radio *radio_h, ptt_source src, long id);
 bool radio_backend_holds_ptt(radio *radio_h, ptt_source src, long id);
 void radio_backend_set_bfo(radio *radio_h, uint32_t frequency);
 void radio_backend_set_reflected_threshold(radio *radio_h, uint32_t ref_threshold);
+/* The transmit timeout, seconds (0: none; else at least TX_TIMEOUT_MIN_S,
+ * which the caller checks); saved to main:tx_timeout. */
+void radio_backend_set_tx_timeout(radio *radio_h, uint32_t seconds);
+/* Unkeys a transmission longer than tx_timeout_s (radio.h); one check at
+ * now_ms (monotonic), run every TX_WATCHDOG_TICK_MS by
+ * radio_backend_tx_watchdog_thread until shutdown_. */
+void radio_backend_tx_watchdog(radio *radio_h, int64_t now_ms);
+void *radio_backend_tx_watchdog_thread(void *radio_h_v);
 void radio_backend_set_speaker_volume(radio *radio_h, uint32_t speaker_level, uint32_t profile);
 void radio_backend_set_serial(radio *radio_h, uint32_t serial);
 void radio_backend_set_profile_timeout(radio *radio_h, int32_t timeout);
@@ -205,6 +223,11 @@ void radio_backend_set_power_level(radio *radio_h, uint16_t power_level, uint32_
  * radio_backend_get_digital_voice, never from the flag. */
 bool radio_backend_set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile);
 bool radio_backend_get_digital_voice(const radio *radio_h, uint32_t profile);
+/* ALE's own switch of it, for its signals and its voice links: not saved, so
+ * that the configuration keeps the operator's while ALE has the radio. ON is
+ * RADEv2, which is what a link asks for: refused under D-STAR, where OFF
+ * takes the profile out of MODE_DSTAR. Refused while transmitting. */
+bool radio_backend_borrow_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile);
 /* Whether this backend can run the codec (DV_CODEC_*) as digital voice. */
 bool radio_backend_dv_codec_supported(const radio *radio_h, uint16_t codec);
 /* Switch codec; profiles with digital voice ON stay ON. False when the

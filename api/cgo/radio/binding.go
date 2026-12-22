@@ -38,7 +38,7 @@ func (binding) State() State {
 		ActiveProfile: int(s.active_profile), TX: bool(s.tx), FrequencyHz: uint32(s.frequency_hz),
 		Mode: cstr(s.mode[:]), Power: int(s.power), FwdW: float64(s.fwd_x10) / 10, RefW: float64(s.ref_x10) / 10,
 		SWR: float64(s.swr_x10) / 10, SMeterValid: bool(s.s_meter_valid), SMeterDB: float64(s.s_meter_db),
-		Protection: bool(s.protection), DigitalVoice: bool(s.digital_voice),
+		Protection: bool(s.protection), TxTimedOut: bool(s.tx_timed_out), DigitalVoice: bool(s.digital_voice),
 		NoiseReduction: bool(s.noise_reduction), Backend: cstr(s.backend[:]),
 		ClockOffsetValid: bool(s.clock_offset_valid), ClockOffsetMs: int(s.clock_offset_ms),
 		TXReportValid: bool(s.tx_report_valid), TXPeak: float64(s.tx_peak), TXClipped: int(s.tx_clipped),
@@ -103,21 +103,23 @@ func (binding) AleState() AleState {
 	var c C.radiod_api_ale_state
 	C.radiod_api_ale_state_get(&c)
 	st := AleState{
-		Running:        bool(c.running),
-		State:          cstr(c.state[:]),
-		Self:           cstr(c.self[:]),
-		Peer:           cstr(c.peer[:]),
-		FrequencyHz:    uint32(c.frequency_hz),
-		USB:            bool(c.usb),
-		Transmitting:   bool(c.transmitting),
-		LinkSeconds:    uint32(c.link_seconds),
-		Votes:          int(c.votes),
-		Channels:       int(c.channels),
-		AutoRespond:    bool(c.auto_respond),
-		SamplesDropped: uint64(c.samples_dropped),
-		Mode:           "monitor",
-		Owner:          "none",
-		Handoff:        "none",
+		Running:         bool(c.running),
+		State:           cstr(c.state[:]),
+		Self:            cstr(c.self[:]),
+		Peer:            cstr(c.peer[:]),
+		FrequencyHz:     uint32(c.frequency_hz),
+		USB:             bool(c.usb),
+		Transmitting:    bool(c.transmitting),
+		LinkSeconds:     uint32(c.link_seconds),
+		Votes:           int(c.votes),
+		Channels:        int(c.channels),
+		AutoRespond:     bool(c.auto_respond),
+		SamplesDropped:  uint64(c.samples_dropped),
+		Mode:            "monitor",
+		Owner:           "none",
+		Handoff:         "none",
+		Generation:      AleGenerations[int(c.generation)],
+		CallsGeneration: AleGenerations[int(c.calls_generation)],
 	}
 	if int(c.mode) < len(AleModes) {
 		st.Mode = AleModes[c.mode]
@@ -156,6 +158,7 @@ func (binding) AleEvents(after uint64, max int) ([]AleEvent, uint64, error) {
 			FrequencyHz: uint32(e.frequency_hz),
 			Combined:    int(e.combined),
 			Unanimous:   int(e.unanimous),
+			Generation:  AleGenerations[int(e.generation)],
 		}
 		if int(e.preamble) < len(AlePreambles) {
 			ev.Preamble = AlePreambles[e.preamble]
@@ -174,15 +177,23 @@ func (binding) AleStop() error      { return codeErr(int(C.radiod_api_ale_stop()
 func (binding) AleAccept() error    { return codeErr(int(C.radiod_api_ale_accept())) }
 func (binding) AleReject() error    { return codeErr(int(C.radiod_api_ale_reject())) }
 func (binding) AleTerminate() error { return codeErr(int(C.radiod_api_ale_terminate())) }
-func (binding) AleSound(twas bool) error {
-	return codeErr(int(C.radiod_api_ale_sound(C.bool(twas))))
+func (binding) AleSound(twas bool, generation, waveform string) error {
+	cg := C.CString(generation)
+	defer C.free(unsafe.Pointer(cg))
+	cw := C.CString(waveform)
+	defer C.free(unsafe.Pointer(cw))
+	return codeErr(int(C.radiod_api_ale_sound(C.bool(twas), cg, cw)))
 }
-func (binding) AleCall(to, amd string) error {
+func (binding) AleCall(to, amd, generation, waveform string) error {
 	ct := C.CString(to)
 	defer C.free(unsafe.Pointer(ct))
 	ca := C.CString(amd)
 	defer C.free(unsafe.Pointer(ca))
-	return codeErr(int(C.radiod_api_ale_call(ct, ca)))
+	cg := C.CString(generation)
+	defer C.free(unsafe.Pointer(cg))
+	cw := C.CString(waveform)
+	defer C.free(unsafe.Pointer(cw))
+	return codeErr(int(C.radiod_api_ale_call(ct, ca, cg, cw)))
 }
 
 func (binding) DigiSend(text string) error {
@@ -259,8 +270,15 @@ func (binding) Settings() Settings {
 	return Settings{
 		DefaultProfile: int(s.default_profile), DefaultProfileFallback: int(s.default_profile_fallback_s),
 		StepHz: uint32(s.step_hz), SWRLimitX10: uint32(s.swr_limit_x10),
-		HasBfo: bool(s.has_bfo), BfoHz: uint32(s.bfo_hz),
+		HasBfo: bool(s.has_bfo), BfoHz: uint32(s.bfo_hz), TxTimeoutS: uint32(s.tx_timeout_s),
 	}
+}
+
+// TxTimeoutMinS must be the C API's minimum: this fails to compile otherwise.
+var _ = [1]struct{}{}[TxTimeoutMinS-C.RADIOD_API_TX_TIMEOUT_MIN_S]
+
+func (binding) SetTxTimeout(s uint32) error {
+	return codeErr(int(C.radiod_api_set_tx_timeout(C.uint32_t(s))))
 }
 
 func (binding) SetDefaultProfile(n int) error {

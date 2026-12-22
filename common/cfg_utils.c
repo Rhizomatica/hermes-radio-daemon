@@ -29,6 +29,9 @@
 #include <strings.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
 
 #include "cfg_utils.h"
 #include "cat_server.h"
@@ -196,6 +199,56 @@ bool cfg_drm_param_set(radio *radio_h, const char *key, const char *v)
     else
         snprintf(radio_h->drm_label, sizeof(radio_h->drm_label), "%s", v);
     return true;
+}
+
+bool cfg_drm_param_save(radio *radio_h, const char *key, const char *v)
+{
+    char entry[64];
+
+    if (!cfg_drm_param_set(radio_h, key, v))
+        return false;
+    snprintf(entry, sizeof(entry), "main:%s", key);
+    if (cfg_set(radio_h, radio_h->cfg_radio, entry, v) != 0)
+        HLOGE(LOG_C, "%s: cannot save it to the configuration", entry);
+    radio_h->cfg_radio_dirty = true;
+    return true;
+}
+
+bool cfg_digi_param_set(radio *radio_h, const char *key, long v)
+{
+    char entry[64], val[24];
+
+    if (!radio_h || !key || !cfg_digi_param_valid(key, v))
+        return false;
+    if      (!strcmp(key, "cw_wpm"))        radio_h->cw_wpm        = (uint16_t) v;
+    else if (!strcmp(key, "cw_pitch"))      radio_h->cw_pitch      = (uint16_t) v;
+    else if (!strcmp(key, "rtty_baud"))     radio_h->rtty_baud     = (uint16_t) v;
+    else if (!strcmp(key, "rtty_mark"))     radio_h->rtty_mark     = (uint16_t) v;
+    else if (!strcmp(key, "rtty_shift"))    radio_h->rtty_shift    = (uint16_t) v;
+    else if (!strcmp(key, "dstar_verbose")) radio_h->dstar_verbose = (uint16_t) v;
+    else if (!strcmp(key, "dstar_denoise")) radio_h->dstar_denoise = (uint16_t) v;
+    else if (!strcmp(key, "dstar_encrypt")) radio_h->dstar_encrypt = (uint16_t) (v != 0);
+    else if (!strcmp(key, "rade_encrypt"))  radio_h->rade_encrypt  = (uint16_t) (v != 0);
+    else return false;
+    if (!strcmp(key, "dstar_encrypt") || !strcmp(key, "rade_encrypt"))
+        v = v != 0;
+    snprintf(entry, sizeof(entry), "main:%s", key);
+    snprintf(val, sizeof(val), "%ld", v);
+    if (cfg_set(radio_h, radio_h->cfg_radio, entry, val) != 0)
+        HLOGE(LOG_C, "%s: cannot save it to the configuration", entry);
+    radio_h->cfg_radio_dirty = true;
+    return true;
+}
+
+void cfg_save_profile_u32(radio *radio_h, uint32_t profile, const char *field, uint32_t value)
+{
+    char key[64], val[24];
+
+    snprintf(key, sizeof(key), "profile%u:%s", profile, field);
+    snprintf(val, sizeof(val), "%u", value);
+    if (cfg_set(radio_h, radio_h->cfg_user, key, val) != 0)
+        HLOGE(LOG_C, "%s: cannot save it to the configuration", key);
+    radio_h->cfg_user_dirty = true;
 }
 
 /* One DRM setting from [main], checked like digi_config checks it; an
@@ -492,10 +545,10 @@ void *config_thread(void *radio_h_v)
     while (!shutdown_)
     {
         flush_config(radio_h);
-        sleep(2);
+        sleep(CFG_FLUSH_INTERVAL_S);
     }
 
-    /* A change from the last 2 s before shutdown (a retune, then the
+    /* A change from the last seconds before shutdown (a retune, then the
      * station is stopped) is still saved. */
     flush_config(radio_h);
     return NULL;
@@ -692,6 +745,17 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     i = iniparser_getint(ini, "main:reflected_threshold", 25);
     radio_h->reflected_threshold = (uint32_t) i;
 
+    /* Transmit timeout, seconds (0: none); radio.h */
+    i = iniparser_getint(ini, "main:tx_timeout", TX_TIMEOUT_DEFAULT_S);
+    if (i < 0)
+        i = 0;
+    else if (i > 0 && i < TX_TIMEOUT_MIN_S)
+    {
+        HLOGW(LOG_C, "main:tx_timeout = %d is below %d s; using %d", i, TX_TIMEOUT_MIN_S, TX_TIMEOUT_MIN_S);
+        i = TX_TIMEOUT_MIN_S;
+    }
+    radio_h->tx_timeout_s = (uint32_t) i;
+
     /* BFO (stored for API compat; not used with Hamlib) */
     i = iniparser_getint(ini, "main:bfo", 0);
     radio_h->bfo_frequency = (uint32_t) i;
@@ -766,7 +830,7 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     s = iniparser_getstring(ini, "main:webrtc_bind_address", "");
     snprintf(radio_h->webrtc_bind_address, sizeof(radio_h->webrtc_bind_address), "%s", s);
 
-    b = iniparser_getboolean(ini, "main:enable_mercury", 0);
+    b = iniparser_getboolean(ini, "main:enable_mercury", MERCURY_ENABLE_DEFAULT);
     radio_h->enable_mercury = (bool) b;
 
     radio_h->enable_ale = (bool) iniparser_getboolean(ini, "ale:enable_ale", 0);
@@ -814,9 +878,20 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     i = iniparser_getint(ini, "ale:voice_idle_timeout_s", ALE_VOICE_IDLE_TIMEOUT_S_DEFAULT);
     radio_h->ale_voice_idle_timeout_s = (uint32_t) (i >= ALE_DATA_TIMEOUT_S_MIN && i <= ALE_DATA_TIMEOUT_S_MAX
                                                     ? i : ALE_VOICE_IDLE_TIMEOUT_S_DEFAULT);
-    s = iniparser_getstring(ini, "main:mercury_config", "/etc/mercury/mercury.ini");
+    s = iniparser_getstring(ini, "ale:generation", "2g");
+    radio_h->ale_generation = !strcasecmp(s, "4g") ? ALE_GENERATION_4G : ALE_GENERATION_2G;
+    s = iniparser_getstring(ini, "ale:wale_address_file", ALE_WALE_ADDRESS_FILE_DEFAULT);
+    snprintf(radio_h->ale_wale_address_file, sizeof(radio_h->ale_wale_address_file), "%s", s);
+    s = iniparser_getstring(ini, "ale:wale_waveform", "deep");
+    radio_h->ale_wale_waveform = !strcasecmp(s, "fast") ? ALE_WALE_FAST : ALE_WALE_DEEP;
+    i = iniparser_getint(ini, "ale:wale_response_ms", ALE_WALE_RESPONSE_MS_DEFAULT);
+    radio_h->ale_wale_response_ms = (uint32_t) (i >= ALE_WALE_RESPONSE_MS_MIN && i <= ALE_WALE_RESPONSE_MS_MAX
+                                                ? i : ALE_WALE_RESPONSE_MS_DEFAULT);
+    i = iniparser_getint(ini, "ale:wale_tune_ms", ALE_WALE_TUNE_MS_DEFAULT);
+    radio_h->ale_wale_tune_ms = (uint32_t) (i >= 0 && i <= ALE_WALE_TUNE_MS_MAX ? i : ALE_WALE_TUNE_MS_DEFAULT);
+    s = iniparser_getstring(ini, "main:mercury_config", MERCURY_CONFIG_DEFAULT);
     snprintf(radio_h->mercury_config, sizeof(radio_h->mercury_config), "%s", s);
-    s = iniparser_getstring(ini, "main:mercury_args", "");
+    s = iniparser_getstring(ini, "main:mercury_args", MERCURY_ARGS_DEFAULT);
     snprintf(radio_h->mercury_args, sizeof(radio_h->mercury_args), "%s", s);
 
     radio_h->broadcast_enable = iniparser_getboolean(ini, "main:broadcast_enable", 0) != 0;
@@ -890,7 +965,7 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     radio_h->caller_busy_hold_s = (uint32_t) (i >= 0 && i <= CALLER_INTERVAL_S_MAX
                                               ? i : CALLER_BUSY_HOLD_S_DEFAULT);
 
-    s = iniparser_getstring(ini, "main:log_level", "info");
+    s = iniparser_getstring(ini, "main:log_level", RADIOD_LOG_LEVEL_DEFAULT);
     snprintf(radio_h->log_level, sizeof(radio_h->log_level), "%s", s);
     s = iniparser_getstring(ini, "main:log_component_levels", "");
     snprintf(radio_h->log_component_levels, sizeof(radio_h->log_component_levels), "%s", s);
@@ -1268,16 +1343,41 @@ static bool write_config_common(radio *radio_h, dictionary *dict,
 
     fclose(stream);
 
-    FILE *f = fopen(ini_name, "w");
+    /* A new file beside it, then renamed over it: a power cut or a full disk
+     * mid-write leaves the old config whole, never a truncated one.  Beside
+     * the file a symlink points to, so the link stays; with its mode and
+     * owner, so whoever could read it still can. */
+    char real[PATH_MAX], tmp[PATH_MAX + sizeof(CFG_TMP_SUFFIX)];
+    const char *target = realpath(ini_name, real) ? real : ini_name;
+    snprintf(tmp, sizeof(tmp), "%s" CFG_TMP_SUFFIX, target);
+    struct stat st;
+    bool have_st = stat(target, &st) == 0;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, have_st ? (st.st_mode & CFG_MODE_BITS) : CFG_FILE_MODE_NEW);
+    FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
     if (!f)
     {
+        HLOGE(LOG_C, "%s: cannot write the configuration", tmp);
+        if (fd >= 0)
+            close(fd);
         free(bp);
         return false;
     }
-    fwrite(bp, sz, 1, f);
-    fclose(f);
+    if (have_st)
+    {
+        if (fchmod(fd, st.st_mode & CFG_MODE_BITS) != 0 || fchown(fd, st.st_uid, st.st_gid) != 0)
+            HLOGW(LOG_C, "%s: cannot keep the configuration's mode or owner", tmp);
+    }
+    bool ok = fwrite(bp, 1, sz, f) == sz;
+    ok = fflush(f) == 0 && ok;
+    ok = fsync(fileno(f)) == 0 && ok;
+    ok = fclose(f) == 0 && ok;
     free(bp);
-
+    if (!ok || rename(tmp, target) != 0)
+    {
+        HLOGE(LOG_C, "%s: cannot save the configuration", target);
+        unlink(tmp);
+        return false;
+    }
     return true;
 }
 

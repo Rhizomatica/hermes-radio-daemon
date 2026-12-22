@@ -366,13 +366,18 @@ void rade_voice_rx_reset(rade_voice_rx *r)
     r->status = RADE_VC_ACQUIRING;      /* until the first symbols say */
 }
 
+void rade_voice_rx_proof(rade_voice_rx *r, rade_vc_proof proof)
+{
+    r->proof = proof;
+}
+
 static void rx_status(rade_voice_rx *r)
 {
     if (r->locked && !r->hold)
         r->status = RADE_VC_DECRYPTING;
     else if (r->locked)
         r->status = RADE_VC_ACQUIRING;  /* the expected message is not there */
-    else if (!r->enc_seen && r->n_sym < RX_DECIDE)
+    else if (!r->enc_seen && (r->n_sym < RX_DECIDE || r->proof == RADE_VC_UNPROVEN))
         r->status = RADE_VC_ACQUIRING;  /* not yet known: muted */
     else if (!r->enc_seen) {
         r->status = RADE_VC_CLEAR;
@@ -541,8 +546,8 @@ static void rx_track(rade_voice_rx *r, uint32_t sym)
 }
 
 /* Is there a message whose last symbol is sym? Alone, or with up to three
- * before it, for every pattern of gray flips they can differ by. */
-static void rx_try_message(rade_voice_rx *r, uint32_t sym)
+ * before it (combine), for every pattern of gray flips they can differ by. */
+static void rx_try_message(rade_voice_rx *r, uint32_t sym, bool combine)
 {
     float v[COMBINE][CODED_BITS], acc[CODED_BITS];
     int have[COMBINE];
@@ -556,8 +561,8 @@ static void rx_try_message(rade_voice_rx *r, uint32_t sym)
     viterbi(v[0], msg);
     if (rx_accept(r, msg, sym, NULL, 0))
         return;
-    if (!voice_crypto_have_key())
-        return;                          /* nothing to unlock */
+    if (!combine || !voice_crypto_have_key())
+        return;                          /* or nothing to unlock */
 
     /* the flips between j and j-1, j-1 and j-2, j-2 and j-3: tz(j), tz(j-1),
      * tz(j-2). Among consecutive integers every other one is odd (tz 0),
@@ -598,8 +603,11 @@ static void rx_try_message(rade_voice_rx *r, uint32_t sym)
 int rade_voice_rx_symbol(rade_voice_rx *r, float z[RADE_VOICE_LATENT],
                          const float aux[RADE_VOICE_AUX], uint32_t sym)
 {
-    if (r->any && (uint32_t) (sym - r->last_sym) > GAP_RESET)
+    if (r->any && (uint32_t) (sym - r->last_sym) > GAP_RESET) {
+        const rade_vc_proof proof = r->proof;
         rade_voice_rx_reset(r);
+        r->proof = proof;
+    }
     if (r->any && sym == r->last_sym)
         return -1;                       /* the same symbol again */
     r->any = true;
@@ -661,7 +669,8 @@ int rade_voice_rx_symbol(rade_voice_rx *r, float z[RADE_VOICE_LATENT],
         r->aux_run = 0;
     }
     if (r->msgs == 0)
-        r->enc_seen = r->aux_on && (!r->clear_shown || r->aux_run >= RX_FLIP_SYMS);
+        r->enc_seen = r->proof != RADE_VC_PROVEN_CLEAR && r->aux_on &&
+                      (!r->clear_shown || r->aux_run >= RX_FLIP_SYMS);
 #ifdef RADE_VOICE_DEBUG
     if (sym % 25 == 0)
         fprintf(stderr, "rade_voice: ratio %.2f (aux %.1f data %.1f) %s\n",
@@ -671,7 +680,8 @@ int rade_voice_rx_symbol(rade_voice_rx *r, float z[RADE_VOICE_LATENT],
 
     /* Locked: follow the known messages. Else where a message ends, once
      * one has been seen, or wherever one might; not on a clear over (no aux
-     * power). */
+     * power, unless the decoder has not shown it clear: then a message alone
+     * is looked for, as combining costs a lot). */
     if (r->locked) {
         /* a message of another over (a new nonce) takes over at once */
         if (((sym - r->ref_sym) % MSG_SYMS) == 0) {
@@ -686,12 +696,14 @@ int rade_voice_rx_symbol(rade_voice_rx *r, float z[RADE_VOICE_LATENT],
         if (r->locked && ((sym - r->ref_sym - TRACK_SPAN) % MSG_SYMS) == 0)
             rx_track(r, sym);
     } else if (r->enc_seen && !r->aligned) {
-        rx_try_message(r, sym);
+        rx_try_message(r, sym, true);
+    } else if (!r->enc_seen && r->proof == RADE_VC_UNPROVEN) {
+        rx_try_message(r, sym, false);
     } else if (r->enc_seen && ((sym - r->align_sym) % MSG_SYMS) == 0) {
         /* where the messages ended; after TRACK_LOST with none there (a
          * new over, at other symbols), search everywhere again */
         const uint32_t seen = r->msgs + r->msgs_bad;
-        rx_try_message(r, sym);
+        rx_try_message(r, sym, true);
         if (r->msgs + r->msgs_bad != seen)
             r->align_miss = 0;
         else if (++r->align_miss >= TRACK_LOST && !r->locked) {

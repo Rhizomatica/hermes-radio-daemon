@@ -7,6 +7,7 @@
 #include "ale_handoff.h"
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool is_sep(char c, const char *seps)
@@ -97,21 +98,65 @@ int ale_amd_voice(const char *amd)
     return ALE_AMD_VOICE_NONE;
 }
 
+void ale_amd_without_handoff(const char *amd, char *out, size_t len)
+{
+    if (!len)
+        return;
+    size_t o = 0;
+    const char *p = amd ? amd : "";
+    while (*p)
+    {
+        while (*p == ' ')
+            p++;
+        const char *w = p;
+        while (*p && *p != ' ')
+            p++;
+        size_t n = (size_t) (p - w);
+        if (!n || word_is(w, n, ALE_TOKEN_DATA) || word_starts(w, n, ALE_TOKEN_VOICE))
+            continue;
+        if (o && o + 1 < len)
+            out[o++] = ' ';
+        for (size_t i = 0; i < n && o + 1 < len; i++)
+            out[o++] = w[i];
+    }
+    out[o] = '\0';
+}
+
+static int by_level(const void *x, const void *y)
+{
+    float a = *(const float *) x, b = *(const float *) y;
+    return (a > b) - (a < b);
+}
+
+/* A block's level against the floor, the block itself among the minute's. */
+static bool over_floor(ale_rx_activity *a, double level)
+{
+    a->level[a->next] = (float) level;
+    a->next = (a->next + 1) % ALE_RX_FLOOR_BLOCKS;
+    if (a->count < ALE_RX_FLOOR_BLOCKS)
+        a->count++;
+    float sorted[ALE_RX_FLOOR_BLOCKS];
+    memcpy(sorted, a->level, a->count * sizeof(sorted[0]));
+    qsort(sorted, a->count, sizeof(sorted[0]), by_level);
+    double floor = sorted[(size_t) ((double) (a->count - 1) * ALE_RX_FLOOR_QUANTILE)];
+    if (floor < ALE_RX_FLOOR_MIN)
+        floor = ALE_RX_FLOOR_MIN;
+    return level > floor * ALE_RX_ACTIVE_OVER_FLOOR;
+}
+
 bool ale_rx_activity_block(ale_rx_activity *a, const int16_t *pcm, size_t n)
 {
-    if (!n)
-        return false;
-    double p = 0;
+    bool active = false;
     for (size_t i = 0; i < n; i++)
-        p += (double) pcm[i] * pcm[i];
-    p /= (double) n;
-    if (a->floor <= 0 || p < a->floor)
-        a->floor = p;
-    else
-        a->floor += (p - a->floor) * ALE_RX_FLOOR_RISE;
-    if (a->floor < ALE_RX_FLOOR_MIN)
-        a->floor = ALE_RX_FLOOR_MIN;
-    return p > a->floor * ALE_RX_ACTIVE_OVER_FLOOR;
+    {
+        a->sum += (double) pcm[i] * pcm[i];
+        if (++a->samples < ALE_RX_BLOCK)
+            continue;
+        active = over_floor(a, a->sum / ALE_RX_BLOCK);
+        a->sum = 0;
+        a->samples = 0;
+    }
+    return active;
 }
 
 bool ale_handoff_is_data(bool we_asked, bool they_asked, bool peer_listed)
@@ -141,6 +186,15 @@ int ale_data_check(ale_data_session *s, const ale_data_limits *l, int64_t now_ms
     if (s->started && now_ms - quiet_since >= l->idle_timeout_ms)
         return ALE_DATA_END_IDLE;
     return ALE_DATA_GO_ON;
+}
+
+int ale_dv_next(bool wanted, bool on, bool sending, bool radio_tx)
+{
+    if (radio_tx)
+        return ALE_DV_KEEP;
+    if (wanted && !sending)
+        return on ? ALE_DV_KEEP : ALE_DV_SWITCH_ON;
+    return on ? ALE_DV_SWITCH_OFF : ALE_DV_KEEP;
 }
 
 const char *ale_data_end_reason(int action)

@@ -28,6 +28,7 @@
 /* Timer reset flag — defined by hamlib/radio_hamlib.c (used only by hamlib's
  * profile-timeout io thread; harmless when hfsignals backend is selected). */
 extern _Atomic bool timer_reset;
+extern _Atomic bool shutdown_;
 
 /* Each backend TU defines its own const radio_backend_ops; we just pick one
  * here based on the radio_backend kind from cfg. No backend-implementation
@@ -181,6 +182,13 @@ bool radio_backend_retune(radio *radio_h, uint32_t frequency, uint16_t mode)
     return ops && ops->retune && ops->retune(radio_h, frequency, mode);
 }
 
+bool radio_backend_borrow_profile(radio *radio_h, uint32_t profile, uint32_t frequency, uint16_t mode)
+{
+    const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
+    return profile < radio_h->profiles_count && ops && ops->borrow_profile
+           && ops->borrow_profile(radio_h, profile, frequency, mode);
+}
+
 static void ptt_check_ownerless(radio *radio_h);
 
 bool radio_backend_set_mode(radio *radio_h, uint16_t mode, uint32_t profile)
@@ -199,6 +207,9 @@ bool radio_backend_set_mode(radio *radio_h, uint16_t mode, uint32_t profile)
 static pthread_mutex_t ptt_lock = PTHREAD_MUTEX_INITIALIZER;
 static ptt_source ptt_owner_src = PTT_SRC_NONE;
 static long ptt_owner_id = 0;
+/* Key-ups from receive (ptt_apply), under ptt_lock: the transmit watchdog
+ * restarts its count at each, however short the receive between them. */
+static uint32_t ptt_keyups = 0;
 
 static const char *ptt_source_name(ptt_source src)
 {
@@ -229,13 +240,60 @@ static int64_t mono_ms(void)
     return (int64_t) t.tv_sec * MS_PER_S + t.tv_nsec / NS_PER_MS;
 }
 
+/* The last over by anyone but ALE not ended by its client yet (under
+ * ptt_lock): ALE may take the radio back before its PTT off arrives. */
+static ptt_source other_src = PTT_SRC_NONE;
+static long other_id;
+static bool ale_keyed;          /* ALE's over is the one on */
+
+/* A PTT off while ALE has the radio to itself. True when it is only the end
+ * of that client's own over, begun before ALE took the radio back, or a
+ * modem's, which nobody's hand is on: ALE goes on, and only that client's
+ * over is unkeyed. Anyone else's is the unconditional kill. */
+static bool ends_only_its_own(ptt_source src, long id)
+{
+    bool own = false;
+
+    pthread_mutex_lock(&ptt_lock);
+    if (src == other_src && id == other_id)
+    {
+        own = true;
+        other_src = PTT_SRC_NONE;
+        other_id = 0;
+    }
+    pthread_mutex_unlock(&ptt_lock);
+    return own || src == PTT_SRC_MODEM;
+}
+
 /* Under ptt_lock, with the owner already updated: keying records its owner
  * first, unkeying clears it first. */
 static void ptt_apply(radio *radio_h, bool txrx_state)
 {
+    /* read before the backend lookup, whose NULL check would make GCC
+     * take radio_h for possibly NULL here (-Wstringop-overflow) */
+    if (txrx_state == IN_TX && radio_h->txrx_state == IN_RX)
+        ptt_keyups++;
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
     if (ops && ops->set_txrx_state)
         ops->set_txrx_state(radio_h, txrx_state);
+    if (txrx_state == IN_TX)
+    {
+        ale_keyed = is_ale(ptt_owner_src, ptt_owner_id);
+        if (!ale_keyed && ptt_owner_src != PTT_SRC_INTERNAL)
+        {
+            other_src = ptt_owner_src;
+            other_id = ptt_owner_id;
+        }
+    }
+    else
+    {
+        if (!ale_keyed)
+        {
+            other_src = PTT_SRC_NONE;       /* that over has ended */
+            other_id = 0;
+        }
+        ale_keyed = false;
+    }
     /* radio:ptt_other_*, for ALE's data hand-off */
     if (txrx_state == IN_TX ? !is_ale(ptt_owner_src, ptt_owner_id)
                             : atomic_load(&radio_h->ptt_other_keyed))
@@ -256,7 +314,14 @@ void radio_backend_set_ptt(radio *radio_h, bool txrx_state,
             return;
         }
         if (txrx_state == IN_RX && radio_h->owner == RADIO_OWNER_ALE_FULL)
+        {
+            if (ends_only_its_own(src, id))
+            {
+                radio_backend_end_ptt(radio_h, src, id);
+                return;
+            }
             atomic_store(&radio_h->ale_stop_asked, true);   /* the unconditional kill */
+        }
     }
     pthread_mutex_lock(&ptt_lock);
     if (txrx_state == IN_TX)
@@ -408,6 +473,80 @@ void radio_backend_set_txrx_state(radio *radio_h, bool txrx_state)
     radio_backend_set_ptt(radio_h, txrx_state, PTT_SRC_INTERNAL, 0);
 }
 
+/* ── transmit timeout ─────────────────────────────────────────────────
+ * One transmission may last tx_timeout_s at most, whoever keyed it: a
+ * websocket or API client, CAT, rigctld, a modem, ALE, or the rig's own
+ * front panel.  The watchdog follows txrx_state, so it sees every one of
+ * them, and counts from the key-up (ptt_keyups), so a client that re-sends
+ * PTT on while keyed does not restart it.  AM and DRM broadcasts are
+ * exempt: they stay keyed until someone unkeys them (ptt_survives_holder);
+ * so is a TX calibration, which has its own limit. */
+
+static int64_t tx_watch_since_ms = 0;   /* this transmission's start; 0 in receive */
+static uint32_t tx_watch_keyups = 0;
+
+void radio_backend_tx_watchdog(radio *radio_h, int64_t now)
+{
+    pthread_mutex_lock(&ptt_lock);
+    if (radio_h->txrx_state != IN_TX)
+    {
+        tx_watch_since_ms = 0;
+    }
+    else if (tx_watch_since_ms == 0 || tx_watch_keyups != ptt_keyups)
+    {
+        tx_watch_since_ms = now;
+        tx_watch_keyups = ptt_keyups;
+        atomic_store(&radio_h->tx_timed_out, false);
+    }
+    else
+    {
+        uint32_t limit_s = radio_h->tx_timeout_s;
+        if (limit_s != 0 && !ptt_survives_holder(radio_h) &&
+            ptt_owner_src != PTT_SRC_TXCAL &&
+            now - tx_watch_since_ms >= (int64_t) limit_s * MS_PER_S)
+        {
+            HLOGW(LOG_C, "PTT OFF: transmit timeout, keyed for %u s by %s %ld",
+                  limit_s, ptt_source_name(ptt_owner_src), ptt_owner_id);
+            ptt_owner_src = PTT_SRC_NONE;
+            ptt_owner_id = 0;
+            ptt_apply(radio_h, IN_RX);
+            atomic_store(&radio_h->tx_timed_out, true);
+            tx_watch_since_ms = 0;
+        }
+    }
+    pthread_mutex_unlock(&ptt_lock);
+}
+
+void *radio_backend_tx_watchdog_thread(void *radio_h_v)
+{
+    radio *radio_h = (radio *) radio_h_v;
+    const struct timespec tick = {
+        .tv_sec = TX_WATCHDOG_TICK_MS / MS_PER_S,
+        .tv_nsec = (TX_WATCHDOG_TICK_MS % MS_PER_S) * NS_PER_MS,
+    };
+
+    while (!shutdown_)
+    {
+        radio_backend_tx_watchdog(radio_h, mono_ms());
+        nanosleep(&tick, NULL);
+    }
+    return NULL;
+}
+
+void radio_backend_set_tx_timeout(radio *radio_h, uint32_t seconds)
+{
+    if (seconds == radio_h->tx_timeout_s)
+        return;
+    radio_h->tx_timeout_s = seconds;
+
+    char val[16];
+    snprintf(val, sizeof(val), "%u", seconds);
+    if (cfg_set(radio_h, radio_h->cfg_radio, "main:tx_timeout", val) != 0)
+        HLOGE(LOG_C, "tx_timeout: cannot save it to the configuration");
+    radio_h->cfg_radio_dirty = true;
+    HLOGI(LOG_C, "transmit timeout: %u s%s", seconds, seconds ? "" : " (none)");
+}
+
 void radio_backend_set_bfo(radio *radio_h, uint32_t frequency)
 {
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
@@ -462,7 +601,10 @@ static void set_dstar_digital_voice(radio *radio_h, bool digital_voice, uint32_t
 
     /* a RADEv2 flag still set would run both codecs */
     if (p->digital_voice && ops && ops->set_digital_voice)
+    {
         ops->set_digital_voice(radio_h, false, profile);
+        cfg_save_profile_u32(radio_h, profile, "digital_voice", 0);
+    }
 
     snprintf(key, sizeof(key), "profile%u:dv_restore_mode", profile);
     if (digital_voice && p->mode != MODE_DSTAR)
@@ -480,6 +622,17 @@ static void set_dstar_digital_voice(radio *radio_h, bool digital_voice, uint32_t
     }
 }
 
+/* Switching codec mid-over would cut it without its end: a D-STAR over
+ * left without its EOT starts the next one with stale TX state (no
+ * preamble or header), and RADEv2 would start mid-transmission. */
+static bool digital_voice_may_change(const radio *radio_h)
+{
+    if (radio_h->txrx_state != IN_TX)
+        return true;
+    HLOGE(LOG_C, "set_digital_voice: refused while transmitting");
+    return false;
+}
+
 bool radio_backend_set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile)
 {
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
@@ -490,18 +643,44 @@ bool radio_backend_set_digital_voice(radio *radio_h, bool digital_voice, uint32_
     if (radio_backend_get_digital_voice(radio_h, profile) == digital_voice)
         return true;
 
-    /* Switching codec mid-over would cut it without its end: a D-STAR over
-     * left without its EOT starts the next one with stale TX state (no
-     * preamble or header), and RADEv2 would start mid-transmission. */
-    if (radio_h->txrx_state == IN_TX)
-    {
-        HLOGE(LOG_C, "set_digital_voice: refused while transmitting");
+    if (!digital_voice_may_change(radio_h))
         return false;
-    }
 
     if (radio_h->digital_voice_codec == DV_CODEC_DSTAR)
     {
         set_dstar_digital_voice(radio_h, digital_voice, profile);
+        return true;
+    }
+
+    if (ops && ops->set_digital_voice)
+    {
+        ops->set_digital_voice(radio_h, digital_voice, profile);
+        cfg_save_profile_u32(radio_h, profile, "digital_voice", digital_voice);
+    }
+    return true;
+}
+
+bool radio_backend_borrow_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile)
+{
+    const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
+
+    if (!radio_h || profile >= radio_h->profiles_count)
+        return false;
+
+    if (radio_backend_get_digital_voice(radio_h, profile) == digital_voice)
+        return true;
+
+    if (!digital_voice_may_change(radio_h))
+        return false;
+
+    if (radio_h->digital_voice_codec == DV_CODEC_DSTAR)
+    {
+        radio_profile *p = &radio_h->profiles[profile];
+        if (digital_voice)
+            return false;
+        if (profile == radio_h->profile_active_idx)
+            return radio_backend_retune(radio_h, p->freq, p->dv_restore_mode);
+        p->mode = p->dv_restore_mode;
         return true;
     }
 

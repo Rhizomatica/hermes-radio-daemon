@@ -175,6 +175,7 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
     radio radio_h;
     pthread_t cfg_tid = 0;
     pthread_t io_tid = 0;
+    pthread_t tx_watchdog_tid = 0;
     pthread_t shm_tid = 0;
     pthread_t capture_tid = 0;
     pthread_t playback_tid = 0;
@@ -182,6 +183,7 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
     bool cfg_started = false;
     bool backend_started = false;
     bool io_started = false;
+    bool tx_watchdog_started = false;
     bool media_started = false;
     bool shm_audio_started = false;
     bool loop_audio_started = false;
@@ -250,6 +252,14 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
         goto fail;
     }
     io_started = true;
+
+    if (pthread_create(&tx_watchdog_tid, NULL, radio_backend_tx_watchdog_thread, &radio_h) != 0)
+    {
+        HLOGE(LOG_C, "cannot start the transmit timeout's thread: %s", strerror(errno));
+        shutdown_ = true;
+        goto fail;
+    }
+    tx_watchdog_started = true;
 
     if (!radio_media_init(&radio_h, &capture_tid, &playback_tid))
     {
@@ -366,6 +376,8 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
 
     pthread_join(io_tid, NULL);
     io_started = false;
+    pthread_join(tx_watchdog_tid, NULL);
+    tx_watchdog_started = false;
 
     js8_worker_shutdown();
     pskreporter_shutdown();    /* before the GPS: it reads the fix */
@@ -410,6 +422,8 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
 fail:
     if (io_started)
         pthread_join(io_tid, NULL);
+    if (tx_watchdog_started)
+        pthread_join(tx_watchdog_tid, NULL);
     js8_worker_shutdown();
     pskreporter_shutdown();    /* before the GPS: it reads the fix */
     gps_shutdown();

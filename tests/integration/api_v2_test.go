@@ -372,7 +372,7 @@ func TestAPIv2RadioSettings(t *testing.T) {
 	token := setupAPI(t, d)
 	base := apiBase(d)
 	r := callAuth(t, "GET", base+"/radio/settings", "", token)
-	if r.status != 200 || r.body["bfo_hz"] != nil || r.body["tx_timeout_s"] != nil || r.body["step_hz"] == nil {
+	if r.status != 200 || r.body["bfo_hz"] != nil || r.body["tx_timeout_s"] != 300.0 || r.body["step_hz"] == nil {
 		t.Fatalf("GET /radio/settings = %d %s", r.status, r.raw)
 	}
 	r = callAuth(t, "PATCH", base+"/radio/settings", `{"step_hz":500,"swr_limit":3.2,"default_profile_fallback_s":120}`, token)
@@ -384,6 +384,16 @@ func TestAPIv2RadioSettings(t *testing.T) {
 	}
 	if r = callAuth(t, "PATCH", base+"/radio/settings", `{"bfo_hz":40035000}`, token); r.status != 422 {
 		t.Errorf("BFO on a Hamlib radio = %d %s", r.status, r.raw)
+	}
+	// the transmit timeout: 0 (none) or at least 10 s
+	if r = callAuth(t, "PATCH", base+"/radio/settings", `{"tx_timeout_s":120}`, token); r.status != 200 || r.body["tx_timeout_s"] != 120.0 {
+		t.Errorf("PATCH tx_timeout_s = %d %s", r.status, r.raw)
+	}
+	if r = callAuth(t, "GET", base+"/radio/settings", "", token); r.body["tx_timeout_s"] != 120.0 {
+		t.Errorf("tx_timeout_s read back = %s", r.raw)
+	}
+	if r = callAuth(t, "PATCH", base+"/radio/settings", `{"tx_timeout_s":5}`, token); r.status != 422 {
+		t.Errorf("tx_timeout_s 5 = %d %s", r.status, r.raw)
 	}
 }
 

@@ -115,6 +115,37 @@
 #define ALE_DATA_TIMEOUT_S_MIN           10
 #define ALE_DATA_TIMEOUT_S_MAX           3600
 
+/* 4G ALE (WALE, modem/wale_link.h).  ale:generation, the calls this
+ * station places: 2g (PC-ALE) or 4g (WALE, to stations in the address
+ * table); calls of both are answered whatever it says. */
+#define ALE_GENERATION_2G 2
+#define ALE_GENERATION_4G 4
+/* ale:wale_address_file: the network's WALE addresses, one "CALLSIGN
+ * number" a line (modem/wale_pdu.h); this station's is ale:self_address's */
+#define ALE_WALE_ADDRESS_FILE_DEFAULT "/etc/hermes/wale-addresses"
+/* ale:wale_waveform, our calls' and soundings': deep or fast (answers go in
+ * the call's) */
+#define ALE_WALE_DEEP 0
+#define ALE_WALE_FAST 1
+/* A call or a sounding whose waveform the operator does not give: the one
+ * ale:wale_waveform says */
+#define ALE_WALE_CONFIGURED (-1)
+/* ale:wale_response_ms: how long a call waits for its confirm.  Table
+ * G-II's t_response is 2 s, 0.3 s more than T_confirm and a Deep LSU_Conf
+ * take on the air; a radio's key-up, the TX tail and the receiver's decoding
+ * take more than that, so 2 s more. */
+#define ALE_WALE_RESPONSE_MS_DEFAULT 4000
+#define ALE_WALE_RESPONSE_MS_MIN     1000
+#define ALE_WALE_RESPONSE_MS_MAX     30000
+/* ale:wale_tune_ms: t_tune, the network's longest time from a radio's last
+ * transmitted sample to its hearing the channel again; a station answers a
+ * call this plus T_handshake (100 ms) after it.  Table G-II's 40 ms is a
+ * synthesiser's; a radio keyed over CAT drains its audio and unkeys far
+ * later (an IC-7100 over Hamlib missed every 140 ms confirm on the bench).
+ * The same on every station of a network. */
+#define ALE_WALE_TUNE_MS_DEFAULT     300
+#define ALE_WALE_TUNE_MS_MAX         2000
+
 /* each K: words combined, 2 to 16 (12.5 s of a 32-word call holds 32) */
 #define ALE_COMBINE_K_MIN    2
 #define ALE_COMBINE_K_MAX    16
@@ -188,6 +219,16 @@
 /* TX/RX states */
 #define IN_RX 0
 #define IN_TX 1
+
+/* The transmit timeout (main:tx_timeout, seconds; 0: none).  Five minutes
+ * is longer than any over the station sends on its own (a Mercury frame, an
+ * ALE call, an FT8 slot, a CW message) and than most voice overs, and short
+ * enough to stop a key that got stuck.  Below the minimum a setting would
+ * cut ordinary overs, so it is raised to it. */
+#define TX_TIMEOUT_DEFAULT_S     300
+#define TX_TIMEOUT_MIN_S         10
+/* How often radio_backend_tx_watchdog runs: the timeout is this late at most. */
+#define TX_WATCHDOG_TICK_MS      250
 
 /* Encoder rotation speed (sbitx hardware only) */
 #define ENC_FAST 1
@@ -414,6 +455,16 @@ static inline bool radio_profile_denoised(const radio_profile *p)
            (m == MODE_USB || m == MODE_LSB || m == MODE_AM || m == MODE_FM || m == MODE_CW);
 }
 
+#define RADIO_NO_PROFILE UINT32_MAX
+
+/* Whether the profile is for data (a modem: Mercury, ALE's signals) and not
+ * for voice. Where a voice profile's speech comes from, the microphone or
+ * RTP, does not change what it is. */
+static inline bool radio_profile_is_data(const radio_profile *p)
+{
+    return p->operating_mode == OPERATING_MODE_FULL_LOOPBACK;
+}
+
 /* Whether radiod makes the profile's whole transmission itself: FT8, CW and
  * RTTY are typed text, sent as tones into tx_audio_ring. Audio from outside
  * (the ALSA loopback) must stay out of that ring then, or it interleaves
@@ -500,6 +551,11 @@ typedef struct {
     /* ── shared status ───────────────────────────────────────────── */
     _Atomic bool     txrx_state;              /* IN_RX or IN_TX */
     _Atomic uint32_t reflected_threshold;     /* vswr * 10 */
+    /* The transmit timeout (main:tx_timeout): the longest single
+     * transmission in seconds, 0 for none.  radio_backend_tx_watchdog unkeys
+     * a longer one and sets tx_timed_out, which the next key-up clears. */
+    _Atomic uint32_t tx_timeout_s;
+    _Atomic bool     tx_timed_out;
     _Atomic bool     swr_protection_enabled;
     _Atomic bool     tone_generation;
 
@@ -595,6 +651,15 @@ typedef struct {
      * in-process on modem_audio, with main:mercury_config as its mercury.ini
      * and main:mercury_args as extra command-line options. */
     _Atomic bool enable_mercury;
+#define MERCURY_ENABLE_DEFAULT false
+/* The mercury.ini every HERMES Mercury reads, linked in or as its own
+ * process (the installer's modem.service passes the same -C): named, so a
+ * stray mercury.ini in a working directory cannot take its place. */
+#define MERCURY_CONFIG_DEFAULT "/etc/mercury/mercury.ini"
+/* No extra options: Mercury in radiod logs at main:log_level, which keeps
+ * its timing lines by default (RADIOD_LOG_LEVEL_DEFAULT). */
+#define MERCURY_ARGS_DEFAULT ""
+
     /* The ALE 2G receiver (modem/ale_link.c): ale:enable_ale listens on
      * modem_audio; ale:stock_receiver runs PC-ALE's per-word receiver,
      * ale:combine the combining one at each K listed (ALE_COMBINE_MAX). */
@@ -634,6 +699,13 @@ typedef struct {
     uint32_t ale_voice_idle_timeout_s;
     bool     ale_sounding_twas;  /* ale:sounding = twas: automatic soundings are TWAS */
     uint32_t ale_tx_tail_ms;
+    /* 4G ALE: ale:generation, ale:wale_address_file, ale:wale_waveform,
+     * ale:wale_response_ms, ale:wale_tune_ms (ALE_GENERATION_*, ALE_WALE_*) */
+    uint8_t  ale_generation;
+    char     ale_wale_address_file[ALE_PATH_MAX];
+    uint8_t  ale_wale_waveform;
+    uint32_t ale_wale_response_ms;
+    uint32_t ale_wale_tune_ms;
     /* The /api/v2 REST API and the hermes.v1 websocket (api,
      * Go), on the websocket_url listener.  With sessions they answer any
      * authenticated client; without them loopback only. */
@@ -710,6 +782,11 @@ typedef struct {
      * ("" for none), main:log_jsonl for the file's format and main:log_utc
      * for UTC timestamps. */
     char log_level[16];
+/* timing: info and above, and the timing lines under info, which radiod
+ * itself does not write; Mercury in radiod does, its transfer summaries
+ * ("[TMG] [arq-timing] disconnect reason=... tx_bytes=... rx_bytes=...")
+ * that judge every on-air transfer. */
+#define RADIOD_LOG_LEVEL_DEFAULT "timing"
     char log_component_levels[256];
     char log_file[256];
     bool log_jsonl;
@@ -899,5 +976,27 @@ void digi_tx_queue_destroy(digi_tx_queue *q);
 bool digi_tx_queue_push(digi_tx_queue *q, const char *text);
 bool digi_tx_queue_pop(digi_tx_queue *q, char *out, size_t out_len);
 bool digi_tx_queue_pending(digi_tx_queue *q);   /* true if any text is queued */
+
+/* Whether a modem may transmit on the active profile. On the sBitx, only on
+ * a data profile. A Hamlib rig's profile may have no operating_mode set,
+ * which reads as voice, and a modem works on it: allowed there. */
+static inline bool radio_modem_may_transmit(const radio *r)
+{
+    const uint32_t active = r->profile_active_idx;
+    return r->backend_kind != RADIO_BACKEND_HFSIGNALS || active >= r->profiles_count
+           || radio_profile_is_data(&r->profiles[active]);
+}
+
+/* The profile ALE's signals go out on: the active one, or on an sBitx's
+ * voice profile the first data profile; RADIO_NO_PROFILE if it has none. */
+static inline uint32_t radio_ale_profile(const radio *r)
+{
+    if (radio_modem_may_transmit(r))
+        return r->profile_active_idx;
+    for (uint32_t k = 0; k < r->profiles_count; k++)
+        if (radio_profile_is_data(&r->profiles[k]))
+            return k;
+    return RADIO_NO_PROFILE;
+}
 
 #endif /* RADIO_H_ */
