@@ -754,11 +754,15 @@ static bool daemon_audio_bridge_enabled(radio *radio_h)
 {
     /* The daemon-owned codec capture/playback threads back the websocket
      * audio bridge (enable_audio_bridge) and the modems: SHM, the snd-aloop
-     * loopback, RTP and mercury linked in. Any one consumer brings the
-     * codec up. */
-    if (!radio_h->enable_audio_bridge && !radio_h->enable_shm_audio &&
-        !radio_h->enable_loop_audio && !radio_h->enable_rtp_audio &&
-        !radio_h->enable_mercury)
+     * loopback, RTP and the in-process modems. A listen-only ALE
+     * station needs capture even with every other consumer off. */
+    bool needed = radio_h->enable_audio_bridge || radio_h->enable_shm_audio ||
+                  radio_h->enable_loop_audio || radio_h->enable_rtp_audio ||
+                  radio_h->enable_mercury;
+#ifdef HAVE_ALE
+    needed = needed || radio_h->enable_ale;
+#endif
+    if (!needed)
         return false;
 
     if (!radio_pipeline_has_capability(radio_h, RADIO_PIPELINE_CAP_DAEMON_AUDIO_BRIDGE))
