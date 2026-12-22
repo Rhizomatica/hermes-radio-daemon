@@ -36,7 +36,8 @@ transmit, and that includes ordinary Mercury calls (mail and files) that don't g
 
 ### With hermes-installer
 
-Put these in the station file and run the installer. Its `docs/station-files.md` describes each one.
+Check that your installer's `docs/station-files.md` lists the ALE settings below. If it does,
+put them in the station file and run the installer. Otherwise follow the manual steps.
 
 ```sh
 RADIOD_API_V2="true"        # the ALE page needs it
@@ -75,11 +76,16 @@ The network's addresses and channels are in `conf/ale/<network>.addresses` and
    AB1CDE7  7
    ```
 
-4. In `/etc/hermes/user.ini`, set the frequency, `mode = "USB"` and the power of the profile in use. For 4G, set
+4. In `/etc/hermes/user.ini`, set the frequency, `mode = "USB"` and the power of the profile in use.
+   On an sBitx, keep at least one data profile with `operating_mode = 1`. ALE uses the active data
+   profile or borrows the first one for signalling when you start on a voice profile. For 4G, set
    `bpf_high = "3500"` too: the signal is wider than the usual 3100 Hz filter, which costs it about 2 dB.
 5. Start them again: `sudo systemctl start radiod`, then `sudo systemctl start modem`.
 
-Check that it started: `journalctl -u radiod | grep '\[ale\]'` shows `listening as AB1CDE4`.
+Run `journalctl -u radiod -b` and look for `listening as AB1CDE4`. On Hamlib, also check
+the `[media]` capture and playback lines for the correct codec and rates. Check for device
+open errors. If an older daemon reports Listen without starting audio, set
+`enable_audio_bridge = 1` under `[main]` and restart. The sBitx uses its own audio path.
 
 ## 3. The ALE page
 
@@ -186,14 +192,19 @@ station scanning.
 | "no response" | Check that the other station is in Listen or Scan, on the same frequency and in USB. Ask it to press **Sound** and see if you hear it. Then check power and SWR. |
 | Mail stopped going out | The station is in Listen or Scan, and ALE has the radio. Press **Monitor**. |
 | The frequency can't be changed | The same: press **Monitor**. |
-| ALE went back to Monitor by itself | Another program released PTT, which stops ALE. Press **Listen** again. |
+| ALE went back to Monitor by itself | Check for an unconditional PTT off request while ALE owned the radio. A client releasing only its own transmission does not stop ALE. Press **Listen** again. |
 
 `journalctl -u radiod | grep '\[ale\]'` has the details, with the signal strength of each 4G call.
 
 ## 10. What has been tested
 
-Calls, answers, messages, voice and Mercury transfers over ALE have been tested between sBitx radios and
-an IC-7100, all on **dummy loads**. The times and levels above come from those tests and from simulation. Links
-between stations on real antennas have not been tested yet.
+Bench tests with sBitx radios and an IC-7100 on dummy loads covered calls, answers,
+messages, voice and Mercury transfers. The timings and signal levels above come from
+the bench and simulation.
+
+On 19 December 2026, stations on antennas established 17 of 19 Deep links and 8 of 30
+Fast links. Conditions varied during the trial, so these counts cannot predict the success
+rate on another path. A later data test delivered a verified 519-byte UUCP file and returned
+control to ALE.
 
 Details: [ALE-DESIGN.md](ALE-DESIGN.md) for 2G, [WALE-PLAN.md](WALE-PLAN.md) for 4G.
