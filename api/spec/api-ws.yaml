@@ -671,7 +671,7 @@ components:
         mode: { $ref: "api-rest.yaml#/components/schemas/Mode" }
         power: { type: integer, minimum: 0, maximum: 100 }
         volume: { type: integer, minimum: 0, maximum: 100 }
-        filter_width_hz: { type: integer }
+        filter_width_hz: { type: [integer, "null"] }
         digital_voice: { type: boolean }
         noise_reduction: { type: boolean }
     SelectProfileArgs:
