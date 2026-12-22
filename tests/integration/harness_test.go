@@ -111,9 +111,10 @@ func freePorts(t *testing.T, n int) []int {
 	return ports
 }
 
-// freePortPair returns a port p with p and p+1 both free (mercury's TNC
-// control and data ports).
-func freePortPair(t *testing.T) int {
+// mercuryPorts reserves the TNC pair while choosing distinct ports for
+// broadcast, WebSocket and rigctl. Otherwise rigctl can claim the TNC
+// port and even satisfy the test's wait for Mercury to come up.
+func mercuryPorts(t *testing.T) (ctl, broadcast, ws, rig int) {
 	t.Helper()
 	for i := 0; i < 50; i++ {
 		l1, err := net.Listen("tcp", "0.0.0.0:0")
@@ -122,14 +123,17 @@ func freePortPair(t *testing.T) int {
 		}
 		p := l1.Addr().(*net.TCPAddr).Port
 		l2, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", p+1))
-		l1.Close()
-		if err == nil {
-			l2.Close()
-			return p
+		if err != nil {
+			l1.Close()
+			continue
 		}
+		defer l1.Close()
+		defer l2.Close()
+		ports := freePorts(t, 3)
+		return p, ports[0], ports[1], ports[2]
 	}
 	t.Fatal("no two adjacent free ports")
-	return 0
+	return 0, 0, 0, 0
 }
 
 // Daemon is one running radio_daemon.
@@ -148,6 +152,8 @@ type Daemon struct {
 
 // daemonOpts adjusts a daemon before it starts.
 type daemonOpts struct {
+	// When running Mercury, choose all five ports together.
+	wsPort, rigPort int
 	// Extra [main] lines for core.ini, e.g. "enable_mercury = 1".
 	core []string
 	// The profile 0 frequency user.ini starts with.
@@ -197,8 +203,11 @@ enable_ptt = 1
 func startDaemon(t *testing.T, o daemonOpts) *Daemon {
 	t.Helper()
 	dir := t.TempDir()
-	ports := freePorts(t, 2)
-	wsPort, rigPort := ports[0], ports[1]
+	wsPort, rigPort := o.wsPort, o.rigPort
+	if wsPort == 0 {
+		ports := freePorts(t, 2)
+		wsPort, rigPort = ports[0], ports[1]
+	}
 	if o.freq == 0 {
 		o.freq = 7100000
 	}

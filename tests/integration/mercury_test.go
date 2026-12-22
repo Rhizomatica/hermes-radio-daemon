@@ -31,10 +31,8 @@ func startMercuryDaemonOpts(t *testing.T, o daemonOpts) (*Daemon, string) {
 	if !hasMercury(t) {
 		t.Skip("radio_daemon was built without mercury (vendor/mercury not checked out)")
 	}
-	ctl, bcast := freePortPair(t), freePort(t) // ctl+1 is the TNC data port
-	for bcast == ctl || bcast == ctl+1 {
-		bcast = freePort(t)
-	}
+	ctl, bcast, ws, rig := mercuryPorts(t)
+	o.wsPort, o.rigPort = ws, rig
 	dir := t.TempDir()
 	ini := filepath.Join(dir, "mercury.ini")
 	writeFile(t, ini, fmt.Sprintf(`[main]
