@@ -190,6 +190,21 @@ static void test_end_within_drains_then_cuts(void)
     TEST_ASSERT_FALSE(modem_audio_tx_ending());
 }
 
+/* An over ends once its digital voice has played too, not only its speech. */
+static void test_end_waits_for_the_encoded_voice(void)
+{
+    audio_ring_buffer *const rings[] = { &r.tx_radae_ring, &r.tx_dstar_ring };
+    for (size_t i = 0; i < sizeof(rings) / sizeof(rings[0]); i++)
+    {
+        TEST_ASSERT_TRUE(modem_audio_tx_begin(4242));
+        rings[i]->count = QUEUED_SAMPLES;
+        modem_audio_tx_end();
+        TEST_ASSERT_TRUE_MESSAGE(modem_audio_tx_poll(), "unkeyed with voice still to play");
+        rings[i]->count = 0;
+        TEST_ASSERT_FALSE_MESSAGE(modem_audio_tx_poll(), "still keyed with nothing left");
+    }
+}
+
 /* The playout counter: what has left modem_audio for the radio. */
 static void test_tx_played_counts_what_left(void)
 {
@@ -207,6 +222,30 @@ static void test_tx_played_counts_what_left(void)
     modem_audio_tx_unkey("test");
 }
 
+/* The sBitx's audio loop takes what is queued; when it does not, the over is
+ * stalled. */
+#define STALL_TEST_MS     100
+#define STALL_WAIT_US     150000
+#define STALL_POP_SAMPLES 512     /* at 48 kHz: one block of the sBitx's loop */
+static void test_tx_stalled_when_nothing_leaves(void)
+{
+    int16_t pcm[MODEM_AUDIO_FRAME] = { 0 };
+    static int16_t out[STALL_POP_SAMPLES];
+    r.backend_kind = RADIO_BACKEND_HFSIGNALS;
+    TEST_ASSERT_FALSE(modem_audio_tx_stalled(0));       /* not keyed */
+    TEST_ASSERT_TRUE(modem_audio_tx_begin(5));
+    for (int i = 0; i < 10; i++)
+        modem_audio_tx_feed(pcm, MODEM_AUDIO_FRAME);
+    TEST_ASSERT_FALSE(modem_audio_tx_stalled(STALL_TEST_MS));
+    usleep(STALL_WAIT_US);
+    TEST_ASSERT_TRUE(modem_audio_tx_stalled(STALL_TEST_MS));
+    TEST_ASSERT_EQUAL_size_t(STALL_POP_SAMPLES, modem_audio_pop_tx(out, STALL_POP_SAMPLES));
+    TEST_ASSERT_FALSE(modem_audio_tx_stalled(STALL_TEST_MS));
+    modem_audio_tx_unkey("test");
+    TEST_ASSERT_FALSE(modem_audio_tx_stalled(0));
+    r.backend_kind = RADIO_BACKEND_HAMLIB;
+}
+
 /* ALE owns the radio: another modem may not key. */
 static void test_no_keying_while_ale_owns_the_radio(void)
 {
@@ -221,6 +260,8 @@ int main(void)
     r.backend_kind = RADIO_BACKEND_HAMLIB;
     r.audio_sample_rate = 48000;
     pthread_mutex_init(&r.tx_audio_ring.mutex, NULL);
+    pthread_mutex_init(&r.tx_radae_ring.mutex, NULL);
+    pthread_mutex_init(&r.tx_dstar_ring.mutex, NULL);
 
     UNITY_BEGIN();
     RUN_TEST(test_rx_ignored_while_stopped);
@@ -230,7 +271,9 @@ int main(void)
     RUN_TEST(test_immediate_unkey);
     RUN_TEST(test_shutdown_unkeys);
     RUN_TEST(test_end_within_drains_then_cuts);
+    RUN_TEST(test_end_waits_for_the_encoded_voice);
     RUN_TEST(test_tx_played_counts_what_left);
+    RUN_TEST(test_tx_stalled_when_nothing_leaves);
     RUN_TEST(test_no_keying_while_ale_owns_the_radio);
     return UNITY_END();
 }

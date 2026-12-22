@@ -110,6 +110,40 @@ static void test_ale_owner_refuses_others(void)
     TEST_ASSERT_TRUE(atomic_load(&radio_h.ale_stop_asked));
 }
 
+/* A client's over still on when ALE takes the radio back: its PTT off ends
+ * that over, or nothing once ALE keyed, and ALE goes on. */
+static void test_late_ptt_off_does_not_stop_ale(void)
+{
+    radio_h.owner = RADIO_OWNER_ALE_CHANNEL;
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_SHM, 42);
+    radio_h.owner = RADIO_OWNER_ALE_FULL;
+    radio_backend_set_ptt(&radio_h, IN_RX, PTT_SRC_SHM, 42);
+    TEST_ASSERT_EQUAL_INT(IN_RX, radio_h.txrx_state);
+    TEST_ASSERT_FALSE(atomic_load(&radio_h.ale_stop_asked));
+
+    radio_h.owner = RADIO_OWNER_ALE_CHANNEL;
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_SHM, 42);
+    radio_h.owner = RADIO_OWNER_ALE_FULL;
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_MODEM, ALE_LINK_PTT_ID);
+    radio_backend_set_ptt(&radio_h, IN_RX, PTT_SRC_SHM, 42);
+    TEST_ASSERT_EQUAL_INT(IN_TX, radio_h.txrx_state);       /* ALE's own over goes on */
+    TEST_ASSERT_FALSE(atomic_load(&radio_h.ale_stop_asked));
+    radio_backend_set_ptt(&radio_h, IN_RX, PTT_SRC_MODEM, MERCURY_PTT_ID_FOR_TEST);
+    TEST_ASSERT_EQUAL_INT(IN_TX, radio_h.txrx_state);
+    TEST_ASSERT_FALSE(atomic_load(&radio_h.ale_stop_asked));
+
+    /* an over that ended in the usual way leaves nothing behind */
+    radio_backend_set_ptt(&radio_h, IN_RX, PTT_SRC_INTERNAL, 0);
+    radio_h.owner = RADIO_OWNER_ALE_CHANNEL;
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_SHM, 42);
+    radio_backend_end_ptt(&radio_h, PTT_SRC_SHM, 42);
+    radio_h.owner = RADIO_OWNER_ALE_FULL;
+    radio_backend_set_ptt(&radio_h, IN_TX, PTT_SRC_MODEM, ALE_LINK_PTT_ID);
+    radio_backend_set_ptt(&radio_h, IN_RX, PTT_SRC_SHM, 42);    /* no over of its own now: the kill */
+    TEST_ASSERT_EQUAL_INT(IN_RX, radio_h.txrx_state);
+    TEST_ASSERT_TRUE(atomic_load(&radio_h.ale_stop_asked));
+}
+
 /* A voice hand-off: others may key on ALE's channel, still not tune. */
 static void test_ale_channel_owner_frees_ptt_only(void)
 {
@@ -299,6 +333,7 @@ int main(void)
     RUN_TEST(test_disconnect_releases_the_claim);
     RUN_TEST(test_holds_only_while_keyed);
     RUN_TEST(test_ale_owner_refuses_others);
+    RUN_TEST(test_late_ptt_off_does_not_stop_ale);
     RUN_TEST(test_ale_channel_owner_frees_ptt_only);
     RUN_TEST(test_keying_by_others_is_recorded);
     RUN_TEST(test_tx_timeout_cuts_a_long_transmission);

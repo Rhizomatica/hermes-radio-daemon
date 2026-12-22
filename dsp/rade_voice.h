@@ -108,6 +108,14 @@ bool rade_voice_tx_begin(rade_voice_tx *t, bool encrypt, float aux_amp);
 /* One frame from the TX latent hook: scramble z, write the aux symbols. */
 void rade_voice_tx_frame(rade_voice_tx *t, float z[RADE_VOICE_LATENT], float aux[RADE_VOICE_AUX]);
 
+/* Whether the frames decode as sent without unscrambling. The aux carriers'
+ * power is a guess, and a fade across the band upsets it. */
+typedef enum {
+    RADE_VC_PROOF_NONE = 0,  /* nobody says: the aux carriers' power decides */
+    RADE_VC_UNPROVEN,        /* not so far: not clear, and any message is looked for */
+    RADE_VC_PROVEN_CLEAR,    /* they do: not encrypted */
+} rade_vc_proof;
+
 typedef struct {
     float    d[RADE_VOICE_RING][RADE_VOICE_NAUX][2];  /* differential products */
     uint32_t d_sym[RADE_VOICE_RING];                   /* which symbol, + 1 (0: none) */
@@ -124,6 +132,7 @@ typedef struct {
     bool     clear_shown;    /* the over has been shown clear (and played) */
     uint8_t  aux_run;        /* symbols in a row with aux_on, up to 255 */
     uint8_t  n_sym;          /* symbols seen, up to 255 */
+    rade_vc_proof proof;     /* what the decoder says: rade_voice_rx_proof() */
     bool     aligned;        /* a message was seen: where they end */
     uint32_t align_sym;
     int      align_miss;     /* aligned, unlocked: message ends with none, in a row */
@@ -140,6 +149,8 @@ typedef struct {
 } rade_voice_rx;
 
 void rade_voice_rx_reset(rade_voice_rx *r);
+/* Before each rade_voice_rx_symbol(), from a decoder that can tell. */
+void rade_voice_rx_proof(rade_voice_rx *r, rade_vc_proof proof);
 /* One RX latent hook call: the frame's two symbols, sym the receiver's
  * counter of the newer one. Returns 1 when locked and the two symbols are
  * a frame (z is then unmixed in place), 0 when locked and they are not,

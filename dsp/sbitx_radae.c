@@ -111,7 +111,16 @@ static void radae_tx_hook(void *user, rade_v2_hook_frame *f)
 
 static void radae_rx_hook(void *user, rade_v2_hook_frame *f)
 {
-    f->align = rade_voice_rx_symbol((rade_voice_rx *) user, f->z, (const float *) f->aux, f->sym);
+    rade_voice_rx *r = (rade_voice_rx *) user + f->pos;     /* one for each carrier position */
+    rade_voice_rx_proof(r, f->clear ? RADE_VC_PROVEN_CLEAR : RADE_VC_UNPROVEN);
+    f->align = rade_voice_rx_symbol(r, f->z, (const float *) f->aux, f->sym);
+    f->enc   = r->enc_seen;
+}
+
+static void radae_rx_over_reset(rade_voice_rx vrx[RADE_V2_NPOS])
+{
+    for (int i = 0; i < RADE_V2_NPOS; i++)
+        rade_voice_rx_reset(&vrx[i]);
 }
 
 // RX thread: modem IQ -> RADEv2 RX -> features -> speech (FARGAN).
@@ -684,7 +693,8 @@ static void *radae_rx_thread(void *arg)
     float *features_out = NULL;
     int16_t pcm[RADAE_VOCODER_FRAME];
     bool was_synced = false;
-    static rade_voice_rx vrx;          /* unscrambling, and the play gate */
+    static rade_voice_rx vrxs[RADE_V2_NPOS];   /* unscrambling, and the play gate */
+    int was_pos = RADE_V2_POS_CENTRE;  /* the carriers the decoder is on */
     rade_vc_status was_crypto = RADE_VC_CLEAR;
     long unsynced = 0;                 /* modem samples since sync was lost */
     bool over_open = false;            /* FARGAN has synthesized this over */
@@ -698,8 +708,8 @@ static void *radae_rx_thread(void *arg)
     rx_rade = radae_open_rx_session();
     if (!rx_rade)
         goto cleanup;
-    rade_voice_rx_reset(&vrx);
-    rade_set_latent_hook(rx_rade, radae_rx_hook, &vrx);
+    radae_rx_over_reset(vrxs);
+    rade_set_latent_hook(rx_rade, radae_rx_hook, vrxs);
 
     int rx_frame_capacity = rade_nin_max(rx_rade);
     int feature_capacity = rade_n_features_in_out(rx_rade);
@@ -716,8 +726,9 @@ static void *radae_rx_thread(void *arg)
         if (ctx->rx_reset_requested) {
             if (!radae_reset_rx_session(&rx_rade))
                 break;
-            rade_voice_rx_reset(&vrx);
-            rade_set_latent_hook(rx_rade, radae_rx_hook, &vrx);
+            radae_rx_over_reset(vrxs);
+            rade_set_latent_hook(rx_rade, radae_rx_hook, vrxs);
+            was_pos = RADE_V2_POS_CENTRE;
             radae_synthesis_reset(synthesis);
             was_synced = false;
             unsynced = 0;
@@ -769,17 +780,23 @@ static void *radae_rx_thread(void *arg)
                 HLOGI(LOG_C, "RADAE RX: sync lost%s", has_eoo_out ? " (end of over)" : "");
             was_synced = synced;
         }
+        const int pos = rade_rx_carrier_pos(rx_rade);
+        if (pos != was_pos && synced)
+            HLOGI(LOG_C, "RADAE RX: on other carriers (offset %+.1f Hz)", (double) rade_freq_offset(rx_rade));
+        was_pos = pos;
+        const rade_voice_rx *vrx = &vrxs[pos];
         /* A signal lost for 2 s ends the over, as rade_voice_rx_symbol()
          * would decide at the next one. */
         unsynced = synced ? 0 : unsynced + nin;
-        if (unsynced > RADAE_RX_OVER_LOST_S * RADE_MODEM_SAMPLE_RATE && vrx.any)
-            rade_voice_rx_reset(&vrx);
+        if (unsynced > RADAE_RX_OVER_LOST_S * RADE_MODEM_SAMPLE_RATE && vrx->any)
+            radae_rx_over_reset(vrxs);
         /* An encrypted over this station cannot decrypt (yet) is muted,
          * not played as noise. */
-        const bool play = rade_voice_rx_play(&vrx);
+        const bool known = !synced || rade_rx_carrier_known(rx_rade);
+        const bool play = known && rade_voice_rx_play(vrx);
         /* With no over, rade_voice_rx keeps "acquiring" to mute the start
          * of the next; the station reports clear, as D-STAR does. */
-        const rade_vc_status crypto = synced || vrx.any ? vrx.status : RADE_VC_CLEAR;
+        const rade_vc_status crypto = !known ? RADE_VC_ACQUIRING : synced || vrx->any ? vrx->status : RADE_VC_CLEAR;
         if (crypto != was_crypto) {
             static const char *what[] = {"clear", "decrypting", "acquiring",
                                          "encrypted, no voice key: muted",
@@ -799,7 +816,7 @@ static void *radae_rx_thread(void *arg)
                 rx_store_speech_pcm(ctx, pcm, n);
         }
         if (has_eoo_out)
-            rade_voice_rx_reset(&vrx);   /* the next over starts afresh */
+            radae_rx_over_reset(vrxs);   /* the next over starts afresh */
         /* Every over starts from a primed FARGAN, as the first one does:
          * left with the last over's state, the next over's first frame
          * played as a ~10 ms burst.  After this frame's speech: the

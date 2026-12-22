@@ -242,6 +242,7 @@ static void set_power_knob(radio *radio_h, uint16_t power_level, uint32_t profil
     radio_h->cfg_user_dirty = true;
 }
 
+/* Applied, not saved (radio_backend_ops.set_digital_voice). */
 static void set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profile)
 {
     if (profile >= radio_h->profiles_count)
@@ -257,22 +258,11 @@ static void set_digital_voice(radio *radio_h, bool digital_voice, uint32_t profi
 
     radio_h->profiles[profile].digital_voice = digital_voice;
     radio_pipeline_refresh(radio_h);
-
-    char tmp1[64]; char tmp2[64];
-    sprintf(tmp1, "profile%u:digital_voice", profile);
-    sprintf(tmp2, "%d", digital_voice ? 1 : 0);
-    int rc = cfg_set(radio_h, radio_h->cfg_user, tmp1, tmp2);
-    if (rc != 0)
-        HLOGE(LOG_C, "Error modifying config file");
-
-    radio_h->cfg_user_dirty = true;
 }
 
-static void set_profile(radio *radio_h, uint32_t profile)
+/* Make profile the active one, on the hardware and in the DSP; not saved. */
+static void apply_profile(radio *radio_h, uint32_t profile)
 {
-    if (radio_h->profile_active_idx == profile)
-        return;
-
     radio_h->profile_active_idx = profile;
     radio_pipeline_refresh(radio_h);
 
@@ -296,6 +286,14 @@ static void set_profile(radio *radio_h, uint32_t profile)
     }
     set_mic_level(radio_h->profiles[profile].mic_level);
     set_rx_level(radio_h->profiles[profile].rx_level);
+}
+
+static void set_profile(radio *radio_h, uint32_t profile)
+{
+    if (radio_h->profile_active_idx == profile)
+        return;
+
+    apply_profile(radio_h, profile);
 
     // and save the new current_profile
     char tmp[64];
@@ -492,6 +490,20 @@ static bool retune(radio *radio_h, uint32_t frequency, uint16_t mode)
     dsp_set_filters();
     if (mode_changed)
         radio_pipeline_refresh(radio_h);
+    return true;
+}
+
+/* radio_backend_ops.borrow_profile. The profile holds the frequency and mode
+ * before it is applied, so nothing in it has changed to be saved. */
+static bool borrow_profile(radio *radio_h, uint32_t profile, uint32_t frequency, uint16_t mode)
+{
+    if (profile == radio_h->profile_active_idx)
+        return retune(radio_h, frequency, mode);
+    if (frequency > SBITX_FREQ_MAX_HZ || frequency < SBITX_FREQ_MIN_HZ)
+        return false;
+    radio_h->profiles[profile].freq = frequency;
+    radio_h->profiles[profile].mode = mode;
+    apply_profile(radio_h, profile);
     return true;
 }
 
@@ -1117,8 +1129,8 @@ void io_tick(radio *radio_h)
     static time_t last_time = 0;
 
     /* a transmission is activity: a broadcast on another profile is not
-     * switched to the default one under it */
-    if (radio_h->txrx_state == IN_TX)
+     * switched to the default one under it. Nor is ALE's. */
+    if (radio_h->txrx_state == IN_TX || radio_h->owner != RADIO_OWNER_NONE)
         sbitx_timer_reset = true;
 
     if ( (radio_h->profile_default_idx != radio_h->profile_active_idx) &&
@@ -1703,6 +1715,7 @@ const radio_backend_ops sbitx_backend_ops = {
     .io_thread               = sbitx_op_io_thread,
     .set_frequency           = set_frequency,
     .retune                  = retune,
+    .borrow_profile          = borrow_profile,
     .set_mode                = set_mode,
     .set_txrx_state          = tr_switch,
     .set_bfo                 = set_bfo,

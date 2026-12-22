@@ -44,7 +44,7 @@ endif
 
 TEST_BINS = tests/radio/test_backend_selection tests/radio/test_compat_surface \
             tests/radio/test_controls tests/radio/test_dv_codec tests/radio/test_ptt_owner \
-            tests/radio/test_profile_rules tests/radio/test_capture_channel tests/radio/test_cfg_ale \
+            tests/radio/test_profile_rules tests/radio/test_capture_channel tests/radio/test_tx_reserve tests/radio/test_cfg_ale \
             tests/hamlib/test_hamlib_ptt tests/hamlib/test_trx_v1 tests/hamlib/test_hamlib_conf \
             tests/control_interfaces/test_rig_server \
             tests/gui_interface/test_ui_hub tests/gui_interface/test_ws_server \
@@ -54,7 +54,7 @@ TEST_BINS = tests/radio/test_backend_selection tests/radio/test_compat_surface \
             tests/audioio/test_audio_bridge \
             tests/dsp/test_upsample2 tests/dsp/test_stream_resampler tests/dsp/test_mic_filter tests/dsp/test_fm_audio tests/dsp/test_band_clock tests/dsp/test_cessb tests/dsp/test_capture_levels \
             tests/dsp/test_digi_modes tests/dsp/test_digi_log tests/dsp/test_dstar_voice \
-            tests/dsp/test_rade_voice tests/dsp/test_dstar_clock_cal tests/dsp/test_pskreporter tests/dsp/test_js8_frame tests/dsp/test_js8_rx tests/dsp/test_js8_msg tests/dsp/test_js8_decode tests/dsp/test_js8_recordings tests/dsp/test_js8_worker tests/dsp/test_js8_tx tests/dsp/test_radae_vocoder tests/dsp/test_drm \
+            tests/dsp/test_rade_voice tests/dsp/test_dstar_clock_cal tests/dsp/test_pskreporter tests/dsp/test_js8_frame tests/dsp/test_js8_rx tests/dsp/test_js8_msg tests/dsp/test_js8_decode tests/dsp/test_js8_recordings tests/dsp/test_js8_worker tests/dsp/test_js8_tx tests/dsp/test_radae_vocoder tests/dsp/test_rade_offset tests/dsp/test_drm \
             tests/sbitx/test_sbitx_buffer tests/sbitx/test_txcal tests/sbitx/test_sbitx_codec \
             tests/common/test_radiod_log tests/common/test_async_file \
             tests/gps/test_gps_track tests/utils/test_hf_channel tests/modem/test_ale_handoff tests/modem/test_ale_sounding tests/modem/test_wale_tables tests/modem/test_wale_tx tests/modem/test_wale_rx tests/modem/test_wale_link tests/modem/test_wale_audio
@@ -125,6 +125,9 @@ tests/radio/test_controls: tests/radio/test_controls.c radio/radio_controls.c ra
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
 tests/radio/test_capture_channel: tests/radio/test_capture_channel.c radio/radio_media.h
+	$(CC) $(TEST_CFLAGS) $< $(UNITY_SRC) -o $@
+
+tests/radio/test_tx_reserve: tests/radio/test_tx_reserve.c radio/radio_media.h
 	$(CC) $(TEST_CFLAGS) $< $(UNITY_SRC) -o $@
 
 tests/radio/test_dv_codec: tests/radio/test_dv_codec.c common/cfg_utils.c common/cfg_utils.h \
@@ -263,7 +266,7 @@ tests/modem/test_ale_sounding: tests/modem/test_ale_sounding.c modem/ale_soundin
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_sounding.c $(UNITY_SRC) -o $@
 
 tests/modem/test_ale_handoff: tests/modem/test_ale_handoff.c modem/ale_handoff.c modem/ale_handoff.h
-	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_handoff.c $(UNITY_SRC) -o $@
+	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_handoff.c $(UNITY_SRC) -o $@ -lm
 
 tests/modem/test_wale_tables: tests/modem/test_wale_tables.c modem/wale_tables.c modem/wale_tables.h
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/wale_tables.c $(UNITY_SRC) -o $@
@@ -388,6 +391,9 @@ tests/dsp/test_js8_rx: tests/dsp/test_js8_rx.c dsp/js8_rx.c dsp/js8_rx.h dsp/js8
 	      $(FT8_TEST_SRCS) $(FT8_TEST_LIBS) $(UNITY_SRC) -o $@ -lpthread -lm
 
 # Links the daemon's own objects: the Opus subset needs its per-object flags.
+tests/dsp/test_rade_offset: tests/dsp/test_rade_offset.c dsp/radae_vocoder.o $(RADE_C_EMBED_OBJS) $(OPUS_DNN_OBJS)
+	$(CC) $(TEST_CFLAGS) $(RADE_C_EMBED_CPPFLAGS) $(OPUS_DNN_CPPFLAGS) -Idsp $< dsp/radae_vocoder.o $(RADE_C_EMBED_OBJS) $(OPUS_DNN_OBJS) $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
+
 tests/dsp/test_radae_vocoder: tests/dsp/test_radae_vocoder.c dsp/radae_vocoder.h dsp/radae_vocoder.o $(OPUS_DNN_OBJS)
 	$(CC) $(TEST_CFLAGS) $< dsp/radae_vocoder.o $(OPUS_DNN_OBJS) $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lm
 
