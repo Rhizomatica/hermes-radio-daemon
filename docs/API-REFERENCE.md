@@ -3744,7 +3744,7 @@ event naming the station it is for.
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `to` | string | yes | min length 1; max length 15; pattern `^[A-Z0-9@?]+$` |
-| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message; max length 90 |
+| `amd` | string |  | The expanded set: the characters from 0x20 (space) to 0x5F (underscore), so capital letters, digits and punctuation, and no lower case. A space is sent as a space. With `handoff`, the 90 characters include its token and the space after it: 87 are left with `data`, 83 with `voice` in SSB, 82 in RADEv2. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message; max length 90 |
 | `handoff` | one of `data`, `voice` |  | What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer` |
 | `voice_mode` | one of `ssb`, `rade` |  | With handoff voice: SSB (the default) or RADEv2 |
 | `generation` | [AleGeneration](#schema-alegeneration) |  | 2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G) |
@@ -3908,7 +3908,7 @@ Every object the API sends or accepts. Field types link to other schemas.
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `to` | string | yes | min length 1; max length 15; pattern `^[A-Z0-9@?]+$` |
-| `amd` | string |  | The expanded set, space to underscore (0x20-0x5F): upper case. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message; max length 90 |
+| `amd` | string |  | The expanded set: the characters from 0x20 (space) to 0x5F (underscore), so capital letters, digits and punctuation, and no lower case. A space is sent as a space. With `handoff`, the 90 characters include its token and the space after it: 87 are left with `data`, 83 with `voice` in SSB, 82 in RADEv2. Words starting with `^` are HERMES tokens; `^D` asks for a data link. A 4G call sends it, but for the hand-off tokens its traffic type carries, as a text message; max length 90 |
 | `handoff` | one of `data`, `voice` |  | What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer` |
 | `voice_mode` | one of `ssb`, `rade` |  | With handoff voice: SSB (the default) or RADEv2 |
 | `generation` | [AleGeneration](#schema-alegeneration) |  | 2G ALE (PC-ALE), or 4G ALE (WALE, MIL-STD-188-141D Appendix G) |
@@ -3977,6 +3977,7 @@ Type: one of `2g`, `4g`
 | `samples_dropped` | integer (int64) |  | RX audio the receivers fell behind on |
 | `generation` | one of `2g`, `4g` |  | Whose state this is: 2G (PC-ALE), or 4G (WALE) while a 4G call, link or sounding has the channel |
 | `calls_generation` | one of `2g`, `4g` |  | `ale:generation`: the calls and soundings this station places when they do not say |
+| `call_waiting` | boolean |  | A call for this station waits for `ale.accept` or `ale.reject`, 2G (`state` HANDSHAKE) or 4G (RINGING); `peer` is its caller. False for a call radiod answers itself (`ale:auto_respond`, `ale:answer`) |
 
 <a id="schema-alewaveform"></a>
 ### AleWaveform

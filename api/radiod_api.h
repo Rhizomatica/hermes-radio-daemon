@@ -534,6 +534,7 @@ typedef struct {
     uint64_t samples_dropped;
     uint8_t  generation;         /* whose state: 2 (2G), or 4 while 4G (WALE) has the channel */
     uint8_t  calls_generation;   /* ale:generation: the calls placed, 2 or 4 */
+    bool     call_waiting;       /* a call, 2G or 4G, waits for accept or reject */
 } radiod_api_ale_state;
 
 void radiod_api_ale_state_get(radiod_api_ale_state *out);

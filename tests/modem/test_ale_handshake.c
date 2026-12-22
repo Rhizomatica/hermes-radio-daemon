@@ -452,17 +452,28 @@ static void test_link_held_while_handed_over(void)
     TEST_ASSERT_NOT_NULL(find(&sam, ALE_EV_TERMINATED));
 }
 
+static bool waiting(station *s)
+{
+    ale_link_state st;
+    ale_engine_link_get_state(s->e, &st);
+    return st.call_waiting;
+}
+
 static void test_manual_accept_waits_then_links(void)
 {
     start(&sam, "SAM", false);
     start(&bob, "BOB", true);
     run(1000);
+    TEST_ASSERT_FALSE(waiting(&bob));
     TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", NULL));
     for (unsigned t = 0; t < CALL_SECONDS * 1000 && !find(&bob, ALE_EV_CALL); t += 100)
         run(100);
     TEST_ASSERT_NOT_NULL_MESSAGE(find(&bob, ALE_EV_CALL), "BOB heard no call");
     TEST_ASSERT_FALSE(bob.keyed);                       /* no answer before accept */
+    TEST_ASSERT_TRUE(waiting(&bob));
+    TEST_ASSERT_FALSE(waiting(&sam));                   /* the caller has none */
     TEST_ASSERT_TRUE(ale_engine_accept(bob.e));
+    TEST_ASSERT_FALSE(waiting(&bob));
     TEST_ASSERT_TRUE_MESSAGE(run_until_both("LINKED", CALL_SECONDS * 1000), "no link after accept");
 }
 
@@ -475,12 +486,30 @@ static void test_reject_gives_no_link(void)
     for (unsigned t = 0; t < CALL_SECONDS * 1000 && !find(&bob, ALE_EV_CALL); t += 100)
         run(100);
     TEST_ASSERT_NOT_NULL(find(&bob, ALE_EV_CALL));
+    TEST_ASSERT_TRUE(waiting(&bob));
     TEST_ASSERT_TRUE(ale_engine_reject(bob.e));
+    TEST_ASSERT_FALSE(waiting(&bob));
     run(CALL_SECONDS * 1000);
     TEST_ASSERT_NULL(find(&sam, ALE_EV_LINKED));
     TEST_ASSERT_NULL(find(&bob, ALE_EV_LINKED));
     TEST_ASSERT_FALSE(sam.keyed);
     TEST_ASSERT_FALSE(bob.keyed);
+}
+
+/* A station that answers by itself has no call waiting for its operator. */
+static void test_a_call_answered_by_itself_does_not_wait(void)
+{
+    start(&sam, "SAM", false);
+    start(&bob, "BOB", false);
+    run(1000);
+    TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", NULL));
+    for (unsigned t = 0; t < CALL_SECONDS * 1000 && strcmp(state(&bob), "LINKED"); t += STEP_MS)
+    {
+        run(STEP_MS);
+        TEST_ASSERT_FALSE(waiting(&bob));
+    }
+    TEST_ASSERT_NOT_NULL(find(&bob, ALE_EV_CALL));
+    TEST_ASSERT_EQUAL_STRING("LINKED", state(&bob));
 }
 
 static void test_bad_addresses_and_text_are_refused(void)
@@ -515,5 +544,6 @@ int main(void)
     RUN_TEST(test_link_held_while_handed_over);
     RUN_TEST(test_manual_accept_waits_then_links);
     RUN_TEST(test_reject_gives_no_link);
+    RUN_TEST(test_a_call_answered_by_itself_does_not_wait);
     return UNITY_END();
 }

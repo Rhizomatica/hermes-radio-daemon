@@ -306,6 +306,8 @@ type AleState struct {
 	Generation string
 	// CallsGeneration is ale:generation: the calls placed, "2g" or "4g".
 	CallsGeneration string
+	// CallWaiting: a call, 2G or 4G, waits for AleAccept or AleReject.
+	CallWaiting bool
 }
 
 // AleEvent is one of ALE's events (radiod_api_ale_event).

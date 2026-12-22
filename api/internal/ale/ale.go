@@ -47,6 +47,7 @@ type State struct {
 	SamplesDropped uint64  `json:"samples_dropped"`
 	Generation     string  `json:"generation"`
 	CallsGen       string  `json:"calls_generation"`
+	CallWaiting    bool    `json:"call_waiting"`
 }
 
 // Event is AleEvent (api-rest.yaml).
@@ -78,6 +79,7 @@ func stateOf(s rad.AleState) State {
 		LinkSeconds: s.LinkSeconds, Votes: s.Votes, Channels: s.Channels, Owner: s.Owner, Handoff: s.Handoff,
 		AutoRespond: s.AutoRespond, SamplesDropped: s.SamplesDropped,
 		Generation: s.Generation, CallsGen: s.CallsGeneration,
+		CallWaiting: s.CallWaiting,
 	}
 	if out.Generation == "" {
 		out.Generation = "2g"
@@ -229,7 +231,7 @@ func (h handlers) call(args jsontext.Value) error {
 		}
 		for i := 0; i < len(amd); i++ {
 			if amd[i] < 0x20 || amd[i] > 0x5f {
-				return fieldError{"amd", "the expanded set: space to underscore (0x20-0x5F), so upper case"}
+				return fieldError{"amd", "characters 0x20 (space) to 0x5F (underscore) only: no lower case"}
 			}
 		}
 	}

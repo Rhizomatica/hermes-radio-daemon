@@ -305,6 +305,8 @@ static void update_status(void)
     s_st.handoff = s_link_up ? s_handoff : ALE_HANDOFF_NONE;
     s_st.channel_heard_ms = s_channel_heard_ms;
     s_st.generation = ALE_GENERATION_2G;
+    /* one from ale:answer is accepted right after this tick: it waits for nobody */
+    s_st.call_waiting = ls.call_waiting && !s_answer_pending;
     wale_update_status(&s_st);
     pthread_mutex_unlock(&s_st_mutex);
 }
@@ -1349,6 +1351,7 @@ static void wale_update_status(ale_link_status *st)
     uint16_t peer = wale_link_peer(s_wale) ? wale_link_peer(s_wale) : s_wcall.active ? s_wcall.to : 0;
     if (peer)
         wname(peer, st->peer, sizeof(st->peer));
+    st->call_waiting = ws == WALE_RINGING;
     st->transmitting = s_wtx.on;
     st->link_seconds = s_link_up ? (uint32_t) ((mono_ms64() - s_data.up_ms) / MS_PER_S) : 0;
 }

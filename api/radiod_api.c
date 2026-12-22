@@ -1155,6 +1155,7 @@ void radiod_api_ale_state_get(radiod_api_ale_state *out)
     out->auto_respond = s_radio && s_radio->ale_auto_respond;
     out->samples_dropped = st.samples_dropped;
     out->generation = st.generation;
+    out->call_waiting = st.call_waiting;
     out->calls_generation = s_radio ? s_radio->ale_generation : ALE_GENERATION_2G;
 #endif
 }

@@ -149,6 +149,7 @@ typedef struct
     uint8_t  votes;                       /* the last word heard: unanimous votes, 0..48 */
     uint8_t  fec_errors;
     uint16_t channels;                    /* in the channel list */
+    bool     call_waiting;                /* a call waits for ale_engine_accept or _reject */
 } ale_link_state;
 
 /* Start the link layer, idle (listening on the radio's channel).  0, or -1

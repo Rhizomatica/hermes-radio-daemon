@@ -120,6 +120,7 @@ func (binding) AleState() AleState {
 		Handoff:         "none",
 		Generation:      AleGenerations[int(c.generation)],
 		CallsGeneration: AleGenerations[int(c.calls_generation)],
+		CallWaiting:     bool(c.call_waiting),
 	}
 	if int(c.mode) < len(AleModes) {
 		st.Mode = AleModes[c.mode]

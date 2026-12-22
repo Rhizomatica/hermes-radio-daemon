@@ -536,6 +536,7 @@ func (s *Stub) AleStart(mode string) error {
 func (s *Stub) AleStop() error {
 	return s.aleAct(func(a *AleState) error {
 		a.Mode, a.State, a.Owner, a.Peer, a.Transmitting = "monitor", "OFF", "none", "", false
+		a.CallWaiting = false
 		return nil
 	})
 }
@@ -594,7 +595,7 @@ func (s *Stub) aleFrom(want, to string) error {
 		if a.State != want {
 			return ErrBusy
 		}
-		a.State = to
+		a.State, a.CallWaiting = to, false
 		if to != "LINKED" {
 			a.Peer = ""
 		}
