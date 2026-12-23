@@ -770,9 +770,9 @@ static int radae_rx_back_take(radae_rx_back *b, RADE_COMP *iq, int n)
 /* An encrypted over is unscrambled from its first message on, which takes
  * 1.04 s to come. The modem samples since the lock are kept until then, with
  * the receiver's state at the lock, and decoded again with the over's nonce.
- * A message that takes longer (a weak signal, or joining late) is not worth
- * the delay: the over is then heard from there. */
-#define RADAE_RX_AGAIN_SAMPLES (RADE_MODEM_SAMPLE_RATE * 8 / 5)     /* 1.6 s */
+ * There is time for the second one, 1.04 s later, as a weak signal often
+ * takes. Longer is not worth the delay: the over is then heard from there. */
+#define RADAE_RX_AGAIN_SAMPLES (RADE_MODEM_SAMPLE_RATE * 12 / 5)    /* 2.4 s */
 
 typedef struct {
     void *state;                            /* of the receiver, at the lock */
