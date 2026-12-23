@@ -1,9 +1,8 @@
 /* test_drm - Dream behind its pipes (dream_proc), and DRM's own arithmetic
  *
  * dream_proc is tested with cat in Dream's place: what goes in comes back,
- * in order, the end of the input ends it, and a program that is not there
- * only stops running. The mix-down onto the dial and the transmitter's
- * Dream.ini need no Dream either.
+ * in order, and the end of the input ends it. The launch, mix-down onto
+ * the dial and Dream.ini tests need no Dream either.
  *
  * With DREAM set to a Dream (the main branch's console build, with
  * fdk-xhe-aac), the whole loop runs through radiod's code: a tone pattern
@@ -38,6 +37,8 @@ void setUp(void)
 void tearDown(void)
 {
     char cmd[300];
+
+    sbitx_drm_shutdown();
 
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
     if (system(cmd) != 0) { /* a leftover directory */ }
@@ -95,21 +96,26 @@ static void test_cat_echoes_in_order(void)
     dream_proc_stop(p);
 }
 
-static void test_missing_program_stops_running(void)
+static void test_missing_program_fails_at_start(void)
 {
     static const char *const args[] = { "no-such-dream", NULL };
-    double end;
 
-    dream_proc *p = dream_proc_start("/nonexistent/no-such-dream", dir, NULL, args, 1024);
-    TEST_ASSERT_NOT_NULL(p);
-    end = now() + 3;
-    while (dream_proc_running(p) && now() < end)
-        usleep(1000);
-    TEST_ASSERT_FALSE(dream_proc_running(p));
-    /* writes go nowhere, quietly; stop still tidies up */
-    int16_t s[16] = { 0 };
-    dream_proc_write(p, s, 16);
-    dream_proc_stop(p);
+    TEST_ASSERT_NULL(dream_proc_start("/nonexistent/no-such-dream", dir, NULL, args, 1024));
+}
+
+/* A stop before the control thread accepts a start must clear pending.
+ * A stop racing publication must also clear the process and its status. */
+static void test_rx_cancel_start(void)
+{
+    char st[128];
+
+    sbitx_drm_init();
+    for (int i = 0; i < 50; i++) {
+        TEST_ASSERT_TRUE(sbitx_drm_rx_start("/bin/false", dir));
+        sbitx_drm_rx_stop();
+        TEST_ASSERT_FALSE(sbitx_drm_rx_running());
+        TEST_ASSERT_EQUAL_UINT(0, sbitx_drm_rx_status(st, sizeof(st)));
+    }
 }
 
 /* +6 kHz in, DC out, and the phase carries from call to call */
@@ -253,10 +259,42 @@ static void test_rx_status(void)
 
     snprintf(script, sizeof(script), "%s/dream", dir);
     snprintf(rxdir, sizeof(rxdir), "%s/rx", dir);
+    sbitx_drm_init();
+    /* The configured program is missing at first. */
+    TEST_ASSERT_TRUE(sbitx_drm_rx_start(script, rxdir));
+    end = now() + 5;
+    while (sbitx_drm_rx_running() && now() < end)
+        usleep(1000);
+    TEST_ASSERT_FALSE(sbitx_drm_rx_running());
+    sbitx_drm_rx_stop();
+
+    /* An older Dream must still receive, without an unsupported flag. */
+    char ready[320];
+    snprintf(ready, sizeof(ready), "%s/ready", rxdir);
     f = fopen(script, "w");
     TEST_ASSERT_NOT_NULL(f);
     fputs("#!/bin/sh\n"
-          "case \"$1\" in --help) echo '  --status-file <s>  status' >&2; exit 0;; esac\n"
+          "if [ \"$2\" = --help ]; then echo legacy; exit 0; fi\n"
+          "for opt do [ \"$opt\" != --status-file ] || exit 1; done\n"
+          "touch ready\nexec cat\n", f);
+    fclose(f);
+    TEST_ASSERT_EQUAL_INT(0, chmod(script, 0755));
+    TEST_ASSERT_TRUE(sbitx_drm_rx_start(script, rxdir));
+    end = now() + 5;
+    while (access(ready, F_OK) != 0 && now() < end)
+        usleep(10000);
+    TEST_ASSERT_EQUAL_INT(0, access(ready, F_OK));
+    TEST_ASSERT_TRUE(sbitx_drm_rx_running());
+    TEST_ASSERT_EQUAL_UINT(0, sbitx_drm_rx_status(st, sizeof(st)));
+    sbitx_drm_rx_stop();
+
+    /* Replace it at the same path without reinitializing radiod. */
+    TEST_ASSERT_EQUAL_INT(0, unlink(script));
+    f = fopen(script, "w");
+    TEST_ASSERT_NOT_NULL(f);
+    fputs("#!/bin/sh\n"
+          "[ \"$JACK_NO_START_SERVER\" = 1 ] || exit 1\n"
+          "case \"$1 $2\" in '-n --help') echo '  --status-file <s>  status' >&2; exit 0;; esac\n"
           "while [ $# -gt 0 ]; do\n"
           "  if [ \"$1\" = --status-file ]; then\n"
           "    printf '{\"io\":\"O\",\"signal\":true,\"snr\":14.5,\"services\":"
@@ -269,7 +307,6 @@ static void test_rx_status(void)
     TEST_ASSERT_EQUAL_INT(0, chmod(script, 0755));
 
     TEST_ASSERT_EQUAL_UINT(0, sbitx_drm_rx_status(st, sizeof(st)));   /* none running */
-    sbitx_drm_init(script);
     TEST_ASSERT_TRUE(sbitx_drm_rx_start(script, rxdir));
     end = now() + 5;
     while (!(n = sbitx_drm_rx_status(st, sizeof(st))) && now() < end)
@@ -280,13 +317,6 @@ static void test_rx_status(void)
     TEST_ASSERT_EQUAL_UINT(0, sbitx_drm_rx_status(st, 16));            /* would not fit */
     sbitx_drm_rx_stop();
     TEST_ASSERT_EQUAL_UINT(0, sbitx_drm_rx_status(st, sizeof(st)));   /* stopped: gone */
-
-    /* a Dream without the option is started without it */
-    sbitx_drm_init("/nonexistent/no-such-dream");
-    TEST_ASSERT_TRUE(sbitx_drm_rx_start(script, rxdir));
-    usleep(300000);
-    TEST_ASSERT_EQUAL_UINT(0, sbitx_drm_rx_status(st, sizeof(st)));
-    sbitx_drm_rx_stop();
 }
 
 /* the strongest of 440 and 880 Hz in a second of audio, or 0 if quiet */
@@ -332,7 +362,7 @@ static void test_loopback_through_dream(void)
     static char report[3072];
     bool locked = false;
 
-    sbitx_drm_init(dream);                  /* --status-file, if this Dream has it */
+    sbitx_drm_init();
     TEST_ASSERT_TRUE(sbitx_drm_tx_start(dream, txdir, &c));
     TEST_ASSERT_TRUE(sbitx_drm_rx_start(dream, rxdir));
 
@@ -397,13 +427,12 @@ static void test_loopback_through_dream(void)
 int main(void)
 {
     /* As radiod does (radio_daemon_core.c): a write to a Dream that has
-     * exited fails with EPIPE instead of killing the process. Without it,
-     * test_missing_program_stops_running dies of SIGPIPE whenever its write
-     * reaches the pipe after the child is gone. */
+     * exited fails with EPIPE instead of killing the process. */
     signal(SIGPIPE, SIG_IGN);
     UNITY_BEGIN();
     RUN_TEST(test_cat_echoes_in_order);
-    RUN_TEST(test_missing_program_stops_running);
+    RUN_TEST(test_missing_program_fails_at_start);
+    RUN_TEST(test_rx_cancel_start);
     RUN_TEST(test_mix_down);
     RUN_TEST(test_tx_ini);
     RUN_TEST(test_tx_silence_gaps);

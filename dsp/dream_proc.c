@@ -11,6 +11,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -194,6 +195,71 @@ static int write_ini(const char *dir, const char *ini)
     return fclose(f);
 }
 
+/* Dream enumerates audio devices even when using pipes. An auto-started
+ * jackd inherits stdout and its banner becomes PCM or I/Q. Keep this
+ * setting local to the child, including the --help probe. */
+static int spawn_no_jack(pid_t *pid, const char *path, const char *const args[],
+                         posix_spawn_file_actions_t *files, posix_spawnattr_t *attr)
+{
+    static const char key[] = "JACK_NO_START_SERVER=";
+    size_t count = 0, used = 0;
+
+    while (environ && environ[count])
+        count++;
+    char **env = calloc(count + 2, sizeof(*env));
+    if (!env)
+        return ENOMEM;
+    for (size_t i = 0; i < count; i++)
+        if (strncmp(environ[i], key, sizeof(key) - 1) != 0)
+            env[used++] = environ[i];
+    env[used] = "JACK_NO_START_SERVER=1";
+    int err = posix_spawnp(pid, path, files, attr, (char *const *) args, env);
+    free(env);
+    return err;
+}
+
+/* Linux reports exec and file-action failures to posix_spawnp's caller.
+ * A successful fork alone used to announce a missing Dream as running. */
+static int spawn_dream(pid_t *pid, const char *path, const char *const args[],
+                       const char *dir, int input, int output)
+{
+    posix_spawn_file_actions_t files;
+    posix_spawnattr_t attr;
+    sigset_t defaults;
+    int err = posix_spawn_file_actions_init(&files);
+
+    if (err)
+        return err;
+    err = posix_spawnattr_init(&attr);
+    if (err) {
+        posix_spawn_file_actions_destroy(&files);
+        return err;
+    }
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGPIPE);
+    err = posix_spawnattr_setsigdefault(&attr, &defaults);
+    if (!err)
+        err = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+    if (!err && dir)
+        err = posix_spawn_file_actions_addchdir_np(&files, dir);
+    if (!err && input < 0)
+        err = posix_spawn_file_actions_addopen(&files, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    else if (!err)
+        err = posix_spawn_file_actions_adddup2(&files, input, STDIN_FILENO);
+    if (!err)
+        err = posix_spawn_file_actions_adddup2(&files, output, STDOUT_FILENO);
+    if (!err && dir)
+        err = posix_spawn_file_actions_addopen(&files, STDERR_FILENO, "dream.log",
+                                               O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    else if (!err)  /* Dream also prints help on stderr */
+        err = posix_spawn_file_actions_adddup2(&files, output, STDERR_FILENO);
+    if (!err)
+        err = spawn_no_jack(pid, path, args, &files, &attr);
+    posix_spawnattr_destroy(&attr);
+    posix_spawn_file_actions_destroy(&files);
+    return err;
+}
+
 dream_proc *dream_proc_start(const char *dream_path, const char *dir, const char *ini,
                              const char *const args[], size_t ring_cap)
 {
@@ -222,27 +288,10 @@ dream_proc *dream_proc_start(const char *dream_path, const char *dir, const char
         goto fail_sync;
     }
 
-    p->pid = fork();
-    if (p->pid < 0) {
-        HLOGE(LOG_C, "fork: %s", strerror(errno));
+    int err = spawn_dream(&p->pid, dream_path, args, dir, to[0], from[1]);
+    if (err) {
+        HLOGE(LOG_C, "cannot start %s in %s: %s", dream_path, dir, strerror(err));
         goto fail_sync;
-    }
-    if (p->pid == 0) {
-        /* Dream's messages go to its own log, beside its ini */
-        char log[600];
-        int fd;
-
-        if (chdir(dir) < 0)
-            _exit(126);
-        snprintf(log, sizeof(log), "%s/dream.log", dir);
-        fd = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        dup2(to[0], STDIN_FILENO);
-        dup2(from[1], STDOUT_FILENO);
-        if (fd >= 0)
-            dup2(fd, STDERR_FILENO);
-        signal(SIGPIPE, SIG_DFL);
-        execvp(dream_path, (char *const *) args);
-        _exit(127);
     }
 
     close(to[0]);
@@ -399,23 +448,15 @@ bool dream_proc_has_option(const char *dream_path, const char *option)
 
     if (pipe2(out, O_CLOEXEC) < 0)
         return false;
-    pid = fork();
-    if (pid < 0) {
+    /* A combined GUI/console build can show help in a window unless
+     * probed in the same console mode as the actual receiver. */
+    static const char *const args[] = { "dream", "-n", "--help", NULL };
+    int err = spawn_dream(&pid, dream_path, args, NULL, -1, out[1]);
+    close(out[1]);
+    if (err) {
         close(out[0]);
-        close(out[1]);
         return false;
     }
-    if (pid == 0) {
-        int null = open("/dev/null", O_RDWR);
-
-        if (null >= 0)
-            dup2(null, STDIN_FILENO);
-        dup2(out[1], STDOUT_FILENO);
-        dup2(out[1], STDERR_FILENO);    /* Dream prints its help here */
-        execlp(dream_path, "dream", "--help", (char *) NULL);
-        _exit(127);
-    }
-    close(out[1]);
 
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (;;) {

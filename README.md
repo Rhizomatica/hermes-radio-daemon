@@ -795,14 +795,20 @@ move the samples (`dsp/dream_proc.c`), so the DSP never waits on a pipe.
   dial and sends both halves of the spectrum, as AM. A transmission starts
   Dream's transmitter, and receiving stops it.
 
-- **The receiver's report**: radiod asks Dream's `--help` once, at start;
-  a Dream that has `--status-file` writes its receiver's status there
+- **The receiver's report**. Each time the receiver starts, radiod checks
+  the output of `dream -n --help` for `--status-file`. If Dream is missing,
+  the log gives the configured path and the error. In DRM receive mode radiod
+  retries every five seconds, so installing Dream needs no daemon restart.
+  When supported, Dream writes its receiver status to a file
   (`/dev/shm/radiod-drm-<pid>.json`) about once a second. In DRM, the state
   frame carries it as `drm_rx`, checked to be one JSON object and no older
-  than 5 s (`null` otherwise): the sync flags (`io`, `time`, `frame`, `fac`,
-  `sdc`, `msc`: `O` ok, `*` data error, `X` CRC error), `signal`, `snr`, the
-  mode, and the services with label, codec and bitrate. The web page's
-  Control tab shows it in DRM, with the transmitter's settings.
+  than 5 s. A `null` value means there is no fresh, valid report. A report
+  with `signal: false` means the receiver is running without a lock.
+  With a lock, check `snr`, `mer`, `wmer` and the sync flags (`io`, `time`,
+  `frame`, `fac`, `sdc`, `msc`). An `O` indicates success, `*` a data error
+  and `X` a CRC error. The report also includes the mode and services with
+  label, codec and bitrate. The web page's Control tab shows the report
+  alongside the transmitter settings.
 
 The transmission's parameters are `core.ini`'s `drm_*` keys: robustness,
 spectrum occupancy, MSC QAM, protection level, codec (xHE-AAC by default;
@@ -830,11 +836,27 @@ A ring with no room for what comes in drops it, and radiod logs that, at
 most every 10 s (`Dream's receiver: N samples dropped going in, M coming
 out`): a Dream that falls behind gets a broken stream.
 
-For testing, `RADIOD_DRM_DUMP=<prefix>` in radiod's environment writes the
-receiver's I/Q into Dream and audio out of it (`<prefix>.iq`, `.audio`) and
-the transmitter's audio in and I/Q out (`.txaudio`, `.txiq`), all s16le at
-48 kHz, to replay Dream on offline. The DSP thread writes them: put them on a
-RAM disk (`/dev/shm`), as an SD card stalls it.
+To test the full audio path without a radio, run the software loopback with
+an absolute path to the Dream console executable. It sends alternating tones
+through Dream's encoder and decoder and checks the recovered audio.
+
+```sh
+make tests/dsp/test_drm
+DREAM=/usr/bin/dream tests/dsp/test_drm
+```
+
+Check both the decoded tones and the receiver report. Some builds list
+`--status-file` in their help and decode audio without writing any report.
+For lock and MER, build Dream with `DEFINES+=USE_CONSOLEIO` as shown above.
+
+Radiod sets `JACK_NO_START_SERVER=1` for Dream only. This keeps JACK startup
+messages out of the raw sample stream when Dream enumerates audio devices.
+
+For offline replay, set `RADIOD_DRM_DUMP=<prefix>` in radiod's environment.
+The receiver writes I/Q input to `<prefix>.iq` and audio output to
+`<prefix>.audio`. The transmitter writes audio input to `<prefix>.txaudio`
+and I/Q output to `<prefix>.txiq`. All four streams are s16le at 48 kHz.
+Use a RAM disk (`/dev/shm`) so the background writers can keep up.
 
 ### FT8 (Weak-signal digital mode)
 
