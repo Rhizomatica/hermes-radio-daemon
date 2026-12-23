@@ -693,8 +693,12 @@ channels as it can.
   channels best first (`ALEController::initiate_call`). `ale:auto_sounding` sounds the channels
   whose entries are stale.
 - **4G:** the receiver measures every PDU's SNR in 3 kHz (`wale_rx`), and the confirm carries the
-  SNR of the request (`wale_snr_field`). Nothing keeps either: a 4G call tries the channels in list
-  order from the last one tried.
+  SNR of the request (`wale_snr_field`). The daemon now records receive SNR for
+  decoded message headers, requests, confirms and soundings with a known sender in PC-ALE's
+  station database. A decoded PDU counts as one successful word. In scan mode the caller
+  uses the same station ranking as 2G and keeps that order through retries. Equal scores
+  retain scan order starting on the current channel. Listen mode stays on the dial.
+  The two-direction scoring, failure penalties and age policy below remain planned.
 - **Noise:** the receivers see the noise on every channel they dwell on, and on a Hamlib radio
   radiod already reads the S-meter over CAT (`RIG_LEVEL_STRENGTH`, `s_meter_db`). Nothing records
   either per channel.

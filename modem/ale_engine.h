@@ -160,6 +160,11 @@ int  ale_engine_link_start(ale_engine *e, const ale_link_config *cfg,
 void ale_engine_link_stop(ale_engine *e);
 bool ale_engine_link_running(const ale_engine *e);
 
+/* Share PC-ALE's per-station LQA with WALE. order[] contains indices
+ * into hz[], in the preferred order when scores tie. */
+void ale_engine_record_rx(ale_engine *e, const char *peer, uint32_t hz, float snr_db);
+void ale_engine_rank(ale_engine *e, const char *peer, const uint32_t *hz, unsigned *order, size_t n);
+
 /* Operator actions; each false when the state does not allow it. */
 bool ale_engine_listen(ale_engine *e);            /* idle on the current channel */
 bool ale_engine_scan(ale_engine *e);              /* scan the channel list */

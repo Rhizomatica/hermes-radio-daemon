@@ -6,6 +6,7 @@
 
 #include "ale_engine.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -772,6 +773,32 @@ extern "C" void ale_engine_link_stop(ale_engine *e)
 extern "C" bool ale_engine_link_running(const ale_engine *e)
 {
     return e->link != nullptr;
+}
+
+extern "C" void ale_engine_record_rx(ale_engine *e, const char *peer, uint32_t hz, float snr_db)
+{
+    if (!e->link || !hz || !ale_address_valid(peer) || !std::isfinite(snr_db))
+        return;
+    /* A decoded PDU passed its CRC. PC-ALE records one successful word,
+     * with the measured receive SNR. Its store has no reverse SNR field. */
+    e->link->ctrl.lqa_analyzer().process_sounding(peer, hz, snr_db, 0.0f);
+}
+
+extern "C" void ale_engine_rank(ale_engine *e, const char *peer, const uint32_t *hz,
+                                unsigned *order, size_t n)
+{
+    if (!e->link || n < 2)
+        return;
+    const auto ranks = e->link->ctrl.lqa_analyzer().rank_channels_for_station(peer);
+    if (ranks.empty())
+        return;
+    auto score = [&](unsigned i) {
+        for (const auto &r : ranks)
+            if (r.frequency_hz == hz[i])
+                return r.score;
+        return 0.0f;
+    };
+    std::stable_sort(order, order + n, [&](unsigned a, unsigned b) { return score(a) > score(b); });
 }
 
 static bool idle_or_scanning(ale_engine *e)

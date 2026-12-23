@@ -225,6 +225,22 @@ void tearDown(void)
 {
     ale_engine_destroy(sam.e);
     ale_engine_destroy(bob.e);
+    sam.e = bob.e = NULL;
+}
+
+static void test_wale_uses_peer_lqa_without_reordering_ties(void)
+{
+    start(&sam, "SAM", false);
+    const uint32_t hz[] = { 5100000, 7100000, 9100000, 11100000 };
+    unsigned order[] = { 2, 3, 0, 1 };
+    const unsigned original[] = { 2, 3, 0, 1 };
+    ale_engine_record_rx(sam.e, "BOB", hz[0], 5.0f);
+    ale_engine_record_rx(sam.e, "BOB", hz[1], 20.0f);
+    ale_engine_rank(sam.e, "ALICE", hz, order, 4);
+    TEST_ASSERT_EQUAL_UINT_ARRAY(original, order, 4);
+    ale_engine_rank(sam.e, "BOB", hz, order, 4);
+    const unsigned ranked[] = { 1, 0, 2, 3 };
+    TEST_ASSERT_EQUAL_UINT_ARRAY(ranked, order, 4);
 }
 
 static void test_call_links_and_terminates(void)
@@ -532,6 +548,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_bad_addresses_and_text_are_refused);
+    RUN_TEST(test_wale_uses_peer_lqa_without_reordering_ties);
     RUN_TEST(test_call_links_and_terminates);
     RUN_TEST(test_shared_prefix_link_and_terminate);
     RUN_TEST(test_no_empty_keyups);

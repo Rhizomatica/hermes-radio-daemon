@@ -204,7 +204,8 @@ static struct
     uint8_t  traffic;
     int      waveform;              /* WALE_WAVEFORM_* */
     uint32_t capture_ms;
-    unsigned idx, left;             /* the channel tried; tries left after it */
+    unsigned order[WALE_CHANNELS_MAX]; /* frozen for the whole call */
+    unsigned attempt, left;
     char     text[ALE_AMD_MAX + 1]; /* the AMD sent with it, its hand-off tokens left out */
 } s_wcall;
 static struct
@@ -1061,6 +1062,8 @@ static void report_wale_pdu(const wale_rx_event *ev)
         wname(h.sender, from, sizeof(from));
         wname(h.recipient, to, sizeof(to));
         snprintf(r.peer, sizeof(r.peer), "%s", from);
+        if (h.sender != s_wself)
+            ale_engine_record_rx(s_engine, from, r.hz, ev->snr_db);
         snprintf(r.text, sizeof(r.text), "Msg_Hdr to %s (%s, %.0f dB)", to, waveform_name(ev->waveform), ev->snr_db);
         push_event(&r);
         HLOGI(LOG_C, "4G from %s: %s", r.peer, r.text);
@@ -1081,6 +1084,10 @@ static void report_wale_pdu(const wale_rx_event *ev)
      * carries the link's addresses whichever end sends it (its caller is
      * reported) */
     snprintf(r.peer, sizeof(r.peer), "%s", l.type == WALE_LSU_CONF ? to : from);
+    /* A termination does not identify which end transmitted. Never
+     * attribute it to the caller, or fold a peer's SNR into local RX. */
+    if (l.type != WALE_LSU_TERM && (l.type == WALE_LSU_CONF ? l.called : l.caller) != s_wself)
+        ale_engine_record_rx(s_engine, r.peer, r.hz, ev->snr_db);
     switch (l.type)
     {
     case WALE_LSU_REQ:
@@ -1496,11 +1503,11 @@ static void wale_follow(void)
     {
         s_wcall.retry = false;
         s_wcall.left--;
-        s_wcall.idx = (s_wcall.idx + 1) % s_wchan_n;
-        uint32_t hz = s_wchan[s_wcall.idx].hz;
+        const unsigned idx = s_wcall.order[++s_wcall.attempt];
+        uint32_t hz = s_wchan[idx].hz;
         char to[ALE_ADDRESS_MAX + 1];
         wname(s_wcall.to, to, sizeof(to));
-        if (ale_engine_tune(s_engine, hz, s_wchan[s_wcall.idx].mode)
+        if (ale_engine_tune(s_engine, hz, s_wchan[idx].mode)
             && wale_link_call(s_wale, s_wcall.to, s_wcall.traffic, s_wcall.text, s_wcall.waveform,
                               s_wcall.capture_ms, now))
             HLOGI(LOG_C, "4G: calling %s again, on %u Hz", to, hz);
@@ -1529,8 +1536,8 @@ static int waveform_of(int waveform)
 
 /* Our 4G call to `to`, asking for what amd's tokens ask (data, voice) in
  * its traffic type, the rest of amd as its text message, in waveform
- * (ALE_WALE_*). In scan mode it goes round the channel list from the
- * channel we are on. */
+ * (ALE_WALE_*). Scan mode uses the shared ranking, starting with the
+ * current channel when scores tie. Listen mode stays on the dial. */
 static int call_4g(const char *to, const char *amd, int waveform)
 {
     if (!s_wale)
@@ -1548,11 +1555,25 @@ static int call_4g(const char *to, const char *amd, int waveform)
     if (s_link_up || s_wcall.active || s_wtx.on || (st != WALE_IDLE && st != WALE_CAPTURED)
         || !ale_engine_hold(s_engine, true))
         return ALE_LINK_EBUSY;
-    const uint32_t hz = channel_hz();
-    unsigned idx = 0;
-    for (unsigned i = 0; i < s_wchan_n; i++)
-        if (s_wchan[i].hz == hz)
-            idx = i;
+    uint32_t hz = channel_hz();
+    if (s_mode == ALE_START_SCAN && s_wchan_n)
+    {
+        uint32_t freqs[WALE_CHANNELS_MAX];
+        unsigned first = 0;
+        for (unsigned i = 0; i < s_wchan_n; i++)
+        {
+            freqs[i] = s_wchan[i].hz;
+            if (freqs[i] == hz)
+                first = i;
+        }
+        for (unsigned i = 0; i < s_wchan_n; i++)
+            s_wcall.order[i] = (first + i) % s_wchan_n;
+        ale_engine_rank(s_engine, to, freqs, s_wcall.order, s_wchan_n);
+        const unsigned best = s_wcall.order[0];
+        if (freqs[best] != hz && !ale_engine_tune(s_engine, freqs[best], s_wchan[best].mode))
+            return ALE_LINK_EBUSY;
+        hz = freqs[best];
+    }
     const uint8_t traffic = traffic_of_amd(amd);
     const uint32_t capture = wale_capture_ms();
     char text[ALE_AMD_MAX + 1];
@@ -1567,7 +1588,7 @@ static int call_4g(const char *to, const char *amd, int waveform)
     s_wcall.traffic = traffic;
     s_wcall.waveform = wf;
     s_wcall.capture_ms = capture;
-    s_wcall.idx = idx;
+    s_wcall.attempt = 0;
     s_wcall.left = s_mode == ALE_START_SCAN && s_wchan_n ? s_wchan_n - 1 : 0;
     s_we_called = true;
     s_call_data = traffic == WALE_TRAFFIC_MERCURY;
