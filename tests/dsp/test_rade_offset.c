@@ -182,6 +182,43 @@ static void test_bad_iq_recovery(void)
     rade_close(rx);
 }
 
+/* A sparse channel estimate alone is not an end marker. Alternate the
+ * delay of a pilot so each symbol remains sparse but the waveform does
+ * not repeat. Follow with more speech and the real repeated pilot. */
+static void test_end_requires_repeated_pilot(void)
+{
+    struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
+    TEST_ASSERT_NOT_NULL(rx);
+    const int ns = RADE_V2_SYM_LEN, mid = QUIET + 2 * RADE_MODEM_SAMPLE_RATE;
+    const RADE_COMP *pilot = rx->rx_v2.ofdm.eoo;
+    static RADE_COMP wave[SIG_MAX];
+    memcpy(wave, sig, sig_n * sizeof(*wave));
+    for (int j = 0; j < RADE_V2_N_EOO_SYMS; j++) {
+        const int shift = j % 2 ? 8 : -8;
+        for (int i = 0; i < ns; i++)
+            wave[mid + j * ns + i] = pilot[RADE_V2_NCP +
+                (i - RADE_V2_NCP + shift + RADE_V2_M) % RADE_V2_M];
+    }
+    rade_bpf_process(&rx->tx_v2.bpf, wave + mid, wave + mid, RADE_V2_NEOO);
+    TEST_ASSERT_EQUAL_INT(RADE_V2_NEOO, rade_tx_eoo(rx, wave + sig_n));
+    int markers = 0, after = 0;
+    float features[RADE_V2_FEATURES_OUT];
+    for (int at = 0; at + rade_nin(rx) <= sig_n + RADE_V2_NEOO + QUIET; ) {
+        int n = rade_nin(rx), eoo = 0;
+        int got = rade_rx(rx, features, &eoo, NULL, wave + at);
+        at += n;
+        if (eoo) {
+            TEST_ASSERT_GREATER_THAN_MESSAGE(sig_n, at, "speech cut by false end");
+            markers++;
+        }
+        if (got && at > mid + RADE_V2_NEOO && at < sig_n)
+            after++;
+    }
+    TEST_ASSERT_GREATER_THAN(35, after);
+    TEST_ASSERT_EQUAL_INT(1, markers);
+    rade_close(rx);
+}
+
 /* Clock errors in either direction accumulate more than two guard intervals. */
 static void test_clock_difference(void)
 {
@@ -211,6 +248,7 @@ int main(void)
     RUN_TEST(test_offsets);
     RUN_TEST(test_next_station);
     RUN_TEST(test_bad_iq_recovery);
+    RUN_TEST(test_end_requires_repeated_pilot);
     RUN_TEST(test_clock_difference);
     return UNITY_END();
 }

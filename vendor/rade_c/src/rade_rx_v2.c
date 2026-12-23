@@ -538,7 +538,29 @@ float rade_rx_v2_get_data_symbol(const rade_rx_v2_state *rx) {
 static int detect_eoo(rade_rx_v2_state *rx) {
     float metric = rade_v2_ofdm_eoo_metric(&rx->ofdm, rx->rx_sym_td);
     rx->eoo_smooth = ALPHA_EOO * rx->eoo_smooth + (1.0f - ALPHA_EOO) * metric;
-    return (rx->eoo_smooth > TEOO);
+    if (rx->eoo_smooth <= TEOO)
+        return 0;
+
+    /* Some voiced sounds give a sparse channel estimate even on a clean
+       link. The end marker repeats the same pilot six times. On strong
+       signals insist on correlation between adjacent symbols too.
+       With independent noise, repeated symbols have expected correlation
+       S/(S+N). Allow 4 dB below the 3 kHz estimate for the backed-off
+       pilot and fading, and cap the requirement for changing channels. */
+    const float min_corr = fminf(0.7f, 1.0f / (1.0f + powf(10.0f, (4.0f - rx->snr_est_dB) / 10.0f)));
+
+    /* Magnitude ignores the phase turn between symbols, including any
+       whole-carrier offset. Skip the cyclic prefixes. */
+    RADE_COMP cross = {0, 0};
+    float prev_power = 0.0f, curr_power = 0.0f;
+    for (int i = RADE_V2_NCP; i < RADE_V2_SYM_LEN; i++) {
+        RADE_COMP prev = rx->rx_i[i];
+        RADE_COMP curr = rx->rx_i[i + RADE_V2_SYM_LEN];
+        cross = rade_cadd(cross, rade_cmul(rade_cconj(prev), curr));
+        prev_power += rade_cabs2(prev);
+        curr_power += rade_cabs2(curr);
+    }
+    return rade_cabs2(cross) > min_corr * min_corr * prev_power * curr_power;
 }
 
 /*---------------------------------------------------------------------------*\
