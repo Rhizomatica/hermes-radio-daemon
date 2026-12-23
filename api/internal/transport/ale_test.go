@@ -16,6 +16,8 @@ import (
 // its state (or never, with answer false), and a terminate ends the link.
 type fakeAle struct {
 	mu        sync.Mutex
+	handoff   string
+	id        uint64
 	mode      string
 	state     string
 	peer      string
@@ -31,7 +33,7 @@ func newAle(mode string) *fakeAle {
 	if mode == "monitor" {
 		idle = "OFF"
 	}
-	return &fakeAle{mode: mode, state: idle, answer: true, linkPolls: 2}
+	return &fakeAle{handoff: "data", mode: mode, state: idle, answer: true, linkPolls: 2}
 }
 
 func (a *fakeAle) AleState() rad.AleState {
@@ -47,24 +49,25 @@ func (a *fakeAle) AleState() rad.AleState {
 			}
 		}
 	}
-	return rad.AleState{Running: true, Mode: a.mode, State: a.state, Peer: a.peer}
+	return rad.AleState{Call: rad.AleSession{ID: a.id}, Handoff: a.handoff, Running: true, Mode: a.mode, State: a.state, Peer: a.peer}
 }
 
-func (a *fakeAle) AleCall(to, amd, generation, waveform string) error {
+func (a *fakeAle) AleCall(to, amd, generation, waveform string) (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.state != "IDLE" && a.state != "SCANNING" {
-		return errors.New("busy")
+		return 0, errors.New("busy")
 	}
 	a.called = append(a.called, to+" "+amd)
 	a.state, a.peer, a.polls = "CALLING", to, 0
-	return nil
+	a.id++
+	return a.id, nil
 }
 
-func (a *fakeAle) AleTerminate() error {
+func (a *fakeAle) AleTerminate(id uint64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.state != "LINKED" {
+	if a.state != "LINKED" || id != a.id {
 		return errors.New("no link")
 	}
 	a.ended++
@@ -261,5 +264,40 @@ func TestCallOverAleSOS(t *testing.T) {
 	waitIdle(t)
 	if called, _ := a.snapshot(); !reflect.DeepEqual(called, []string{"B0AA ^D ^Q:0 ^SOS"}) {
 		t.Errorf("ALE calls %q", called)
+	}
+}
+
+func TestNoTransferOnVoiceLink(t *testing.T) {
+	fastAle(t)
+	a := newAle("listen")
+	a.handoff = "voice"
+	l := New(Settings{}, newFake()).WithAle(a)
+	if _, err := l.aleLink(context.Background(), "B0AB", "^D"); err == nil {
+		t.Fatal("accepted a voice handoff")
+	}
+}
+
+func TestTransferStopsOnReplacement(t *testing.T) {
+	station(t, ptr(sysFile), nil)
+	fastAle(t)
+	f, a := newFake(), newAle("listen")
+	l := New(Settings{Prefer: UUCP}, f).WithAle(a)
+	stopped := false
+	f.callHook = func(ctx context.Context) {
+		a.mu.Lock()
+		a.id++ // a different call to the same station
+		a.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			stopped = true
+		case <-time.After(time.Second):
+		}
+	}
+	if _, err := l.Call("B0AB", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t)
+	if _, ended := a.snapshot(); !stopped || ended != 0 {
+		t.Fatalf("stopped=%v terminated=%d", stopped, ended)
 	}
 }

@@ -51,6 +51,7 @@ type Stub struct {
 	ale             AleState // off (Running false) until SetAle
 	aleEvents       []AleEvent
 	aleSounds       []bool // AleSound's: true for TWAS
+	aleNextID       uint64
 	aleLastAmd      string // AleCall's
 	aleLastGen      string // AleCall's generation
 	aleLastWaveform string // AleCall's or AleSound's waveform
@@ -537,6 +538,7 @@ func (s *Stub) AleStop() error {
 	return s.aleAct(func(a *AleState) error {
 		a.Mode, a.State, a.Owner, a.Peer, a.Transmitting = "monitor", "OFF", "none", "", false
 		a.CallWaiting = false
+		a.Call = AleSession{}
 		return nil
 	})
 }
@@ -547,11 +549,14 @@ func aleArgsValid(generation, waveform string) bool {
 		(waveform == "" || waveform == "deep" || waveform == "fast")
 }
 
-func (s *Stub) AleCall(to, amd, generation, waveform string) error {
-	if !aleArgsValid(generation, waveform) {
-		return ErrInvalid
+func (s *Stub) AleHistory() []AleSession { return nil }
+
+func (s *Stub) AleCall(to, amd, generation, waveform string) (uint64, error) {
+	if !aleArgsValid(generation, waveform) && generation != "auto" {
+		return 0, ErrInvalid
 	}
-	return s.aleAct(func(a *AleState) error {
+	var id uint64
+	err := s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
 		}
@@ -559,9 +564,19 @@ func (s *Stub) AleCall(to, amd, generation, waveform string) error {
 			return ErrBusy
 		}
 		a.State, a.Peer, a.Transmitting = "CALLING", to, true
+		s.aleNextID++
+		id = s.aleNextID
+		a.Call = AleSession{ID: id, Peer: to, StartedMs: time.Now().UnixMilli(), Generation: a.Generation, Service: "none"}
+		if a.Call.Generation == "" {
+			a.Call.Generation = "2g"
+		}
+		if generation == "2g" || generation == "4g" {
+			a.Call.Generation = generation
+		}
 		s.aleLastAmd, s.aleLastGen, s.aleLastWaveform = amd, generation, waveform
 		return nil
 	})
+	return id, err
 }
 
 // AleLastGeneration is the generation the last call asked for ("" for
@@ -587,25 +602,26 @@ func (s *Stub) AleLastAmd() string {
 	return s.aleLastAmd
 }
 
-func (s *Stub) aleFrom(want, to string) error {
+func (s *Stub) aleFrom(id uint64, want, to string) error {
 	return s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
 		}
-		if a.State != want {
+		if a.State != want || (id != 0 && a.Call.ID != id) {
 			return ErrBusy
 		}
 		a.State, a.CallWaiting = to, false
 		if to != "LINKED" {
+			a.Call = AleSession{}
 			a.Peer = ""
 		}
 		return nil
 	})
 }
 
-func (s *Stub) AleAccept() error    { return s.aleFrom("HANDSHAKE", "LINKED") }
-func (s *Stub) AleReject() error    { return s.aleFrom("HANDSHAKE", "IDLE") }
-func (s *Stub) AleTerminate() error { return s.aleFrom("LINKED", "IDLE") }
+func (s *Stub) AleAccept(id uint64) error    { return s.aleFrom(id, "HANDSHAKE", "LINKED") }
+func (s *Stub) AleReject(id uint64) error    { return s.aleFrom(id, "HANDSHAKE", "IDLE") }
+func (s *Stub) AleTerminate(id uint64) error { return s.aleFrom(id, "LINKED", "IDLE") }
 func (s *Stub) AleSound(twas bool, generation, waveform string) error {
 	if !aleArgsValid(generation, waveform) {
 		return ErrInvalid

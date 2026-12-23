@@ -244,7 +244,7 @@ function connect() {
       absent('');
       showState();
     } else if (m.type === 'event' && m.topic === 'ale.events') {
-      addEvent(m.data, !m.snapshot);
+      addEvent(m.data);
     } else if (m.type === 'reply' && m.id === 'sub') {
       if (!m.ok) absent('ALE is not running on this station: ale:enable_ale in core.ini turns it on.');
     } else if (m.type === 'reply') {
@@ -319,10 +319,18 @@ function showState() {
   $('soundtwas').disabled = $('sound').disabled;
   // a 4G call can be cancelled before its link is up
   $('terminate').disabled = !may('ale.terminate') ||
-    !(a.state === 'LINKED' || (a.generation === '4g' && (a.state === 'LBT' || a.state === 'WAITING')));
+    !(a.state === 'LINKED' ||
+      (a.generation === '2g' && a.call && a.call.direction === 'outgoing' && a.call.phase === 'calling') ||
+      (a.generation === '4g' && (a.state === 'LBT' || a.state === 'WAITING')));
   $('accept').disabled = !may('ale.accept');
   $('reject').disabled = !may('ale.reject');
-  if (!live || a.auto_respond) $('incoming').hidden = true;
+  // The snapshot is authoritative even when we missed the call event.
+  $('incoming').hidden = !live || !a.call_waiting;
+  if (live && a.call_waiting) {
+    $('caller').textContent = a.peer || '?';
+    $('calleramd').textContent = a.call && lastAMD && lastAMD.call_id === a.call.id && lastAMD.text ?
+      'AMD: ' + lastAMD.text : '';
+  }
 }
 
 // ── the operator's actions ───────────────────────────────────────────────
@@ -343,9 +351,11 @@ function withGen(args) {
 }
 $('sound').addEventListener('click', function () { act('ale.sound', withGen({})); });
 $('soundtwas').addEventListener('click', function () { act('ale.sound', withGen({twas: true})); });
-$('terminate').addEventListener('click', function () { act('ale.terminate'); });
-$('accept').addEventListener('click', function () { $('incoming').hidden = true; act('ale.accept'); });
-$('reject').addEventListener('click', function () { $('incoming').hidden = true; act('ale.reject'); });
+['terminate', 'accept', 'reject'].forEach(function (action) {
+  $(action).addEventListener('click', function () {
+    if (ale && ale.call) act('ale.' + action, {call_id: ale.call.id});
+  });
+});
 ['to', 'amd'].forEach(function (id) {
   $(id).addEventListener('input', function () {
     var p = this.selectionStart;
@@ -393,17 +403,8 @@ function describe2(e) {
   default: return e.kind;
   }
 }
-// A live call event (not the history) asks the operator, until the
-// handshake ends: a state other than HANDSHAKE, a link, or its end. A 4G
-// call asks only once it rings (the state RINGING after its call event),
-// and for a few seconds: as long as its caller still waits.
-var lastCall4g = null;
-function showIncoming(e) {
-  $('caller').textContent = e.peer || '?';
-  $('calleramd').textContent = e.text ? 'AMD: ' + e.text : '';
-  $('incoming').hidden = false;
-}
-function addEvent(e, live) {
+var lastAMD = null;
+function addEvent(e) {
   if (!e || seen[e.id]) return;
   seen[e.id] = true;
   var box = $('events'), row = document.createElement('div'), meta = document.createElement('span');
@@ -417,14 +418,9 @@ function addEvent(e, live) {
   box.insertBefore(row, box.firstChild);
   while (box.children.length > EVENTS_SHOWN) box.removeChild(box.lastChild);
 
-  if (live && e.kind === 'call' && e.generation !== '4g' && ale && !ale.auto_respond) {
-    showIncoming(e);
-  } else if (live && e.kind === 'call') {
-    lastCall4g = e;
-  } else if (live && e.kind === 'state' && e.text === 'RINGING' && lastCall4g) {
-    showIncoming(lastCall4g);
-  } else if (e.kind === 'linked' || e.kind === 'terminated' || (e.kind === 'state' && e.text !== 'HANDSHAKE')) {
-    $('incoming').hidden = true;
+  if (e.call_id && e.text && (e.kind === 'call' || e.kind === 'amd')) {
+    lastAMD = e;
+    if (ale && ale.call_waiting) showState();
   }
 }
 $('showwords').addEventListener('change', function () {

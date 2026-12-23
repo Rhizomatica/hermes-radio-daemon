@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"math"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,29 +31,35 @@ const amdMax = 90
 
 // State is AleState (api-rest.yaml).
 type State struct {
-	Running        bool    `json:"running"`
-	Mode           string  `json:"mode"`
-	State          string  `json:"state"`
-	Self           string  `json:"self"`
-	Peer           *string `json:"peer"`
-	FrequencyHz    uint32  `json:"frequency_hz"`
-	Sideband       string  `json:"sideband"`
-	Transmitting   bool    `json:"transmitting"`
-	LinkSeconds    uint32  `json:"link_seconds"`
-	Votes          int     `json:"votes"`
-	Channels       int     `json:"channels"`
-	Owner          string  `json:"owner"`
-	Handoff        string  `json:"handoff"`
-	ChannelHeardAt *string `json:"channel_heard_at"`
-	AutoRespond    bool    `json:"auto_respond"`
-	SamplesDropped uint64  `json:"samples_dropped"`
-	Generation     string  `json:"generation"`
-	CallsGen       string  `json:"calls_generation"`
-	CallWaiting    bool    `json:"call_waiting"`
+	Call           *Call    `json:"call"`
+	VoiceReady     bool     `json:"voice_ready"`
+	ARQActive      bool     `json:"arq_active"`
+	RadeSync       bool     `json:"rade_sync"`
+	RadeSNRdB      *float32 `json:"rade_snr_db"`
+	Running        bool     `json:"running"`
+	Mode           string   `json:"mode"`
+	State          string   `json:"state"`
+	Self           string   `json:"self"`
+	Peer           *string  `json:"peer"`
+	FrequencyHz    uint32   `json:"frequency_hz"`
+	Sideband       string   `json:"sideband"`
+	Transmitting   bool     `json:"transmitting"`
+	LinkSeconds    uint32   `json:"link_seconds"`
+	Votes          int      `json:"votes"`
+	Channels       int      `json:"channels"`
+	Owner          string   `json:"owner"`
+	Handoff        string   `json:"handoff"`
+	ChannelHeardAt *string  `json:"channel_heard_at"`
+	AutoRespond    bool     `json:"auto_respond"`
+	SamplesDropped uint64   `json:"samples_dropped"`
+	Generation     string   `json:"generation"`
+	CallsGen       string   `json:"calls_generation"`
+	CallWaiting    bool     `json:"call_waiting"`
 }
 
 // Event is AleEvent (api-rest.yaml).
 type Event struct {
+	CallID      *string `json:"call_id"`
 	ID          uint64  `json:"id"`
 	At          string  `json:"at"`
 	Kind        string  `json:"kind"`
@@ -72,6 +80,46 @@ func str(s string) *string {
 	return &s
 }
 
+// Call stays the same across channel attempts. Phase describes the
+// application workflow, while State.State retains the engine detail.
+type Call struct {
+	ID          string  `json:"id"`
+	Phase       string  `json:"phase"`
+	Direction   string  `json:"direction"`
+	Peer        string  `json:"peer"`
+	Generation  string  `json:"generation"`
+	FrequencyHz uint32  `json:"frequency_hz"`
+	Service     string  `json:"service"`
+	VoiceMode   *string `json:"voice_mode"`
+	StartedAt   string  `json:"started_at"`
+	LinkedAt    *string `json:"linked_at"`
+	EndedAt     *string `json:"ended_at"`
+	Reason      *string `json:"reason"`
+}
+
+func callOf(c rad.AleSession) *Call {
+	if c.ID == 0 {
+		return nil
+	}
+	stamp := func(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.RFC3339Nano) }
+	out := &Call{ID: strconv.FormatUint(c.ID, 10), Direction: "outgoing", Phase: "calling", Peer: c.Peer,
+		Generation: c.Generation, FrequencyHz: c.FrequencyHz, Service: c.Service, VoiceMode: str(c.VoiceMode), StartedAt: stamp(c.StartedMs)}
+	if c.Incoming {
+		out.Direction = "incoming"
+		out.Phase = "answering"
+	}
+	if c.LinkedMs != 0 {
+		out.LinkedAt = str(stamp(c.LinkedMs))
+		out.Phase = "linked"
+	}
+	if c.EndedMs != 0 {
+		out.EndedAt = str(stamp(c.EndedMs))
+		out.Phase = "ended"
+		out.Reason = str(c.Reason)
+	}
+	return out
+}
+
 func stateOf(s rad.AleState) State {
 	out := State{
 		Running: s.Running, Mode: s.Mode, State: s.State, Self: s.Self, Peer: str(s.Peer),
@@ -80,6 +128,20 @@ func stateOf(s rad.AleState) State {
 		AutoRespond: s.AutoRespond, SamplesDropped: s.SamplesDropped,
 		Generation: s.Generation, CallsGen: s.CallsGeneration,
 		CallWaiting: s.CallWaiting,
+		Call:        callOf(s.Call), VoiceReady: s.VoiceReady, ARQActive: s.ARQActive, RadeSync: s.RadeSync,
+	}
+	if out.Call != nil {
+		switch {
+		case s.Ending || s.State == "TERMINATING":
+			out.Call.Phase = "ending"
+		case s.CallWaiting:
+			out.Call.Phase = "ringing"
+		case s.VoiceReady || s.ARQActive:
+			out.Call.Phase = "active"
+		}
+	}
+	if s.RadeSync && !math.IsNaN(float64(s.RadeSNRdB)) && !math.IsInf(float64(s.RadeSNRdB), 0) {
+		out.RadeSNRdB = &s.RadeSNRdB
 	}
 	if out.Generation == "" {
 		out.Generation = "2g"
@@ -121,6 +183,9 @@ func eventOf(e rad.AleEvent) Event {
 	if out.Generation == "" {
 		out.Generation = "2g"
 	}
+	if e.CallID != 0 {
+		out.CallID = str(strconv.FormatUint(e.CallID, 10))
+	}
 	if e.FrequencyHz != 0 {
 		hz := e.FrequencyHz
 		out.FrequencyHz = &hz
@@ -146,20 +211,21 @@ func Register(rt *api.Router) {
 	h := handlers{rt.Radio()}
 	rt.Op("getAleState", h.getState)
 	rt.Op("getAleEvents", h.getEvents)
+	rt.Op("getAleCalls", h.getCalls)
 	rt.Op("startAle", h.rest(h.start))
 	rt.Op("stopAle", h.rest(func(jsontext.Value) error { return h.r.AleStop() }))
 	rt.Op("callAle", h.rest(h.call))
-	rt.Op("acceptAle", h.rest(func(jsontext.Value) error { return h.r.AleAccept() }))
-	rt.Op("rejectAle", h.rest(func(jsontext.Value) error { return h.r.AleReject() }))
-	rt.Op("terminateAle", h.rest(func(jsontext.Value) error { return h.r.AleTerminate() }))
+	rt.Op("acceptAle", h.rest(guarded(h.r.AleAccept)))
+	rt.Op("rejectAle", h.rest(guarded(h.r.AleReject)))
+	rt.Op("terminateAle", h.rest(guarded(h.r.AleTerminate)))
 	rt.Op("soundAle", h.rest(h.sound))
 
 	rt.Command("ale.start", spec.RoleOperator, h.cmd(h.start))
 	rt.Command("ale.stop", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleStop() }))
 	rt.Command("ale.call", spec.RoleOperator, h.cmd(h.call))
-	rt.Command("ale.accept", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleAccept() }))
-	rt.Command("ale.reject", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleReject() }))
-	rt.Command("ale.terminate", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleTerminate() }))
+	rt.Command("ale.accept", spec.RoleOperator, h.cmd(guarded(h.r.AleAccept)))
+	rt.Command("ale.reject", spec.RoleOperator, h.cmd(guarded(h.r.AleReject)))
+	rt.Command("ale.terminate", spec.RoleOperator, h.cmd(guarded(h.r.AleTerminate)))
 	rt.Command("ale.sound", spec.RoleOperator, h.cmd(h.sound))
 
 	rt.Topic("ale.state", spec.RoleReadonly, h.topicState)
@@ -177,6 +243,30 @@ type fieldError struct{ field, msg string }
 func (e fieldError) Error() string { return e.field + ": " + e.msg }
 
 // ── one validator for each REST body and its command ──
+
+// A missing ID preserves existing operator clients. Reject empty, null,
+// zero and malformed IDs so a failed guard cannot become unconditional.
+func guarded(action func(uint64) error) func(jsontext.Value) error {
+	return func(args jsontext.Value) error {
+		var a struct {
+			ID jsontext.Value `json:"call_id"`
+		}
+		if err := decode(args, &a); err != nil {
+			return err
+		}
+		if len(a.ID) == 0 {
+			return action(0)
+		}
+		var id string
+		if err := api.DecodeArgs(a.ID, &id); err == nil {
+			n, err := strconv.ParseUint(id, 10, 64)
+			if err == nil && n > 0 && strconv.FormatUint(n, 10) == id {
+				return action(n)
+			}
+		}
+		return fieldError{"call_id", "expected the current call ID"}
+	}
+}
 
 func (h handlers) start(args jsontext.Value) error {
 	var a struct {
@@ -223,6 +313,11 @@ func (h handlers) call(args jsontext.Value) error {
 		return err
 	}
 	if token != "" {
+		for _, word := range strings.Fields(amd) {
+			if word == "^D" || strings.HasPrefix(word, "^V:") {
+				return fieldError{"amd", "handoff already specified"}
+			}
+		}
 		amd = strings.TrimSpace(token + " " + amd)
 	}
 	if amd != "" {
@@ -236,14 +331,20 @@ func (h handlers) call(args jsontext.Value) error {
 		}
 	}
 	gen, err := generationOf(a.Generation)
-	if err != nil {
+	if a.Generation != nil && *a.Generation == "auto" {
+		gen = "auto"
+	} else if err != nil {
 		return err
 	}
 	wf, err := h.waveformOf(a.Waveform, gen)
 	if err != nil {
 		return err
 	}
-	return h.r.AleCall(*a.To, amd, gen, wf)
+	id, err := h.r.AleCall(*a.To, amd, gen, wf)
+	if err == nil && h.r.AleState().Call.ID != id {
+		return rad.ErrBusy
+	}
+	return err
 }
 
 // generationOf is a call's or sounding's generation: "2g", "4g", or ""
@@ -348,6 +449,14 @@ func decode(args jsontext.Value, dst any) error {
 
 func (h handlers) getState(w http.ResponseWriter, r *http.Request) {
 	api.JSON(w, http.StatusOK, stateOf(h.r.AleState()))
+}
+
+func (h handlers) getCalls(w http.ResponseWriter, r *http.Request) {
+	calls := []*Call{}
+	for _, c := range h.r.AleHistory() {
+		calls = append(calls, callOf(c))
+	}
+	api.JSON(w, http.StatusOK, map[string]any{"data": calls})
 }
 
 func (h handlers) getEvents(w http.ResponseWriter, r *http.Request) {

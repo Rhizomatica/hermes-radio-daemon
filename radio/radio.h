@@ -974,6 +974,8 @@ typedef struct {
     _Atomic uint16_t dstar_rx_crypto;
     /* rade_vc_status of the RADE V2 over being received, the same codes. */
     _Atomic uint16_t rade_rx_crypto;
+    _Atomic int64_t rade_sync_ms;   /* last synced RX block, CLOCK_MONOTONIC */
+    _Atomic float rade_snr_db;      /* 3 kHz estimate for that block */
 } radio;
 
 /* digi_tx_queue helpers (defined in cfg_utils.c or radio_websocket.c). */

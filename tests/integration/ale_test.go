@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -51,4 +52,57 @@ func TestALEListenerSurvivesWebSocketClose(t *testing.T) {
 	// Allow the worker to process any stop requested on disconnect.
 	time.Sleep(500 * time.Millisecond)
 	check()
+}
+
+func TestALECallIdentityAndHistory(t *testing.T) {
+	needGoAPI(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/addresses", []byte("AB1CDE4 1\nXY2ZA 2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := startAPIDaemon(t, "log_level = info", "capture_device = null", "playback_device = null", "[ale]", "enable_ale = 1", "start = listen", "self_address = AB1CDE4", "generation = 2g", "wale_address_file = "+dir+"/addresses", "lqa_file = "+dir+"/test.dat")
+	if strings.Contains(d.Log(), "built without ALE") {
+		t.Skip("daemon built without PC-ALE")
+	}
+	token := setupAPI(t, d)
+	request := func(method, path, body string, status int) map[string]any {
+		t.Helper()
+		r := callAuth(t, method, apiBase(d)+"/ale"+path, body, token)
+		if r.status != status {
+			t.Fatalf("%s %s got %d %v\n%s", method, path, r.status, r.body, d.Log())
+		}
+		return r.body
+	}
+	var previous string
+	for _, tc := range []struct{ peer, gen string }{{"XY2ZA", "4g"}, {"XY2ZB", "2g"}} {
+		st := request("POST", "/call", `{"to":"`+tc.peer+`","generation":"auto","handoff":"voice","voice_mode":"rade"}`, 200)
+		c, ok := st["call"].(map[string]any)
+		if !ok || c["generation"] != tc.gen || c["peer"] != tc.peer || c["voice_mode"] != "rade" || st["voice_ready"] != false || st["rade_snr_db"] != nil {
+			t.Fatalf("placing call: %v", st)
+		}
+		id, _ := c["id"].(string)
+		if id == "" || id == previous {
+			t.Fatalf("bad call ID %q", id)
+		}
+		request("POST", "/terminate", `{"call_id":"1"}`, 409)
+		if cur := request("GET", "", "", 200)["call"]; cur == nil || cur.(map[string]any)["id"] != id {
+			t.Fatalf("lost current call %v", cur)
+		}
+		reason := "ale.stop"
+		if tc.gen == "2g" {
+			reason = "cancelled"
+			st = request("POST", "/terminate", `{"call_id":"`+id+`"}`, 200)
+			if st["call"] != nil || st["mode"] != "listen" {
+				t.Fatalf("after cancel %v", st)
+			}
+		}
+		request("POST", "/stop", "", 200)
+		page := request("GET", "/calls", "", 200)
+		calls, _ := page["data"].([]any)
+		if len(calls) == 0 || calls[0].(map[string]any)["id"] != id || calls[0].(map[string]any)["reason"] != reason {
+			t.Fatalf("history: %v", page)
+		}
+		previous = id
+		request("POST", "/start", `{"mode":"listen"}`, 200)
+	}
 }

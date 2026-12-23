@@ -282,24 +282,36 @@ const (
 
 // Radio is what the API layer may do with the daemon. Every method is safe
 // from any goroutine.
+// AleSession follows one attempt across channels until it ends.
+type AleSession struct {
+	ID                                           uint64
+	StartedMs, LinkedMs, EndedMs                 int64
+	Peer, Generation, Service, VoiceMode, Reason string
+	FrequencyHz                                  uint32
+	Incoming                                     bool
+}
+
 // AleState is ALE's state (radiod_api_ale_state).
 type AleState struct {
-	Running        bool
-	Mode           string // monitor, listen, scan
-	State          string // OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR
-	Self           string
-	Peer           string // "" for none
-	FrequencyHz    uint32
-	USB            bool
-	Transmitting   bool
-	LinkSeconds    uint32
-	Votes          int
-	Channels       int
-	Owner          string    // none, ale, ale_channel
-	Handoff        string    // none, voice, data: what the link up now went to
-	ChannelHeard   time.Time // others last heard using the channel; zero never
-	AutoRespond    bool
-	SamplesDropped uint64
+	Call                                    AleSession
+	VoiceReady, Ending, ARQActive, RadeSync bool
+	RadeSNRdB                               float32
+	Running                                 bool
+	Mode                                    string // monitor, listen, scan
+	State                                   string // OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR
+	Self                                    string
+	Peer                                    string // "" for none
+	FrequencyHz                             uint32
+	USB                                     bool
+	Transmitting                            bool
+	LinkSeconds                             uint32
+	Votes                                   int
+	Channels                                int
+	Owner                                   string    // none, ale, ale_channel
+	Handoff                                 string    // none, voice, data: what the link up now went to
+	ChannelHeard                            time.Time // others last heard using the channel; zero never
+	AutoRespond                             bool
+	SamplesDropped                          uint64
 	// Generation is whose state this is: "2g", or "4g" while 4G (WALE)
 	// has the channel (its states: IDLE, CAPTURED, LBT, CALLING, WAITING,
 	// RINGING, CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING).
@@ -312,6 +324,7 @@ type AleState struct {
 
 // AleEvent is one of ALE's events (radiod_api_ale_event).
 type AleEvent struct {
+	CallID      uint64
 	Seq         uint64
 	TimeMs      int64
 	Kind        string // word, state, call, linked, terminated, amd, channel, sounding, wale_pdu
@@ -392,6 +405,7 @@ type Radio interface {
 
 	// AleState is ALE's state; Running false without ALE.
 	AleState() AleState
+	AleHistory() []AleSession
 	// AleEvents returns up to max events after seq `after`, oldest first,
 	// and the newest seq: ErrNotSupported without ALE.
 	AleEvents(after uint64, max int) ([]AleEvent, uint64, error)
@@ -404,10 +418,10 @@ type Radio interface {
 	// "fast"; "" for ale:wale_waveform), which is ErrInvalid for a 2G one.
 	AleStart(mode string) error
 	AleStop() error
-	AleCall(to, amd, generation, waveform string) error
-	AleAccept() error
-	AleReject() error
-	AleTerminate() error
+	AleCall(to, amd, generation, waveform string) (uint64, error)
+	AleAccept(id uint64) error
+	AleReject(id uint64) error
+	AleTerminate(id uint64) error
 	AleSound(twas bool, generation, waveform string) error // TWAS: "here, but not taking calls"
 
 	DigiSettings() DigiSettings

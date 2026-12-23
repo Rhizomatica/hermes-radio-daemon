@@ -312,3 +312,51 @@ func TestWaveform(t *testing.T) {
 		t.Errorf("call asked for %q, want deep", got)
 	}
 }
+
+func TestSessionGuardsAndReadiness(t *testing.T) {
+	e := testapi.New(t)
+	st := rad.AleState{Running: true, Mode: "listen", State: "HANDSHAKE", Peer: "SAM", CallWaiting: true,
+		Call: rad.AleSession{ID: 91, Incoming: true, Peer: "SAM", Generation: "2g", Service: "voice", VoiceMode: "rade", StartedMs: 1000}}
+	e.Radio.SetAle(st)
+	s := e.Do("GET", "/ale", "").JSON(t)
+	if c := s["call"].(map[string]any); c["phase"] != "ringing" || c["id"] != "91" || s["voice_ready"] != false || s["rade_snr_db"] != nil {
+		t.Fatalf("incoming %v", s)
+	}
+	for _, x := range []string{"null", `"0"`, `""`, `"091"`, "91"} {
+		if r := e.Do("POST", "/ale/accept", `{"call_id":`+x+`}`); r.Status != 422 {
+			t.Fatalf("invalid ID %s: %d %s", x, r.Status, r.Body)
+		}
+	}
+	if r := e.Do("POST", "/ale/reject", `{"call_id":"90"}`); r.Status != 409 {
+		t.Fatalf("stale reject: %d %s", r.Status, r.Body)
+	}
+	if r := e.Cmd("ale.accept", `{"call_id":"91"}`); r["ok"] != true {
+		t.Fatalf("accept: %v", r)
+	}
+	st.State, st.CallWaiting, st.VoiceReady, st.Call.LinkedMs = "LINKED", false, true, 2000
+	e.Radio.SetAle(st)
+	s = e.Do("GET", "/ale", "").JSON(t)
+	if s["voice_ready"] != true || s["rade_sync"] != false || s["rade_snr_db"] != nil {
+		t.Fatalf("ready without sync %v", s)
+	}
+	st.RadeSync, st.RadeSNRdB = true, -1.5
+	e.Radio.SetAle(st)
+	s = e.Do("GET", "/ale", "").JSON(t)
+	if s["rade_snr_db"] != -1.5 || s["rade_sync"] != true {
+		t.Fatalf("SNR %v", s)
+	}
+	if r := e.Cmd("ale.terminate", `{"call_id":"90"}`); errCode(r) != "busy" {
+		t.Fatalf("stale hangup %v", r)
+	}
+	if r := e.Do("POST", "/ale/terminate", `{"call_id":"91"}`); r.Status != 200 {
+		t.Fatalf("hangup %d %s", r.Status, r.Body)
+	}
+}
+
+func TestWebRTCIsNotAVoiceMode(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	if r := e.Do("POST", "/ale/call", `{"to":"SAM","handoff":"voice","voice_mode":"webrtc"}`); r.Status != 422 {
+		t.Fatalf("unexpected result %d %s", r.Status, r.Body)
+	}
+}

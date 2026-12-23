@@ -225,9 +225,22 @@ static void test_reasons(void)
     TEST_ASSERT_EQUAL_STRING("", ale_data_end_reason(ALE_DATA_GO_ON));
 }
 
+static void test_arq_receive_turn_and_disconnect(void)
+{
+    ale_data_session s;
+    ale_data_begin(&s, UP_MS);
+    ale_data_arq(&s, true, UP_MS + 1);
+    int64_t end = UP_MS + START_MS + IDLE_MS;
+    TEST_ASSERT_EQUAL_INT(ALE_DATA_GO_ON, ale_data_check(&s, &LIM, end, false, 0));
+    ale_data_arq(&s, false, end);
+    TEST_ASSERT_EQUAL_INT(ALE_DATA_GO_ON, ale_data_check(&s, &LIM, end + SETTLE_MS - 1, false, 0));
+    TEST_ASSERT_EQUAL_INT(ALE_DATA_END_ASKED, ale_data_check(&s, &LIM, end + SETTLE_MS, false, 0));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_arq_receive_turn_and_disconnect);
     RUN_TEST(test_data_token_is_a_whole_word);
     RUN_TEST(test_amd_without_handoff);
     RUN_TEST(test_answer_list);

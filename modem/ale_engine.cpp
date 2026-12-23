@@ -833,6 +833,25 @@ extern "C" bool ale_engine_reject(ale_engine *e)
     return true;
 }
 
+extern "C" bool ale_engine_cancel(ale_engine *e, bool resume_scan)
+{
+    if (!e->link)
+        return false;
+    LinkHost &l = *e->link;
+    const auto state = l.ctrl.state();
+    if (state != ALEState::CALLING && state != ALEState::HANDSHAKE)
+        return false;
+    l.ctrl.emergency_stop();
+    l.set_ptt(false);
+    l.peer.clear();
+    l.call_waiting = false;
+    if (resume_scan)
+        l.ctrl.start_scanning();
+    else
+        l.ctrl.start_available();
+    return true;
+}
+
 extern "C" bool ale_engine_terminate(ale_engine *e)
 {
     if (!e->link || e->link->ctrl.state() != ALEState::LINKED)

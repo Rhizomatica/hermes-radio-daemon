@@ -106,6 +106,8 @@ typedef struct
 {
     int64_t up_ms;               /* when the link was handed over */
     bool    started;             /* a frame was sent since */
+    bool    arq_active;
+    int64_t arq_last_ms;
     bool    end_asked;           /* the caller's call is over: end once quiet */
 } ale_data_session;
 
@@ -118,6 +120,9 @@ enum
 };
 
 void ale_data_begin(ale_data_session *s, int64_t now_ms);
+
+/* An in-process ARQ session spans receive turns with no local PTT. */
+void ale_data_arq(ale_data_session *s, bool active, int64_t now_ms);
 
 /* What to do now.  keyed: someone other than ALE has the radio keyed;
  * last_ms: when someone other than ALE last keyed or unkeyed it (any time

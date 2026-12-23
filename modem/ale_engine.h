@@ -167,6 +167,8 @@ bool ale_engine_call(ale_engine *e, const char *to, const char *amd);   /* amd m
 bool ale_engine_accept(ale_engine *e);
 bool ale_engine_reject(ale_engine *e);
 bool ale_engine_terminate(ale_engine *e);
+/* Cancel our outgoing attempt before the link is established. */
+bool ale_engine_cancel(ale_engine *e, bool resume_scan);
 /* A sounding: this station's address as TIS ("here, calls welcome"), or with
  * twas as TWAS ("here, but not taking calls": a beacon). */
 bool ale_engine_sound(ale_engine *e, bool twas);

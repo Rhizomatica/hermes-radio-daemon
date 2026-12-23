@@ -23,8 +23,8 @@ import (
 // Ale is the station's ALE link layer, as the calls drive it (rad.Radio).
 type Ale interface {
 	AleState() rad.AleState
-	AleCall(to, amd, generation, waveform string) error
-	AleTerminate() error
+	AleCall(to, amd, generation, waveform string) (uint64, error)
+	AleTerminate(id uint64) error
 }
 
 // AleDataToken in a call's AMD asks the station called for a data link
@@ -300,59 +300,80 @@ func (l *Layer) amd(t aleTarget) string {
 // callOne links with t by ALE, runs its call on the link, and ends the
 // link.
 func (l *Layer) callOne(ctx context.Context, t aleTarget) {
-	if err := l.aleLink(ctx, t.ale, l.amd(t)); err != nil {
+	id, err := l.aleLink(ctx, t.ale, l.amd(t))
+	if err != nil {
 		Log.Error("ALE call failed: not called", "station", t.addr, "ale", t.ale, "error", err)
 		return
 	}
 	Log.Info("ALE link up: calling", "station", t.addr, "ale", t.ale, "transport", t.kind)
 	name, args := l.backend(t.kind).callCmd(t.addr)
 	start := time.Now()
-	err := l.run.Call(ctx, name, args...)
+	// Stop the transport if the radio leaves this particular data link.
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(AlePoll)
+		defer tick.Stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-tick.C:
+				if !dataLink(l.ale.AleState(), id, t.ale) {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	err = l.run.Call(runCtx, name, args...)
+	cancel()
+	<-done
 	Log.Info("call over ALE ended", "station", t.addr, "seconds", int(time.Since(start).Seconds()),
 		"error", err)
 	// a data link ends once its channel is quiet (radiod's ale_link.c); one
 	// the station called already ended needs nothing
-	if st := l.ale.AleState(); st.State == "LINKED" && aleSame(st.Peer, t.ale) {
-		if err := l.ale.AleTerminate(); err != nil {
+	if dataLink(l.ale.AleState(), id, t.ale) {
+		if err := l.ale.AleTerminate(id); err != nil {
 			Log.Error("could not end the ALE link", "ale", t.ale, "error", err)
 		}
 	}
 }
 
-// aleLink calls addr by ALE with amd (asking for data), and waits for the
-// link.
-func (l *Layer) aleLink(ctx context.Context, addr, amd string) error {
-	if err := l.ale.AleCall(addr, amd, "", ""); err != nil {
-		return err
+func dataLink(st rad.AleState, id uint64, addr string) bool {
+	return id != 0 && st.Call.ID == id && st.State == "LINKED" && st.Handoff == "data" && !st.Ending && aleSame(st.Peer, addr)
+}
+
+// aleLink waits for the data handoff, which can follow LINKED by an over.
+func (l *Layer) aleLink(ctx context.Context, addr, amd string) (uint64, error) {
+	id, err := l.ale.AleCall(addr, amd, "", "")
+	if err != nil {
+		return 0, err
+	}
+	if id == 0 {
+		return 0, errors.New("missing ALE call id")
 	}
 	ctx, cancel := context.WithTimeout(ctx, AleLinkTimeout)
 	defer cancel()
 	tick := time.NewTicker(AlePoll)
 	defer tick.Stop()
-	calling := false
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			_ = l.ale.AleTerminate(id)
+			return 0, ctx.Err()
 		case <-tick.C:
 		}
 		st := l.ale.AleState()
-		switch st.State {
-		case "LINKED":
-			if aleSame(st.Peer, addr) {
-				return nil
-			}
-			return errors.New("linked with " + st.Peer + " instead")
-		// a 4G call: listening before it, calling, waiting for the
-		// confirm, and ending an unanswered try (modem/wale_link.h)
-		case "CALLING", "HANDSHAKE", "LBT", "WAITING", "TERMINATING":
-			calling = true
-		case "IDLE", "SCANNING":
-			if calling {
-				return errors.New("no answer")
-			}
-		case "OFF", "ERROR":
-			return errors.New("ALE is " + st.State)
+		if st.Call.ID != id || st.Ending || st.State == "OFF" || st.State == "ERROR" || st.State == "SCANNING" || st.State == "IDLE" {
+			return 0, errors.New("ALE call ended or replaced")
+		}
+		if dataLink(st, id, addr) {
+			return id, nil
+		}
+		if st.State == "LINKED" && (!aleSame(st.Peer, addr) || st.Handoff == "voice") {
+			return 0, errors.New("unexpected ALE peer or service")
 		}
 	}
 }

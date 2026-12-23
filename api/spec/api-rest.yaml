@@ -2663,6 +2663,28 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/AleState"}
         '401': {$ref: '#/components/responses/Unauthorized'}
+  /ale/calls:
+    get:
+      tags: [ale]
+      operationId: getAleCalls
+      summary: The last 32 completed calls, newest first, since the daemon started.
+      description: |
+        This includes unsuccessful attempts. Multiple channel attempts belong to one call.
+        An ended call gives no confirmation that a file or message reached its destination.
+      x-hermes-role: readonly
+      responses:
+        "200":
+          description: Recent calls.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/AleSession"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /ale/events:
     get:
       tags: [ale]
@@ -2804,6 +2826,11 @@ paths:
         `ale:wale_tune_ms` from the end of the call, less the confirm's air time (in Deep WALE
         with the defaults, about 2.5 s; Fast, 3.7 s), or `ale:accept_timeout_s` if sooner.
       x-hermes-role: operator
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AleActionArgs"}
       responses:
         "200":
           description: Done; ALE's state after it.
@@ -2827,6 +2854,11 @@ paths:
         radiod's vendor code 32 (REFUSED). Either way the caller ends the call and does not try
         again.
       x-hermes-role: operator
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AleActionArgs"}
       responses:
         "200":
           description: Done; ALE's state after it.
@@ -2844,12 +2876,18 @@ paths:
     post:
       tags: [ale]
       operationId: terminateAle
-      summary: End the link.
+      summary: Cancel an outgoing call or end a link.
       description: |
-        The radio transmits the termination; ALE goes back to listening or scanning. A data link
+        Cancel a pending 2G attempt or a 4G attempt in LBT or WAITING.
+        After a link ends, ALE returns to listening or scanning. A data link
         ends once its channel has been quiet for a few seconds, so the termination cuts no
         Mercury frame.
       x-hermes-role: operator
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AleActionArgs"}
       responses:
         "200":
           description: Done; ALE's state after it.
@@ -4326,10 +4364,42 @@ components:
     DigiMode:
       type: string
       enum: [FT8, JS8, CW, RTTY, DSTAR, BEACON]
+    AleActionArgs:
+      type: object
+      additionalProperties: false
+      description: |
+        Supply the ID from the current call. A stale ID returns busy even if the new
+        call is from the same station. Omit only for an unconditional operator action.
+      properties:
+        call_id: {type: string, pattern: "^[1-9][0-9]*$"}
+    AleSession:
+      type: object
+      required: [id, phase, direction, peer, generation, frequency_hz, service, started_at]
+      properties:
+        id: {type: string, description: "Local opaque call ID, stable across channel retries."}
+        phase: {type: string, enum: [calling, ringing, answering, linked, active, ending, ended]}
+        direction: {type: string, enum: [incoming, outgoing]}
+        peer: {type: string}
+        generation: {type: string, enum: [2g, 4g]}
+        frequency_hz: {type: integer}
+        service: {type: string, enum: [none, voice, data], description: "Requested service when known, then the actual handoff."}
+        voice_mode: {type: [string, "null"], enum: [ssb, rade, null]}
+        started_at: {$ref: "#/components/schemas/Timestamp"}
+        linked_at: {type: [string, "null"], format: date-time}
+        ended_at: {type: [string, "null"], format: date-time}
+        reason: {type: [string, "null"], description: "Final reason when available. Render as plain text."}
     AleState:
       type: object
       required: [running, mode, state]
       properties:
+        call:
+          oneOf:
+            - {$ref: "#/components/schemas/AleSession"}
+            - {type: "null"}
+        voice_ready: {type: boolean, description: "The station has prepared the requested voice path and allows voice PTT. Keying still requires a successful radio.ptt claim."}
+        arq_active: {type: boolean, description: "In-process Mercury reports an active ARQ session on this data link. External RTP sessions lack this indication."}
+        rade_sync: {type: boolean, description: "The RADEv2 receiver has fresh synchronization on this voice link."}
+        rade_snr_db: {type: [number, "null"], description: "RADEV2 SNR in 3 kHz while synchronized."}
         running: {type: boolean, description: "ALE is built in and `ale:enable_ale` is on."}
         mode: {type: string, enum: [monitor, listen, scan]}
         state:
@@ -4344,7 +4414,7 @@ components:
         link_seconds: {type: integer}
         votes: {type: integer, minimum: 0, maximum: 48, description: "The last word heard: unanimous votes of the 2/3 majority voter."}
         channels: {type: integer, description: In the channel list.}
-        owner: {type: string, enum: [none, ale, ale_channel], description: "Who may tune and key: anyone, ALE alone, or anyone may key on ALE's channel (a voice or data hand-off)."}
+        owner: {type: string, enum: [none, ale, ale_channel], description: "Who may tune and key: anyone, ALE alone, or only the active handoff service may key on ALE's channel."}
         handoff: {type: string, enum: [none, voice, data], description: "What the link up now was handed to: nothing (or no link), voice, or Mercury for data (a call whose AMD carries the data token `^D`). A data link ends when its Mercury session does."}
         auto_respond: {type: boolean}
         channel_heard_at:
@@ -4358,6 +4428,7 @@ components:
       type: object
       required: [id, at, kind]
       properties:
+        call_id: {type: [string, "null"], description: "Related local call, when applicable."}
         id: {type: integer, format: int64}
         at: {$ref: "#/components/schemas/Timestamp"}
         kind:
@@ -4405,7 +4476,7 @@ components:
           enum: [data, voice]
           description: "What the link is for, sent as a token at the front of the AMD: `data` (`^D`) hands it to Mercury, `voice` (`^V:SSB`, `^V:RADE`) to voice. Without it the station called uses its own `ale:handoff`, or data if this station is in its `ale:answer`."
         voice_mode: {type: string, enum: [ssb, rade], description: "With handoff voice: SSB (the default) or RADEv2."}
-        generation: {$ref: "#/components/schemas/AleGeneration"}
+        generation: {type: string, enum: [2g, 4g, auto], description: "Omit for the configured generation. Auto chooses 4G when WALE is running and both addresses are mapped, otherwise 2G. No waveform override with auto."}
         waveform: {$ref: "#/components/schemas/AleWaveform"}
     DigiEntry:
       type: object
