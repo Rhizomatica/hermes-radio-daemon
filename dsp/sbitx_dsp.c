@@ -2328,14 +2328,15 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
         int32_t *output_speaker_int = (int32_t *)output_speaker;
         int32_t *output_loopback_int = (int32_t *)output_loopback;
 
-        const double dv_rx_gain = 5.0;
+        /* FARGAN already produces full-scale PCM. Leave speaker gain to
+         * the mixer so loud syllables retain their waveform. */
         for (int k = 0; k < block_size; k++)
         {
-            double s = speech_out[k] * dv_rx_gain;
+            double s = speech_out[k];
             if (s >  0.95) s =  0.95;
             if (s < -0.95) s = -0.95;
             output_speaker_int[k] = (int32_t)(s * MAX_SAMPLE_VALUE);
-            output_speaker_int[k] <<= 8;
+            output_speaker_int[k] *= 256;
 
             /* The modem feed carries the channel, as it does on a Hamlib rig,
              * not the decoded speech: ALE has to hear the other station hang
@@ -2345,7 +2346,7 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
                 double ch = rx_baseband_q[k];
                 if (ch >  0.95) ch =  0.95;
                 if (ch < -0.95) ch = -0.95;
-                output_loopback_int[k] = (int32_t)(ch * MAX_SAMPLE_VALUE) << 4;
+                output_loopback_int[k] = (int32_t)(ch * MAX_SAMPLE_VALUE) * 16;
                 output_loopback_int[k + 1] = output_loopback_int[k];
             }
         }

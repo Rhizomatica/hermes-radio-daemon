@@ -42,6 +42,25 @@
 #include <string.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdint.h>
+#include <float.h>
+
+/* The non-finite input guard tests float bit patterns, which assumes IEEE 754
+   binary32 floats (true on all supported platforms).  Fast math options let the
+   compiler assume NaN/Inf never occur, which can break other DSP code too. */
+_Static_assert(sizeof(float) == 4 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128,
+               "rade_c requires IEEE 754 binary32 float");
+#if defined(__FAST_MATH__) || defined(_M_FP_FAST)
+#error "rade_c must not be built with fast math (-ffast-math, -Ofast, /fp:fast)"
+#endif
+
+/* NaN or Inf: exponent bits all ones.  A bit test rather than isfinite() so it
+   can't be optimised away; independent of byte order. */
+static int is_nonfinite(float x) {
+    uint32_t u;
+    memcpy(&u, &x, sizeof(u));
+    return (u & 0x7f800000u) == 0x7f800000u;
+}
 
 /*---------------------------------------------------------------------------*\
                             CONSTANTS
@@ -49,8 +68,11 @@
 
 #define ALPHA      0.95f    /* Ry_smooth IIR coefficient                     */
 #define BETA       0.999f   /* freq_offset / frame sync IIR coefficient      */
-#define BETA_TIMING 0.99f   /* delta_hat IIR coefficient, per symbol: 2 s. Two sound cards can be
-                               400 ppm apart, 3 samples/s: ~6 late, of the guard's 32 */
+/* Upstream PI loop, retaining the daemon's 2 s proportional response.
+   Scale Ki by the square of the change in Kp to keep the same damping. */
+#define TIMING_KP           0.010f
+#define TIMING_KI           5E-5f
+#define TIMING_RATE_MAX_PPM 500.0f
 #define TSIG       0.38f    /* Signal-detection threshold on |Ry_smooth|     */
 #define TSIN       4.0f     /* Sine-wave detection ratio threshold            */
 #define TEOO       0.75f    /* EOO smoothed sparsity threshold                */
@@ -516,7 +538,29 @@ float rade_rx_v2_get_data_symbol(const rade_rx_v2_state *rx) {
 static int detect_eoo(rade_rx_v2_state *rx) {
     float metric = rade_v2_ofdm_eoo_metric(&rx->ofdm, rx->rx_sym_td);
     rx->eoo_smooth = ALPHA_EOO * rx->eoo_smooth + (1.0f - ALPHA_EOO) * metric;
-    return (rx->eoo_smooth > TEOO);
+    if (rx->eoo_smooth <= TEOO)
+        return 0;
+
+    /* Some voiced sounds give a sparse channel estimate even on a clean
+       link. The end marker repeats the same pilot six times. On strong
+       signals insist on correlation between adjacent symbols too.
+       With independent noise, repeated symbols have expected correlation
+       S/(S+N). Allow 4 dB below the 3 kHz estimate for the backed-off
+       pilot and fading, and cap the requirement for changing channels. */
+    const float min_corr = fminf(0.7f, 1.0f / (1.0f + powf(10.0f, (4.0f - rx->snr_est_dB) / 10.0f)));
+
+    /* Magnitude ignores the phase turn between symbols, including any
+       whole-carrier offset. Skip the cyclic prefixes. */
+    RADE_COMP cross = {0, 0};
+    float prev_power = 0.0f, curr_power = 0.0f;
+    for (int i = RADE_V2_NCP; i < RADE_V2_SYM_LEN; i++) {
+        RADE_COMP prev = rx->rx_i[i];
+        RADE_COMP curr = rx->rx_i[i + RADE_V2_SYM_LEN];
+        cross = rade_cadd(cross, rade_cmul(rade_cconj(prev), curr));
+        prev_power += rade_cabs2(prev);
+        curr_power += rade_cabs2(curr);
+    }
+    return rade_cabs2(cross) > min_corr * min_corr * prev_power * curr_power;
 }
 
 /*---------------------------------------------------------------------------*\
@@ -589,6 +633,21 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
     int buf_size = RADE_V2_RX_BUF_SIZE;
     int nin      = rx->nin;
 
+    /* --- Non-finite input guard ---
+       One NaN or Inf sample would get into the AGC, BPF and other IIR states
+       and stop the receiver permanently.  As in Opus, test the block energy
+       (NaN/Inf, or overflow from absurdly large samples) and replace a bad
+       block with silence, which the receiver treats as a short dropout. */
+    RADE_COMP rx_zeros[RADE_V2_SYM_LEN + TIMING_SHIFT];
+    float energy = 0.0f;
+    for (int i = 0; i < nin; i++)
+        energy += rx_in[i].real * rx_in[i].real + rx_in[i].imag * rx_in[i].imag;
+    if (is_nonfinite(energy)) {
+        memset(rx_zeros, 0, sizeof(RADE_COMP) * nin);
+        rx_in = rx_zeros;
+        rx->n_nonfinite++;
+    }
+
     /* --- BPF --- */
     RADE_COMP rx_filtered[RADE_V2_SYM_LEN + TIMING_SHIFT];
     const RADE_COMP *rx_samples = rx_in;
@@ -638,6 +697,7 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
             float delta_phi     = atan2f(rx->Ry_smooth[dg].imag,
                                          rx->Ry_smooth[dg].real);
             rx->delta_hat       = rx->delta_hat_g;
+            rx->delta_rate      = 0.0f;
             rx->freq_offset     = -delta_phi * (float)RADE_FS / (2.0f * (float)M_PI * RADE_V2_M);
             rx->count           = 0;
             rx->count1          = 0;
@@ -663,9 +723,17 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
         /* the measure wraps at half a carrier either way: take the turn
            nearest the running offset */
         rx->freq_offset_g  += SPACING_HZ * roundf((rx->freq_offset - rx->freq_offset_g) / SPACING_HZ);
-        /* a fade's peak is anywhere: only a signal's, and near the running one */
-        if (sig_det && fabsf((float)rx->delta_hat_g - rx->delta_hat) < (float)RADE_V2_NCP)
-            rx->delta_hat   = BETA_TIMING * rx->delta_hat + (1.0f - BETA_TIMING) * (float)rx->delta_hat_g;
+        /* Learn drift only from a nearby signal peak. During fades the
+           correlation peak can be anywhere, so coast at the learned rate. */
+        float err = rx->delta_hat_g - rx->delta_hat;
+        if (sig_det && fabsf(err) < RADE_V2_NCP) {
+            const float limit = TIMING_RATE_MAX_PPM * 1E-6f * RADE_V2_SYM_LEN;
+            rx->delta_rate += TIMING_KI * err;
+            if (rx->delta_rate >  limit) rx->delta_rate =  limit;
+            if (rx->delta_rate < -limit) rx->delta_rate = -limit;
+            rx->delta_hat += TIMING_KP * err;
+        }
+        rx->delta_hat += rx->delta_rate;
         rx->freq_offset     = BETA * rx->freq_offset     + (1.0f - BETA) * rx->freq_offset_g;
 
         /* Hangover counter */
@@ -751,4 +819,8 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
         rx->nin = sym_len;
 
     return (valid_output ? 0x1 : 0) | (eoo_flag ? 0x2 : 0);
+}
+
+float rade_rx_v2_clock_offset_ppm(const rade_rx_v2_state *rx) {
+    return rx->delta_rate * 1E6f / (float)RADE_V2_SYM_LEN;
 }

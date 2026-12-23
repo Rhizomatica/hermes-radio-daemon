@@ -29,6 +29,7 @@
 #include <libcsdr.h>
 
 #include "hamlib_digi.h"
+#include "modem_audio.h"
 #include "../dsp/stream_resampler.h"
 #include "../dsp/sbitx_cw.h"
 #include "../dsp/sbitx_ft8.h"
@@ -202,6 +203,7 @@ typedef struct {
     radae_context radae_ctx;
     bool radae_inited;
     bool radae_tx_running;
+    unsigned radae_tail;
     bool radae_rx_running;
 
     /* D-STAR DV: resamplers + modem + AMBE state.
@@ -925,15 +927,18 @@ static void demod_real_to_iq(const float *real_in, int n,
     }
 }
 
-static void do_radae_tx(hamlib_digi_state *s, uint32_t ring_rate)
+static void feed_radae_tx(hamlib_digi_state *s, uint32_t ring_rate, unsigned end)
 {
     /* Pull a chunk of speech (browser mic) from tx_audio_ring. ~40 ms. */
     static int16_t pull_i16[4096];
     size_t want = ring_rate / 25;  /* 40 ms */
     if (want > sizeof(pull_i16)/sizeof(pull_i16[0])) want = sizeof(pull_i16)/sizeof(pull_i16[0]);
     size_t got_speech = ring_pop_i16(&s->radio_h->tx_audio_ring, pull_i16, want);
-    if (!got_speech)
+    if (!got_speech) {
+        if (end && end == modem_audio_rade_tail() && radae_tx_finish(&s->radae_ctx))
+            s->radae_tail = end;
         return;
+    }
 
     /* int16 -> float */
     static float speech_f[4096];
@@ -957,12 +962,42 @@ static void do_radae_tx(hamlib_digi_state *s, uint32_t ring_rate)
         return;
 
     radae_tx_write_speech(&s->radae_ctx, speech_16k, (int) n_16k);
+}
 
-    /* Read modem IQ (interleaved float at 8 kHz). RADAE emits in
-     * fixed-size frames; we may get nothing on any given call. */
+/* Pump the encoder output even between mic packets and after the last
+ * packet. Leave any excess IQ in the encoder rather than overwriting
+ * the audio that the rig has yet to play. */
+static void do_radae_tx(hamlib_digi_state *s, uint32_t ring_rate)
+{
+    unsigned end = modem_audio_rade_tail();
+    if (s->radae_tail && radae_tx_drained(&s->radae_ctx)) {
+        if (s->radae_tail == end) {
+            modem_audio_rade_queued(end);
+            return;
+        }
+        /* CAT may still report TX while the rig unkeys. Ignore any
+         * loopback audio that arrives after the modem releases PTT. */
+        if (!modem_audio_tx_active())
+            return;
+        /* The sender resumed while its previous end was draining. */
+        radae_tx_stop(&s->radae_ctx);
+        radae_tx_start(&s->radae_ctx);
+        stream_resampler_reset(&s->ring_to_radae_speech.rs);
+        stream_resampler_reset(&s->radae_modem_to_ring.rs);
+        s->radae_tail = 0;
+    }
+    if (!s->radae_tail)
+        feed_radae_tx(s, ring_rate, end);
+
+    audio_ring_buffer *q = &s->radio_h->tx_radae_ring;
+    pthread_mutex_lock(&q->mutex);
+    size_t room = q->capacity - q->count;
+    pthread_mutex_unlock(&q->mutex);
+    size_t limit = room * RADAE_MODEM_RATE / ring_rate;
     static float iq_buf[4096];
-    int n_complex = radae_tx_read_modem_iq(&s->radae_ctx, iq_buf,
-                                           (int)(sizeof(iq_buf)/sizeof(iq_buf[0])));
+    if (limit > sizeof iq_buf / sizeof iq_buf[0] / 2)
+        limit = sizeof iq_buf / sizeof iq_buf[0] / 2;
+    int n_complex = radae_tx_read_modem_iq(&s->radae_ctx, iq_buf, (int)limit);
     if (n_complex <= 0)
         return;
 
@@ -1068,7 +1103,7 @@ static void *hamlib_digi_thread(void *radio_h_v)
             /* The next key may already have arrived. Forget partial frames,
              * resampler history and any queued GMSK from the previous over. */
             if (s->radae_tx_running) {
-                radae_tx_emit_eoo(&s->radae_ctx);
+                s->radae_tail = 0;
                 radae_tx_stop(&s->radae_ctx);
                 s->radae_tx_running = false;
             }
@@ -1116,7 +1151,7 @@ static void *hamlib_digi_thread(void *radio_h_v)
                 s->radae_tx_running = true;
             }
             if (!in_tx && s->radae_tx_running) {
-                radae_tx_emit_eoo(&s->radae_ctx);
+                s->radae_tail = 0;
                 radae_tx_stop(&s->radae_ctx);
                 s->radae_tx_running = false;
             }

@@ -101,6 +101,7 @@ typedef struct {
     int   s;              /* Symbol counter */
     int   i;              /* Output frame counter */
     int   timing_adj;     /* Enable timing adjustment after n symbols */
+    int   n_nonfinite;    /* Input blocks replaced by silence */
     int   n_acq;          /* Number of acquisitions */
     int   hangover;       /* Hangover symbols before un-sync (default 75) */
 
@@ -114,7 +115,8 @@ typedef struct {
     float gain;            /* AGC gain applied to the current symbol */
 
     /* Timing / frequency tracking */
-    float delta_hat;      /* IIR-smoothed timing offset */
+    float delta_hat;      /* Tracked timing offset (samples) */
+    float delta_rate;     /* Timing drift (samples per symbol) */
     float delta_hat_g;    /* Instantaneous timing offset (argmax |Ry_smooth|) */
     float freq_offset;    /* IIR-smoothed frequency offset (Hz) */
     float freq_offset_g;  /* Instantaneous frequency offset (Hz) */
@@ -208,6 +210,9 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
 /* Returns the last received BPSK data symbol (soft decision, valid after
    rade_rx_v2_process returns with bit 0 set). */
 float rade_rx_v2_get_data_symbol(const rade_rx_v2_state *rx);
+
+/* Sample clock offset learned during the current or last signal. */
+float rade_rx_v2_clock_offset_ppm(const rade_rx_v2_state *rx);
 
 /* The whole frequency offset, carriers included, in Hz. */
 float rade_rx_v2_freq_offset(const rade_rx_v2_state *rx);

@@ -5,6 +5,7 @@
  *
  * Copyright (C) 2026 Rhizomatica
  * SPDX-License-Identifier: GPL-3.0-or-later */
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,7 @@
 #define SIG_MAX        ((LONG_SECONDS + 2) * RADE_MODEM_SAMPLE_RATE)
 #define NOISE          0.1f                    /* each of I and Q; the signal is ~0.7 RMS */
 #define OFFSET_TOL_HZ  2.0f
-#define CLOCK_PPM      400                     /* between two sound cards, as measured */
+#define CLOCK_PPM      435                     /* observed between two radios */
 
 static RADE_COMP sig[SIG_MAX];
 static int sig_n;
@@ -142,15 +143,95 @@ static void test_next_station(void)
     rade_close(rx);
 }
 
-/* A long over whose symbols slide: 8 ms by its end, twice the guard. */
+/* A bad sample must not poison the filters or the next transmission. */
+static void test_bad_iq_recovery(void)
+{
+    struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
+    TEST_ASSERT_NOT_NULL(rx);
+    const int dim = rade_n_features_in_out(rx);
+    float *feat = calloc((size_t) dim, sizeof(*feat));
+    TEST_ASSERT_NOT_NULL(feat);
+
+    int bad = 0, recovered = 0;
+    const float faults[] = { NAN, INFINITY, -INFINITY, FLT_MAX };
+    const int count = sizeof faults / sizeof faults[0];
+    for (int at = 0; at + rade_nin(rx) <= sig_n; ) {
+        const int nin = rade_nin(rx);
+        RADE_COMP in[nin];
+        memcpy(in, sig + at, sizeof in);
+        if (bad < count && at >= (2 + bad) * RADE_MODEM_SAMPLE_RATE / 2) {
+            if (bad % 2)
+                in[nin - 1].imag = faults[bad];
+            else
+                in[0].real = faults[bad];
+            bad++;
+        }
+        /* Callers that ignore end-of-over may omit both outputs. */
+        const int n = rade_rx(rx, feat, NULL, NULL, in);
+        for (int i = 0; i < n; i++)
+            TEST_ASSERT_TRUE(isfinite(feat[i]));
+        if (n && at >= 3 * RADE_MODEM_SAMPLE_RATE && rade_rx_get_data_symbol(rx) < -0.5f)
+            recovered++;
+        at += nin;
+    }
+    TEST_ASSERT_EQUAL_INT(count, rx->rx_v2.n_nonfinite);
+    TEST_ASSERT_GREATER_THAN(15, recovered);
+    TEST_ASSERT_LESS_THAN_FLOAT(-0.8f, receive(rx, 47.5f, 0));
+    TEST_ASSERT_EQUAL_INT(count, rx->rx_v2.n_nonfinite);
+    free(feat);
+    rade_close(rx);
+}
+
+/* A sparse channel estimate alone is not an end marker. Alternate the
+ * delay of a pilot so each symbol remains sparse but the waveform does
+ * not repeat. Follow with more speech and the real repeated pilot. */
+static void test_end_requires_repeated_pilot(void)
+{
+    struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
+    TEST_ASSERT_NOT_NULL(rx);
+    const int ns = RADE_V2_SYM_LEN, mid = QUIET + 2 * RADE_MODEM_SAMPLE_RATE;
+    const RADE_COMP *pilot = rx->rx_v2.ofdm.eoo;
+    static RADE_COMP wave[SIG_MAX];
+    memcpy(wave, sig, sig_n * sizeof(*wave));
+    for (int j = 0; j < RADE_V2_N_EOO_SYMS; j++) {
+        const int shift = j % 2 ? 8 : -8;
+        for (int i = 0; i < ns; i++)
+            wave[mid + j * ns + i] = pilot[RADE_V2_NCP +
+                (i - RADE_V2_NCP + shift + RADE_V2_M) % RADE_V2_M];
+    }
+    rade_bpf_process(&rx->tx_v2.bpf, wave + mid, wave + mid, RADE_V2_NEOO);
+    TEST_ASSERT_EQUAL_INT(RADE_V2_NEOO, rade_tx_eoo(rx, wave + sig_n));
+    int markers = 0, after = 0;
+    float features[RADE_V2_FEATURES_OUT];
+    for (int at = 0; at + rade_nin(rx) <= sig_n + RADE_V2_NEOO + QUIET; ) {
+        int n = rade_nin(rx), eoo = 0;
+        int got = rade_rx(rx, features, &eoo, NULL, wave + at);
+        at += n;
+        if (eoo) {
+            TEST_ASSERT_GREATER_THAN_MESSAGE(sig_n, at, "speech cut by false end");
+            markers++;
+        }
+        if (got && at > mid + RADE_V2_NEOO && at < sig_n)
+            after++;
+    }
+    TEST_ASSERT_GREATER_THAN(35, after);
+    TEST_ASSERT_EQUAL_INT(1, markers);
+    rade_close(rx);
+}
+
+/* Clock errors in either direction accumulate more than two guard intervals. */
 static void test_clock_difference(void)
 {
-    static const int ppm[] = {0, CLOCK_PPM, -CLOCK_PPM};
+    static const int ppm[] = {0, 400, -400, CLOCK_PPM, -CLOCK_PPM};
     make_over(LONG_SECONDS);
     for (size_t i = 0; i < sizeof(ppm) / sizeof(ppm[0]); i++) {
         struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
         TEST_ASSERT_NOT_NULL(rx);
+        TEST_ASSERT_EQUAL_FLOAT(0, rade_clock_offset_ppm(rx));
         const float d = receive(rx, 0, ppm[i]);
+        /* receive() advances the TX source faster for positive ppm,
+         * so the receiver's sample clock is slower. */
+        TEST_ASSERT_FLOAT_WITHIN(30.0f, -ppm[i], rade_clock_offset_ppm(rx));
         char what[64];
         snprintf(what, sizeof what, "%+d ppm: data symbol %.2f", ppm[i], (double) d);
         TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(-0.8f, d, what);
@@ -166,6 +247,8 @@ int main(void)
     make_over(SECONDS);
     RUN_TEST(test_offsets);
     RUN_TEST(test_next_station);
+    RUN_TEST(test_bad_iq_recovery);
+    RUN_TEST(test_end_requires_repeated_pilot);
     RUN_TEST(test_clock_difference);
     return UNITY_END();
 }

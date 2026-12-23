@@ -12,6 +12,14 @@ config.h, opus_types.h, ...): here the subset in vendor/opus_dnn, which also
 provides the LPCNet feature extractor and FARGAN vocoder the daemon uses for
 speech <-> features.
 
+Backports from freedv/rade_c to retain on updates from the above base:
+- a60f151 (David Rowe): replace non-finite V2 input blocks with silence and
+  accept a NULL end-of-over flag. Build rade_rx_v2.c without fast math.
+- 7589f38 (Mooneer Salem): iterative dot products in rade_dsp.h only.
+  The embedded Opus subset has no runtime architecture dispatch.
+- a225de3 (David Rowe): V2 PI timing recovery and rade_clock_offset_ppm().
+  See below for the local tuning and tracking guard.
+
 Daemon-local changes, the first two for dsp/rade_voice.c's keyed voice scrambling;
 re-apply it on update:
 - a V2 latent hook (rade_set_latent_hook in rade_api.h; latent_hook in
@@ -31,9 +39,11 @@ re-apply it on update:
   side too, until the data symbol (the TX sends -1) shows which are right:
   up to 94 Hz off. rade_rx_carrier_known says whether it decodes as sent yet,
   and the hook is told (clear). The latent hook is called for each position tried.
-- the RX timing follows the signal in 2 s (BETA_TIMING in rade_rx_v2.c), not 20:
-  with two sound cards 400 ppm apart, upstream's fell out of the guard
-  interval some 6 s into an over, and the rest decoded to noise.
+- the V2 timing loop uses Kp = 0.010 and Ki = 0.00005. These keep the 2 s
+  proportional response and upstream damping. The clock correction is
+  limited to +/-500 ppm to cover the measured 435 ppm difference. Only
+  signal peaks within one cyclic prefix update the loop. During a fade
+  it advances at the last learned rate. Reacquisition clears the estimate.
 
 API: single unified `rade_api.h`; select V2 with rade_open(model, RADE_MODE_V2 | flags).
 

@@ -345,6 +345,8 @@ endif
 RADE_OBJS = $(RADE_C_EMBED_OBJS) $(OPUS_DNN_OBJS) dsp/sbitx_radae.o dsp/radae_vocoder.o
 $(RADE_OBJS): EXTRA_CPPFLAGS := $(RADE_C_EMBED_CPPFLAGS) $(OPUS_DNN_CPPFLAGS)
 $(RADE_OBJS): EXTRA_CFLAGS := $(RADE_C_EMBED_CFLAGS)
+# The V2 input guard must see NaN, Inf and overflow before the AGC and filters.
+$(RADE_C_EMBED_DIR)/src/rade_rx_v2.o: EXTRA_CFLAGS += -fno-fast-math
 $(OPUS_DNN_OBJS): CFLAGS := $(filter-out -Ofast,$(CFLAGS)) -O2
 
 # Generic compile rule. Sbitx hw/dsp need extra include paths for csdr,

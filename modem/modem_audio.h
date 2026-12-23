@@ -98,6 +98,11 @@ uint64_t modem_audio_tx_played(void);
 bool modem_audio_tx_stalled(unsigned max_ms);
 bool modem_audio_tx_ending(void);
 
+/* A normal Hamlib RADE end has a unique nonzero request until the
+ * encoder has handed its last IQ to playback. A new feed cancels it. */
+unsigned modem_audio_rade_tail(void);
+void modem_audio_rade_queued(unsigned request);
+
 /* ── TX consumers ── */
 
 /* sBitx TX: fill out[0..n) with the modem's TX audio at 48 kHz (silence
