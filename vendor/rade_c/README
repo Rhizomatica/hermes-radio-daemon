@@ -15,6 +15,8 @@ speech <-> features.
 Backports from freedv/rade_c to retain on updates from the above base:
 - a60f151 (David Rowe): replace non-finite V2 input blocks with silence and
   accept a NULL end-of-over flag. Build rade_rx_v2.c without fast math.
+- 7589f38 (Mooneer Salem): iterative dot products in rade_dsp.h only.
+  The embedded Opus subset has no runtime architecture dispatch.
 
 Daemon-local changes, the first two for dsp/rade_voice.c's keyed voice scrambling;
 re-apply it on update:
