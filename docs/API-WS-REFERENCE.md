@@ -74,7 +74,7 @@ Any of these, in one call; all are validated before any is applied. Without
 | `mode` | [Mode](API-REFERENCE.md#schema-mode) |  |  |
 | `power` | integer |  | min 0; max 100 |
 | `volume` | integer |  | min 0; max 100 |
-| `filter_width_hz` | integer |  |  |
+| `filter_width_hz` | integer or null |  |  |
 | `digital_voice` | boolean |  |  |
 | `noise_reduction` | boolean |  |  |
 

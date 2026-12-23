@@ -65,12 +65,10 @@ static bool grow_scratch(audio_bridge *b, size_t needed_in, size_t needed_out)
     }
     if (needed_out > b->scratch_cap_out) {
         float   *po = realloc(b->scratch_f_out, needed_out * sizeof(float));
-        int16_t *pi = realloc(b->scratch_i16,   needed_out * sizeof(int16_t));
-        if (!po || !pi) {
-            free(po); free(pi);
-            return false;
-        }
+        if (!po) return false;
         b->scratch_f_out = po;
+        int16_t *pi = realloc(b->scratch_i16, needed_out * sizeof(int16_t));
+        if (!pi) return false;
         b->scratch_i16   = pi;
         b->scratch_cap_out = needed_out;
     }
@@ -287,6 +285,61 @@ size_t audio_bridge_pop_tx_native(audio_bridge *b, radio *radio_h,
     if (n_out > 0)
         radio_media_tap_tx_audio(radio_h, out, n_out);
     return n_out;
+}
+
+void audio_bridge_reset_tx(audio_bridge *b)
+{
+    b->state_down = (rational_resampler_ff_t) { 0 };
+    b->pend_down_len = 0;
+    b->dv_pos = b->dv_end = 0;
+}
+
+size_t audio_bridge_pop_dv_native(audio_bridge *b, radio *r, audio_ring_buffer *q,
+                                  media_tx_reserve *reserve, uint32_t generation,
+                                  int16_t *out, size_t frames)
+{
+    size_t done = 0;
+    const bool convert = b->native_rate != b->dsp_rate;
+    while (done < frames) {
+        /* Do not discard a fraction of a period at non-integer ratios. */
+        if (b->dv_pos < b->dv_end) {
+            size_t n = b->dv_end - b->dv_pos;
+            if (n > frames - done)
+                n = frames - done;
+            memcpy(out + done, b->scratch_i16 + b->dv_pos, n * sizeof(*out));
+            done += n;
+            b->dv_pos += n;
+            continue;
+        }
+        size_t need = ((uint64_t)(frames - done) * b->dsp_rate + b->native_rate - 1)
+                      / b->native_rate;
+        if (convert && !grow_pull(b, need))
+            break;
+        int16_t *in = convert ? b->pull_i16 : out + done;
+        pthread_mutex_lock(&q->mutex);
+        if (r->tx_generation != generation || r->txrx_state != IN_TX) {
+            pthread_mutex_unlock(&q->mutex);
+            return 0;
+        }
+        size_t n = media_tx_reserve_take(reserve, true, q->count, need, b->dsp_rate);
+        for (size_t i = 0; i < n; ++i) {
+            in[i] = q->samples[q->read_pos];
+            q->read_pos = (q->read_pos + 1) % q->capacity;
+        }
+        q->count -= n;
+        pthread_mutex_unlock(&q->mutex);
+        if (!n)
+            break;
+        /* Recording and the spectrum are at the ring rate. */
+        radio_media_tap_tx_audio(r, in, n);
+        if (!convert)
+            return n;
+        b->dv_pos = 0;
+        b->dv_end = resample_down(b, in, n);
+        /* The first block can be short by the filter look-ahead. Pull
+         * enough to finish the period before inserting any silence. */
+    }
+    return done;
 }
 
 /* Reverse-direction helpers for the headset. Internal helpers operate on

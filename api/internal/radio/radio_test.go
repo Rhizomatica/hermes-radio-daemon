@@ -346,3 +346,20 @@ func TestProfilesWithoutStationSettings(t *testing.T) {
 		t.Errorf("radio.set bfo_hz = %v", rep)
 	}
 }
+
+func TestProfileNullRejectedBeforeWriting(t *testing.T) {
+	e := testapi.New(t)
+	old, _ := e.Radio.Profile(0)
+	for _, field := range []string{"frequency_hz", "mode", "power", "volume", "digital_voice", "noise_reduction", "profile"} {
+		raw := fmt.Sprintf(`{"filter_width_hz":2400,"%s":null}`, field)
+		if r := e.Do("PATCH", "/radio/profiles/0", raw); r.Status != 422 {
+			t.Errorf("%s returned %d", field, r.Status)
+		}
+		if m := e.Cmd("radio.set", raw); m["ok"] != false {
+			t.Errorf("radio.set %s = %v", field, m)
+		}
+		if got, _ := e.Radio.Profile(0); got != old {
+			t.Fatalf("%s changed profile to %+v", field, got)
+		}
+	}
+}

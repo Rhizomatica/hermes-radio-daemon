@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	rad "github.com/Rhizomatica/hermes-radio-daemon/api/cgo/radio"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/api"
@@ -298,7 +299,16 @@ func parsePatch(raw map[string]jsontext.Value, withProfile bool) (patch, api.Fie
 		return &v
 	}
 	null := func(key string) bool { return strings.TrimSpace(string(raw[key])) == "null" }
+	if raw == nil {
+		f.Add("profile", "an object")
+	}
 	for key := range raw {
+		// Unmarshalling JSON null into an integer or bool succeeds and
+		// clears it. Only filter width has an explicit reset operation.
+		if null(key) && key != "filter_width_hz" {
+			f.Add(key, "cannot be null")
+			continue
+		}
 		switch key {
 		case "profile":
 			if !withProfile {
@@ -362,36 +372,61 @@ func parsePatch(raw map[string]jsontext.Value, withProfile bool) (patch, api.Fie
 	return p, f
 }
 
-// apply sets every field of a checked patch. Digital voice is refused while
-// transmitting; it is checked first, so a refusal applies nothing.
+// REST and radio.set share one radio. Keep another patch from interleaving
+// with the snapshot, writes and recovery of this one.
+var profileMu sync.Mutex
+var errRestore = errors.New("profile update failed and could not be fully restored, read the profile again")
+
+type profileChange struct {
+	write, restore func() error
+}
+
+func change[T any](steps []profileChange, n int, set func(int, T) error, value *T, old T) []profileChange {
+	if value == nil {
+		return steps
+	}
+	return append(steps, profileChange{
+		write:   func() error { return set(n, *value) },
+		restore: func() error { return set(n, old) },
+	})
+}
+
 func (h handlers) apply(n int, p patch) error {
-	if p.digitalVoice != nil && h.r.State().TX {
+	profileMu.Lock()
+	defer profileMu.Unlock()
+	state := h.r.State()
+	if p.digitalVoice != nil && state.TX {
 		return rad.ErrBusy
 	}
-	steps := []func() error{}
-	if p.mode != nil {
-		steps = append(steps, func() error { return h.r.SetMode(n, *p.mode) })
+	// The active sBitx DSP filter has these limits (sb_set_width).
+	if w := p.filterWidth; w != nil && state.Backend == "sbitx" && n == state.ActiveProfile && (*w < 100 || *w > 20000) {
+		return rad.ErrInvalid
 	}
-	if p.frequency != nil {
-		steps = append(steps, func() error { return h.r.SetFrequency(n, *p.frequency) })
+	old, err := h.r.Profile(n)
+	if err != nil {
+		return err
 	}
-	if p.power != nil {
-		steps = append(steps, func() error { return h.r.SetPower(n, *p.power) })
-	}
-	if p.volume != nil {
-		steps = append(steps, func() error { return h.r.SetVolume(n, *p.volume) })
-	}
-	if p.filterWidth != nil {
-		steps = append(steps, func() error { return h.r.SetFilterWidth(n, *p.filterWidth) })
-	}
-	if p.digitalVoice != nil {
-		steps = append(steps, func() error { return h.r.SetDigitalVoice(n, *p.digitalVoice) })
-	}
-	if p.noiseReduction != nil {
-		steps = append(steps, func() error { return h.r.SetNoiseReduction(n, *p.noiseReduction) })
-	}
-	for _, s := range steps {
-		if err := s(); err != nil {
+
+	// A mode change may select a new passband. Apply the requested width
+	// afterwards, before changing power or volume. The rig can still refuse
+	// a valid request (for example if ALE takes ownership mid-update).
+	// The width comes after everything else that can be refused: an sBitx
+	// profile without a saved width (0) has none to go back to.
+	var steps []profileChange
+	steps = change(steps, n, h.r.SetMode, p.mode, old.Mode)
+	steps = change(steps, n, h.r.SetFrequency, p.frequency, old.FrequencyHz)
+	steps = change(steps, n, h.r.SetDigitalVoice, p.digitalVoice, old.DigitalVoice)
+	steps = change(steps, n, h.r.SetNoiseReduction, p.noiseReduction, old.NoiseReduction)
+	steps = change(steps, n, h.r.SetFilterWidth, p.filterWidth, old.FilterWidthHz)
+	steps = change(steps, n, h.r.SetPower, p.power, old.Power)
+	steps = change(steps, n, h.r.SetVolume, p.volume, old.Volume)
+	for i, step := range steps {
+		if err := step.write(); err != nil {
+			for j := i - 1; j >= 0; j-- {
+				if steps[j].restore() != nil {
+					err = errRestore
+				}
+			}
 			return err
 		}
 	}
@@ -402,6 +437,8 @@ func (h handlers) apply(n int, p patch) error {
 
 func cmdErr(err error) *api.CmdError {
 	switch {
+	case errors.Is(err, errRestore):
+		return api.Errf(api.CodeInternal, "%v", err)
 	case errors.Is(err, rad.ErrBusy):
 		return api.Errf(api.CodeBusy, "refused while transmitting")
 	case errors.Is(err, rad.ErrNoProfile):

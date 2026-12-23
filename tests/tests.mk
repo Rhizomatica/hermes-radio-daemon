@@ -44,7 +44,7 @@ endif
 
 TEST_BINS = tests/radio/test_backend_selection tests/radio/test_compat_surface \
             tests/radio/test_controls tests/radio/test_dv_codec tests/radio/test_ptt_owner \
-            tests/radio/test_profile_rules tests/radio/test_capture_channel tests/radio/test_tx_reserve tests/radio/test_cfg_ale \
+            tests/radio/test_profile_rules tests/radio/test_capture_channel tests/radio/test_tx_reserve tests/radio/test_dv_playback tests/radio/test_cfg_ale \
             tests/hamlib/test_hamlib_ptt tests/hamlib/test_trx_v1 tests/hamlib/test_hamlib_conf \
             tests/control_interfaces/test_rig_server \
             tests/gui_interface/test_ui_hub tests/gui_interface/test_ws_server \
@@ -129,6 +129,12 @@ tests/radio/test_capture_channel: tests/radio/test_capture_channel.c radio/radio
 
 tests/radio/test_tx_reserve: tests/radio/test_tx_reserve.c radio/radio_media.h
 	$(CC) $(TEST_CFLAGS) $< $(UNITY_SRC) -o $@
+
+tests/radio/test_dv_playback: tests/radio/test_dv_playback.c radio/radio_media.c radio/radio_media.h radio/radio.h \
+                              audioio/audio_bridge.c audioio/audio_bridge.h dsp/rx_denoise.c
+	$(CC) $(TEST_CFLAGS) -I/usr/include/csdr -ffunction-sections -fdata-sections $< audioio/audio_bridge.c \
+	      dsp/rx_denoise.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -Wl,--gc-sections,--wrap=snd_pcm_writei,--wrap=usleep \
+	      -lasound -lcsdr -lfftw3f -lspecbleach -lm
 
 tests/radio/test_dv_codec: tests/radio/test_dv_codec.c common/cfg_utils.c common/cfg_utils.h \
                            radio/radio_backend.c radio/radio_backend.h radio/radio.h

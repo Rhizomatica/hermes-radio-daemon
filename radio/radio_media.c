@@ -597,11 +597,27 @@ static void *playback_thread(void *ctx_v)
     int hard_errors = 0;
     media_tx_gaps gaps = { 0 };
     media_tx_reserve reserve = { 0 };
+    uint32_t generation = radio_h->tx_generation;
+    audio_ring_buffer *source = NULL;
     while (!shutdown_)
     {
         /* In half-duplex the playback stream may only hold the codec during TX
          * (the FT-710 shared-hub limitation). Full-duplex always wants it. */
-        bool want = !radio_h->audio_half_duplex || (radio_h->txrx_state == IN_TX);
+        uint32_t current = radio_h->tx_generation;
+        const bool keyed = radio_h->txrx_state == IN_TX;
+        if (!keyed || current != generation)
+        {
+            if (gaps.gaps)
+                HLOGW(LOG_C, "TX playback: %u of %u periods short (silence filled in)",
+                      gaps.gaps, gaps.periods);
+            gaps = (media_tx_gaps) { 0 };
+            reserve = (media_tx_reserve) { 0 };
+            if (source)
+                audio_bridge_reset_tx(&bridge);
+            source = NULL;
+            generation = current;
+        }
+        bool want = !radio_h->audio_half_duplex || keyed;
 
         if (!want)
         {
@@ -661,37 +677,23 @@ static void *playback_thread(void *ctx_v)
         bool dstar_active = (radio_h->backend_kind == RADIO_BACKEND_HAMLIB) &&
                             radio_h->profiles[prof].mode == MODE_DSTAR;
         size_t got;
-        const bool keyed = radio_h->txrx_state == IN_TX;
-        if (radae_active || dstar_active) {
-            audio_ring_buffer *r = radae_active ? &radio_h->tx_radae_ring
-                                                : &radio_h->tx_dstar_ring;
-            pthread_mutex_lock(&r->mutex);
-            const size_t play = media_tx_reserve_take(&reserve, keyed, r->count, frames, ring_rate);
-            size_t take = 0;
-            while (take < play) {
-                buffer[take++] = r->samples[r->read_pos];
-                r->read_pos = (r->read_pos + 1) % r->capacity;
-                r->count--;
-            }
-            pthread_mutex_unlock(&r->mutex);
-            got = take;
-            if (got > 0)
-                radio_media_tap_tx_audio(radio_h, buffer, got);
+        audio_ring_buffer *digital = radae_active ? &radio_h->tx_radae_ring :
+                                     dstar_active ? &radio_h->tx_dstar_ring : NULL;
+        if (digital != source) {
+            audio_bridge_reset_tx(&bridge);
+            reserve = (media_tx_reserve) { 0 };
+            source = digital;
+        }
+        if (digital) {
+            got = keyed ? audio_bridge_pop_dv_native(&bridge, radio_h, digital, &reserve,
+                                                      generation, buffer, frames) : 0;
+            if (generation != radio_h->tx_generation || radio_h->txrx_state != IN_TX)
+                got = 0;
         } else {
-            /* Pops from tx_audio_ring (ring_rate), resamples to
-             * native_rate, taps TX recording, returns native-rate
-             * samples in `buffer`. */
             got = audio_bridge_pop_tx_native(&bridge, radio_h, buffer, frames);
         }
         if (keyed)
             media_tx_gaps_add(&gaps, got, frames);
-        else if (gaps.periods)
-        {
-            if (gaps.gaps)
-                HLOGW(LOG_C, "TX playback: %u of %u periods short (silence filled in)",
-                      gaps.gaps, gaps.periods);
-            gaps = (media_tx_gaps) { 0 };
-        }
         if (got == 0)
         {
             memset(buffer, 0, frames * sizeof(int16_t));
@@ -752,11 +754,15 @@ static bool daemon_audio_bridge_enabled(radio *radio_h)
 {
     /* The daemon-owned codec capture/playback threads back the websocket
      * audio bridge (enable_audio_bridge) and the modems: SHM, the snd-aloop
-     * loopback, RTP and mercury linked in. Any one consumer brings the
-     * codec up. */
-    if (!radio_h->enable_audio_bridge && !radio_h->enable_shm_audio &&
-        !radio_h->enable_loop_audio && !radio_h->enable_rtp_audio &&
-        !radio_h->enable_mercury)
+     * loopback, RTP and the in-process modems. A listen-only ALE
+     * station needs capture even with every other consumer off. */
+    bool needed = radio_h->enable_audio_bridge || radio_h->enable_shm_audio ||
+                  radio_h->enable_loop_audio || radio_h->enable_rtp_audio ||
+                  radio_h->enable_mercury;
+#ifdef HAVE_ALE
+    needed = needed || radio_h->enable_ale;
+#endif
+    if (!needed)
         return false;
 
     if (!radio_pipeline_has_capability(radio_h, RADIO_PIPELINE_CAP_DAEMON_AUDIO_BRIDGE))
@@ -832,6 +838,7 @@ bool radio_media_init(radio *radio_h, pthread_t *capture_tid, pthread_t *playbac
         return false;
     }
 
+    radio_h->media_rings_ready = true;
     if (!daemon_audio_bridge_enabled(radio_h))
         return true;
 
@@ -853,16 +860,19 @@ bool radio_media_init(radio *radio_h, pthread_t *capture_tid, pthread_t *playbac
         return false;
     }
 
+    radio_h->media_threads_started = true;
     return true;
 }
 
 void radio_media_shutdown(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid)
 {
-    if (daemon_audio_bridge_enabled(radio_h))
+    radio_h->media_rings_ready = false;
+    if (radio_h->media_threads_started)
     {
         pthread_cond_broadcast(&radio_h->tx_audio_ring.cond);
         pthread_join(*capture_tid, NULL);
         pthread_join(*playback_tid, NULL);
+        radio_h->media_threads_started = false;
     }
 
     recording_destroy(&radio_h->rx_recording);

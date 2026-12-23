@@ -35,6 +35,40 @@ static inline void media_pick_channel(int16_t *buf, size_t frames, unsigned ch)
         buf[i] = buf[MEDIA_STEREO * i + ch];
 }
 
+/* The CAT poll and PTT commands both publish rig state. Serialize the
+ * release with the next key, even if playback sleeps through the RX interval.
+ * An encoder already running must check its generation under the queue lock. */
+static inline void media_clear_queue(audio_ring_buffer *q)
+{
+    if (!q->samples)
+        return;
+    pthread_mutex_lock(&q->mutex);
+    q->read_pos = q->write_pos;
+    q->count = 0;
+    pthread_mutex_unlock(&q->mutex);
+}
+
+static inline void media_set_hamlib_ptt(radio *r, bool state)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    bool released = r->txrx_state == IN_TX && state == IN_RX;
+    r->txrx_state = state;
+    if (released)
+    {
+        ++r->tx_generation;
+        if (r->media_rings_ready)
+        {
+            media_clear_queue(&r->tx_radae_ring);
+            media_clear_queue(&r->tx_dstar_ring);
+            radio_profile *p = &r->profiles[r->profile_active_idx];
+            if (p->digital_voice || p->mode == MODE_DSTAR)
+                media_clear_queue(&r->tx_audio_ring);
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 /* Digital voice to a rig: the encoder hands over 40 ms at a time, so playing
  * from its first sound on leaves no margin, and one late block is a hole on the
  * air: the receiver loses its timing. An over starts with this much in reserve,

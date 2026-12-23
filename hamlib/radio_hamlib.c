@@ -48,6 +48,7 @@
 #endif
 
 #include "radio.h"
+#include "radio_media.h"
 #include "radio_hamlib.h"
 #include "hamlib_conf.h"
 #include "radio_pipeline.h"
@@ -626,7 +627,7 @@ static void hamlib_sync_txrx_state(radio *radio_h, bool fallback_state)
     if (!cat_up(radio_h))
     {
         if (radio_h)
-            radio_h->txrx_state = fallback_state;
+            media_set_hamlib_ptt(radio_h, fallback_state);
         return;
     }
 
@@ -636,12 +637,12 @@ static void hamlib_sync_txrx_state(radio *radio_h, bool fallback_state)
     if (ret == RIG_OK && ptt_state == RIG_PTT_OFF && radio_h->trxv1 &&
         radio_h->txrx_state == IN_TX)
         trxv1_note_protection(radio_h);
-    RIG_UNLOCK();
     cat_note(&cat_ptt_failing, ret);
     if (ret == RIG_OK)
-        radio_h->txrx_state = (ptt_state == RIG_PTT_OFF) ? IN_RX : IN_TX;
+        media_set_hamlib_ptt(radio_h, (ptt_state == RIG_PTT_OFF) ? IN_RX : IN_TX);
     else
-        radio_h->txrx_state = fallback_state;
+        media_set_hamlib_ptt(radio_h, fallback_state);
+    RIG_UNLOCK();
 }
 
 /* A frequency in another band brings back the rig's band memory: the
@@ -1041,20 +1042,18 @@ static void set_frequency(radio *radio_h, uint32_t frequency, uint32_t profile)
     if (*radio_freq == frequency)
         return;
 
+    /* The poll publishes its read-back under this same lock. */
+    RIG_LOCK();
     *radio_freq = frequency;
-
-    /* Apply to rig only when this is the active profile */
     if (profile == radio_h->profile_active_idx && cat_up(radio_h))
     {
-        RIG_LOCK();
         int ret = cat_set_freq(radio_h, frequency);
         if (ret == RIG_OK)
             hamlib_keep_mode(radio_h, profile);
-        RIG_UNLOCK();
-        if (ret != RIG_OK)
-            HLOGE(LOG_C, "set_frequency: rig_set_freq failed: %s",
-                    rigerror(ret));
+        else
+            HLOGE(LOG_C, "set_frequency: rig_set_freq failed: %s", rigerror(ret));
     }
+    RIG_UNLOCK();
 
     char key[64];
     char val[32];
@@ -1187,7 +1186,7 @@ static void tr_switch(radio *radio_h, bool txrx_state)
         return;
     }
 
-    radio_h->txrx_state = txrx_state;
+    media_set_hamlib_ptt(radio_h, txrx_state);
 }
 
 static void set_bfo(radio *radio_h, uint32_t frequency)
@@ -1473,22 +1472,28 @@ static void hamlib_poll_vfo_state(radio *radio_h)
     pbwidth_t width = 0;
 
     RIG_LOCK();
+    radio_profile *p = &radio_h->profiles[profile];
+    uint16_t previous_mode = p->mode;
     int fr = cat_get_freq(radio_h, &hfreq);
     int mr = cat_get_mode(radio_h, &hmode, &width);
-    RIG_UNLOCK();
     cat_note(&cat_freq_failing, fr);
 
-    if (fr == RIG_OK && hfreq > 0)
-        radio_h->profiles[profile].freq = (uint32_t) hfreq;
+    /* A client may have started a change while CAT was answering. Mode
+     * and profile changes suppress polling, including this pending reply.
+     * The mode setter publishes the new mode before taking the rig lock,
+     * so keep that value if it changes after the suppression check. */
+    if (!vfo_poll_suppress && profile == radio_h->profile_active_idx)
+    {
+        if (fr == RIG_OK && hfreq > 0)
+            p->freq = (uint32_t) hfreq;
 
-    /* Preserve a digital-text profile's mode (CW/RTTY/FT8): the digi engine
-     * keys off it, while the rig sits in a PKT/SSB mode that reads back as
-     * USB/LSB and would silently disable digital TX (radio never keys). Sync
-     * frequency only for those; sync both for voice/SSB profiles. */
-    uint16_t pmode = radio_h->profiles[profile].mode;
-    if (mr == RIG_OK &&
-        pmode != MODE_CW && pmode != MODE_RTTY && pmode != MODE_FT8 && pmode != MODE_JS8)
-        radio_h->profiles[profile].mode = hamlib_to_mode(hmode);
+        /* Text modes sit on PKT/SSB. Reading those back as USB or LSB
+         * would disable the digital pump. */
+        if (mr == RIG_OK && previous_mode != MODE_CW && previous_mode != MODE_RTTY &&
+            previous_mode != MODE_FT8 && previous_mode != MODE_JS8)
+            atomic_compare_exchange_strong(&p->mode, &previous_mode, hamlib_to_mode(hmode));
+    }
+    RIG_UNLOCK();
 }
 
 /* RX S-meter: hamlib RIG_LEVEL_STRENGTH is the calibrated signal strength in

@@ -24,6 +24,7 @@
 #include <libcsdr.h>
 
 #include "radio.h"
+#include "radio_media.h"
 #include "dsp/rx_denoise.h"
 
 typedef struct {
@@ -61,6 +62,8 @@ typedef struct {
      * scratch_i16, which resample_step may reallocate while reading it. */
     int16_t *pull_i16;
     size_t   pull_cap;
+    /* Native digital voice samples left in scratch_i16 after a period. */
+    size_t   dv_pos, dv_end;
 
     /* The listening audio's noise reduction (profile noise_reduction). */
     rx_denoise nr;
@@ -83,6 +86,13 @@ void audio_bridge_push_rx_native(audio_bridge *b, radio *radio_h,
  * n_native when the ring is starved). Taps TX recording on the way out. */
 size_t audio_bridge_pop_tx_native(audio_bridge *b, radio *radio_h,
                                   int16_t *out, size_t n_native);
+
+/* The encoded Hamlib queues carry ring-rate audio. Keep filter history
+ * and excess output only within one transmission from the same queue. */
+void audio_bridge_reset_tx(audio_bridge *b);
+size_t audio_bridge_pop_dv_native(audio_bridge *b, radio *r, audio_ring_buffer *q,
+                                  media_tx_reserve *reserve, uint32_t generation,
+                                  int16_t *out, size_t frames);
 
 /* Reverse-direction helpers for the headset (operator-side) audio path:
  *   - audio_bridge_pop_rx_native: pops RX audio (post-DSP) from
