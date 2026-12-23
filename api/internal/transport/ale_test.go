@@ -126,11 +126,15 @@ func TestCallOverAle(t *testing.T) {
 	busyDuring := false
 	f.callHook = func(context.Context) { busyDuring = l.Calling() }
 
-	kinds, err := l.Call("B0AB", "")
+	kinds, ids, err := l.CallTracked("B0AB", "")
 	if err != nil || !reflect.DeepEqual(kinds, []Kind{UUCP}) {
 		t.Fatalf("Call = %v %v", kinds, err)
 	}
 	waitIdle(t)
+	results := Transfers()
+	if len(ids) != 1 || len(results) == 0 || results[0].ID != ids[0] || results[0].CallID != "1" || results[0].Phase != "completed" {
+		t.Fatalf("transfers %v %v", ids, results)
+	}
 	called, ended := a.snapshot()
 	if !reflect.DeepEqual(called, []string{"B0AB ^D"}) || ended != 1 {
 		t.Errorf("ALE calls %q, %d links ended", called, ended)
@@ -272,7 +276,11 @@ func TestNoTransferOnVoiceLink(t *testing.T) {
 	a := newAle("listen")
 	a.handoff = "voice"
 	l := New(Settings{}, newFake()).WithAle(a)
-	if _, err := l.aleLink(context.Background(), "B0AB", "^D"); err == nil {
+	id, err := a.AleCall("B0AB", "^D", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.aleLink(context.Background(), "B0AB", id); err == nil {
 		t.Fatal("accepted a voice handoff")
 	}
 }

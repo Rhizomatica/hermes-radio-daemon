@@ -1369,6 +1369,29 @@ paths:
         "204": {description: Cancelled.}
         '401': {$ref: '#/components/responses/Unauthorized'}
         "404": {$ref: "#/components/responses/NotFound"}
+  /queue/transfers:
+    get:
+      tags: [queue]
+      operationId: listTransfers
+      summary: Scheduled and active ALE transfers followed by the last 32 local results.
+      description: |
+        Use the transfer IDs from callNow and correlate each call_id with AleState or
+        getAleCalls. A completed transfer means that the local transport exited successfully.
+        It provides no recipient delivery receipt. These records are in memory.
+      x-hermes-role: operator
+      responses:
+        "200":
+          description: ALE transfers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: "#/components/schemas/AleTransfer"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /queue/call:
     post:
       tags: [queue]
@@ -1401,8 +1424,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [station, transports]
+                required: [station, transports, transfer_ids]
                 properties:
+                  transfer_ids:
+                    type: array
+                    items: {type: string}
+                    description: "One per ALE target in call order. Empty for direct calls."
                   station: {oneOf: [$ref: "#/components/schemas/UucpName", type: "null"], description: "Null: every station with work queued."}
                   transports:
                     type: array
@@ -3871,6 +3898,16 @@ components:
           type: array
           items: {$ref: "#/components/schemas/UucpName"}
 
+    AleTransfer:
+      type: object
+      required: [id, station, transport, phase, updated_at]
+      properties:
+        id: {type: string}
+        station: {type: string}
+        transport: {type: string, enum: [uucp, nncp]}
+        phase: {type: string, enum: [queued, calling, transferring, completed, link_failed, interrupted, failed, cancelled]}
+        call_id: {type: string, description: "The station call ID once the link attempt starts."}
+        updated_at: {$ref: "#/components/schemas/Timestamp"}
     QueueJob:
       type: object
       required: [job_id, transport, station, kind, size_bytes, queued_at]

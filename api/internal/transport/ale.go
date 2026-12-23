@@ -80,8 +80,50 @@ var Log = slog.Default()
 // One call over ALE at a time, station-wide: the radio has one link.
 var aleRun struct {
 	sync.Mutex
-	busy   bool
-	cancel context.CancelFunc
+	busy    bool
+	cancel  context.CancelFunc
+	nextID  int64
+	pending []Transfer
+	recent  []Transfer
+}
+
+// Transfer records local UUCP or NNCP execution over a particular ALE
+// call. Only a separate recipient receipt can confirm message delivery.
+type Transfer struct {
+	ID        string    `json:"id"`
+	Station   string    `json:"station"`
+	Transport Kind      `json:"transport"`
+	Phase     string    `json:"phase"`
+	CallID    string    `json:"call_id,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+const transferHistory = 32
+
+// Transfers returns current work in call order, then recent results newest first.
+func Transfers() []Transfer {
+	aleRun.Lock()
+	defer aleRun.Unlock()
+	out := append([]Transfer{}, aleRun.pending...)
+	return append(out, aleRun.recent...)
+}
+
+// The single station worker owns the first pending transfer.
+func progress(phase string, id uint64, finished bool) {
+	aleRun.Lock()
+	defer aleRun.Unlock()
+	t := &aleRun.pending[0]
+	t.Phase, t.UpdatedAt = phase, time.Now().UTC()
+	if id != 0 {
+		t.CallID = strconv.FormatUint(id, 10)
+	}
+	if finished {
+		aleRun.recent = append([]Transfer{*t}, aleRun.recent...)
+		if len(aleRun.recent) > transferHistory {
+			aleRun.recent = aleRun.recent[:transferHistory]
+		}
+		aleRun.pending = aleRun.pending[1:]
+	}
 }
 
 func aleCalling() bool {
@@ -161,39 +203,47 @@ type aleTarget struct {
 // callOverAle: Call while ALE owns the radio. Calls over TCP go straight
 // out; the ones over the air run one after another on ALE links, after
 // Call returns.
-func (l *Layer) callOverAle(dest string, via Kind) ([]Kind, error) {
+func (l *Layer) callOverAle(dest string, via Kind) ([]Kind, []string, error) {
 	var targets []aleTarget
 	called := []Kind{}
 	if dest != "" {
 		k, st, addr, err := l.routeVia(dest, via)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		b := l.backend(k)
 		if !b.overAir(addr) {
-			return []Kind{k}, l.start(b, addr)
+			return []Kind{k}, nil, l.start(b, addr)
 		}
 		a := AleAddress(st)
 		if a == "" {
-			return nil, ErrNoAleAddress
+			return nil, nil, ErrNoAleAddress
 		}
 		targets = append(targets, aleTarget{k, addr, a, l.queuedFor(st, addr)})
 		called = append(called, k)
 	} else {
 		var err error
 		if targets, called, err = l.queuedTargets(via); err != nil {
-			return called, err
+			return called, nil, err
 		}
 	}
 	if len(targets) == 0 {
-		return called, nil
+		return called, nil, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	aleRun.Lock()
 	if aleRun.busy {
 		aleRun.Unlock()
 		cancel()
-		return nil, ErrBusy
+		return nil, nil, ErrBusy
+	}
+	ids := make([]string, len(targets))
+	now := time.Now().UTC()
+	aleRun.pending = make([]Transfer, len(targets))
+	for i, t := range targets {
+		aleRun.nextID = max(aleRun.nextID+1, now.UnixMilli())
+		ids[i] = strconv.FormatInt(aleRun.nextID, 10)
+		aleRun.pending[i] = Transfer{ID: ids[i], Station: t.addr, Transport: t.kind, Phase: "queued", UpdatedAt: now}
 	}
 	aleRun.busy, aleRun.cancel = true, cancel
 	aleRun.Unlock()
@@ -204,14 +254,24 @@ func (l *Layer) callOverAle(dest string, via Kind) ([]Kind, error) {
 			aleRun.Unlock()
 			cancel()
 		}()
-		for _, t := range targets {
+		for i, t := range targets {
 			if ctx.Err() != nil {
-				return
+				progress("cancelled", 0, true)
+				continue
 			}
-			l.callOne(ctx, t)
+			phase, id := l.callOne(ctx, t)
+			if ctx.Err() != nil {
+				phase = "cancelled"
+			}
+			progress(phase, id, true)
+			// ALE can spend several seconds waiting for the ARQ tail.
+			// Never launch the next target on the preceding link.
+			if i+1 < len(targets) && id != 0 && !l.waitReleased(ctx, id) {
+				cancel()
+			}
 		}
 	}()
-	return called, nil
+	return called, ids, nil
 }
 
 // queuedTargets: every station with work queued, over via ("": any): the
@@ -297,14 +357,38 @@ func (l *Layer) amd(t aleTarget) string {
 	return strings.Join(words, " ")
 }
 
+func (l *Layer) waitReleased(ctx context.Context, id uint64) bool {
+	ctx, cancel := context.WithTimeout(ctx, AleLinkTimeout)
+	defer cancel()
+	tick := time.NewTicker(AlePoll)
+	defer tick.Stop()
+	for {
+		st := l.ale.AleState()
+		if st.Call.ID != id || st.State == "SCANNING" || st.State == "IDLE" {
+			return st.Running && (st.Mode == "listen" || st.Mode == "scan") && (st.State == "SCANNING" || st.State == "IDLE")
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
+}
+
 // callOne links with t by ALE, runs its call on the link, and ends the
 // link.
-func (l *Layer) callOne(ctx context.Context, t aleTarget) {
-	id, err := l.aleLink(ctx, t.ale, l.amd(t))
+func (l *Layer) callOne(ctx context.Context, t aleTarget) (string, uint64) {
+	progress("calling", 0, false)
+	id, err := l.ale.AleCall(t.ale, l.amd(t), "", "")
+	if err == nil {
+		progress("calling", id, false)
+		err = l.aleLink(ctx, t.ale, id)
+	}
 	if err != nil {
 		Log.Error("ALE call failed: not called", "station", t.addr, "ale", t.ale, "error", err)
-		return
+		return "link_failed", id
 	}
+	progress("transferring", id, false)
 	Log.Info("ALE link up: calling", "station", t.addr, "ale", t.ale, "transport", t.kind)
 	name, args := l.backend(t.kind).callCmd(t.addr)
 	start := time.Now()
@@ -328,6 +412,7 @@ func (l *Layer) callOne(ctx context.Context, t aleTarget) {
 		}
 	}()
 	err = l.run.Call(runCtx, name, args...)
+	interrupted := runCtx.Err() != nil
 	cancel()
 	<-done
 	Log.Info("call over ALE ended", "station", t.addr, "seconds", int(time.Since(start).Seconds()),
@@ -339,6 +424,13 @@ func (l *Layer) callOne(ctx context.Context, t aleTarget) {
 			Log.Error("could not end the ALE link", "ale", t.ale, "error", err)
 		}
 	}
+	if interrupted {
+		return "interrupted", id
+	}
+	if err != nil {
+		return "failed", id
+	}
+	return "completed", id
 }
 
 func dataLink(st rad.AleState, id uint64, addr string) bool {
@@ -346,13 +438,9 @@ func dataLink(st rad.AleState, id uint64, addr string) bool {
 }
 
 // aleLink waits for the data handoff, which can follow LINKED by an over.
-func (l *Layer) aleLink(ctx context.Context, addr, amd string) (uint64, error) {
-	id, err := l.ale.AleCall(addr, amd, "", "")
-	if err != nil {
-		return 0, err
-	}
+func (l *Layer) aleLink(ctx context.Context, addr string, id uint64) error {
 	if id == 0 {
-		return 0, errors.New("missing ALE call id")
+		return errors.New("missing ALE call id")
 	}
 	ctx, cancel := context.WithTimeout(ctx, AleLinkTimeout)
 	defer cancel()
@@ -362,18 +450,18 @@ func (l *Layer) aleLink(ctx context.Context, addr, amd string) (uint64, error) {
 		select {
 		case <-ctx.Done():
 			_ = l.ale.AleTerminate(id)
-			return 0, ctx.Err()
+			return ctx.Err()
 		case <-tick.C:
 		}
 		st := l.ale.AleState()
 		if st.Call.ID != id || st.Ending || st.State == "OFF" || st.State == "ERROR" || st.State == "SCANNING" || st.State == "IDLE" {
-			return 0, errors.New("ALE call ended or replaced")
+			return errors.New("ALE call ended or replaced")
 		}
 		if dataLink(st, id, addr) {
-			return id, nil
+			return nil
 		}
 		if st.State == "LINKED" && (!aleSame(st.Peer, addr) || st.Handoff == "voice") {
-			return 0, errors.New("unexpected ALE peer or service")
+			return errors.New("unexpected ALE peer or service")
 		}
 	}
 }
