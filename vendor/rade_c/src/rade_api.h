@@ -157,7 +157,7 @@ RADE_EXPORT int rade_nin(struct rade *r);
 
 // returns non-zero if features_out[] contains valid output. The number
 // returned is the number of samples written to features_out[].
-// has_eoo_out is set when an End-of-Over frame is detected (V1 and V2).
+// If non-NULL, has_eoo_out is set when an End-of-Over frame is detected (V1 and V2).
 // V1 only: if has_eoo_out is set, eoo_out[] contains EOO soft-decision bits
 // from QPSK symbols in ..IQIQI... order; pass NULL for eoo_out in V2.
 RADE_EXPORT int rade_rx(struct rade *r, float features_out[], int *has_eoo_out, float eoo_out[], RADE_COMP rx_in[]);

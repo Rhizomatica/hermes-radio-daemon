@@ -101,6 +101,7 @@ typedef struct {
     int   s;              /* Symbol counter */
     int   i;              /* Output frame counter */
     int   timing_adj;     /* Enable timing adjustment after n symbols */
+    int   n_nonfinite;    /* Input blocks replaced by silence */
     int   n_acq;          /* Number of acquisitions */
     int   hangover;       /* Hangover symbols before un-sync (default 75) */
 

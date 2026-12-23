@@ -5,6 +5,7 @@
  *
  * Copyright (C) 2026 Rhizomatica
  * SPDX-License-Identifier: GPL-3.0-or-later */
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,6 +143,45 @@ static void test_next_station(void)
     rade_close(rx);
 }
 
+/* A bad sample must not poison the filters or the next transmission. */
+static void test_bad_iq_recovery(void)
+{
+    struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
+    TEST_ASSERT_NOT_NULL(rx);
+    const int dim = rade_n_features_in_out(rx);
+    float *feat = calloc((size_t) dim, sizeof(*feat));
+    TEST_ASSERT_NOT_NULL(feat);
+
+    int bad = 0, recovered = 0;
+    const float faults[] = { NAN, INFINITY, -INFINITY, FLT_MAX };
+    const int count = sizeof faults / sizeof faults[0];
+    for (int at = 0; at + rade_nin(rx) <= sig_n; ) {
+        const int nin = rade_nin(rx);
+        RADE_COMP in[nin];
+        memcpy(in, sig + at, sizeof in);
+        if (bad < count && at >= (2 + bad) * RADE_MODEM_SAMPLE_RATE / 2) {
+            if (bad % 2)
+                in[nin - 1].imag = faults[bad];
+            else
+                in[0].real = faults[bad];
+            bad++;
+        }
+        /* Callers that ignore end-of-over may omit both outputs. */
+        const int n = rade_rx(rx, feat, NULL, NULL, in);
+        for (int i = 0; i < n; i++)
+            TEST_ASSERT_TRUE(isfinite(feat[i]));
+        if (n && at >= 3 * RADE_MODEM_SAMPLE_RATE && rade_rx_get_data_symbol(rx) < -0.5f)
+            recovered++;
+        at += nin;
+    }
+    TEST_ASSERT_EQUAL_INT(count, rx->rx_v2.n_nonfinite);
+    TEST_ASSERT_GREATER_THAN(15, recovered);
+    TEST_ASSERT_LESS_THAN_FLOAT(-0.8f, receive(rx, 47.5f, 0));
+    TEST_ASSERT_EQUAL_INT(count, rx->rx_v2.n_nonfinite);
+    free(feat);
+    rade_close(rx);
+}
+
 /* A long over whose symbols slide: 8 ms by its end, twice the guard. */
 static void test_clock_difference(void)
 {
@@ -166,6 +206,7 @@ int main(void)
     make_over(SECONDS);
     RUN_TEST(test_offsets);
     RUN_TEST(test_next_station);
+    RUN_TEST(test_bad_iq_recovery);
     RUN_TEST(test_clock_difference);
     return UNITY_END();
 }

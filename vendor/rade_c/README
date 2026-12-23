@@ -12,6 +12,10 @@ config.h, opus_types.h, ...): here the subset in vendor/opus_dnn, which also
 provides the LPCNet feature extractor and FARGAN vocoder the daemon uses for
 speech <-> features.
 
+Backports from freedv/rade_c to retain on updates from the above base:
+- a60f151 (David Rowe): replace non-finite V2 input blocks with silence and
+  accept a NULL end-of-over flag. Build rade_rx_v2.c without fast math.
+
 Daemon-local changes, the first two for dsp/rade_voice.c's keyed voice scrambling;
 re-apply it on update:
 - a V2 latent hook (rade_set_latent_hook in rade_api.h; latent_hook in
