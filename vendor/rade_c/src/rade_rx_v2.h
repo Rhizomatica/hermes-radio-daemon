@@ -103,6 +103,7 @@ typedef struct {
     int   timing_adj;     /* Enable timing adjustment after n symbols */
     int   n_nonfinite;    /* Input blocks replaced by silence */
     int   n_acq;          /* Number of acquisitions */
+    int   n_retimed;        /* timing jumps followed without losing sync (daemon-local) */
     int   hangover;       /* Hangover symbols before un-sync (default 75) */
 
     /* Input AGC: normalises rx sample RMS to agc_target before buffering,

@@ -725,6 +725,26 @@ cleanup:
     return NULL;
 }
 
+/* Speech decoded while the receiver still checks the carriers, or whether the
+ * over is encrypted. If it turns out clear, it is played: the over is heard
+ * from its first words, that much later. Otherwise it is dropped. */
+#define RADAE_RX_HOLD_FRAMES  150     /* vocoder frames of 10 ms: 1.5 s, the oldest go first */
+#define RADAE_RX_HOLD_DATA    0.5f    /* the data symbol (+-1) of a frame that decoded */
+
+typedef struct {
+    float f[RADAE_RX_HOLD_FRAMES][RADAE_VOCODER_FEATURES];
+    int   n;
+} radae_rx_hold;
+
+static void radae_rx_hold_add(radae_rx_hold *h, const float *features)
+{
+    if (h->n == RADAE_RX_HOLD_FRAMES) {
+        memmove(h->f[0], h->f[1], (RADAE_RX_HOLD_FRAMES - 1) * sizeof(h->f[0]));
+        h->n--;
+    }
+    memcpy(h->f[h->n++], features, sizeof(h->f[0]));
+}
+
 static void *radae_rx_thread(void *arg)
 {
     radae_context *ctx = (radae_context *)arg;
@@ -736,6 +756,7 @@ static void *radae_rx_thread(void *arg)
     bool was_synced = false;
     int stats_samples = 0;
     static rade_voice_rx vrxs[RADE_V2_NPOS];   /* unscrambling, and the play gate */
+    static radae_rx_hold hold;
     int was_pos = RADE_V2_POS_CENTRE;  /* the carriers the decoder is on */
     rade_vc_status was_crypto = RADE_VC_CLEAR;
     long unsynced = 0;                 /* modem samples since sync was lost */
@@ -774,6 +795,7 @@ static void *radae_rx_thread(void *arg)
             radae_synthesis_reset(synthesis);
             was_synced = false;
             unsynced = 0;
+            hold.n = 0;
             ctx->rx_reset_requested = false;
         }
 
@@ -838,6 +860,8 @@ static void *radae_rx_thread(void *arg)
         const int pos = rade_rx_carrier_pos(rx_rade);
         if (pos != was_pos && synced)
             HLOGI(LOG_C, "RADAE RX: on other carriers (offset %+.1f Hz)", (double) rade_freq_offset(rx_rade));
+        if (pos != was_pos)
+            hold.n = 0;                /* decoded on the wrong carriers */
         was_pos = pos;
         const rade_voice_rx *vrx = &vrxs[pos];
         /* A signal lost for 2 s ends the over, as rade_voice_rx_symbol()
@@ -860,8 +884,21 @@ static void *radae_rx_thread(void *arg)
             was_crypto = crypto;
         }
         ctx->radio_h->rade_rx_crypto = (uint16_t) crypto;
+        if (play && crypto == RADE_VC_CLEAR) {
+            for (int k = 0; k < hold.n; k++) {
+                int n = radae_synthesis_frame(synthesis, hold.f[k], pcm);
+                if (n > 0)
+                    rx_store_speech_pcm(ctx, pcm, n);
+                over_open = true;
+            }
+        }
+        if (play || !synced || crypto != RADE_VC_ACQUIRING)
+            hold.n = 0;                /* played, or never to be */
+        const bool decoded = fabsf(rade_rx_get_data_symbol(rx_rade)) > RADAE_RX_HOLD_DATA;
         for (int k = 0; k + RADAE_VOCODER_FEATURES <= n_features; k += RADAE_VOCODER_FEATURES) {
             int n = RADAE_VOCODER_FRAME;
+            if (!play && synced && crypto == RADE_VC_ACQUIRING && decoded)
+                radae_rx_hold_add(&hold, &features_out[k]);
             if (play) {
                 n = radae_synthesis_frame(synthesis, &features_out[k], pcm);
                 over_open = true;

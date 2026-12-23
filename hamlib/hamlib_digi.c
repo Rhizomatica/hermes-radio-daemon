@@ -1062,10 +1062,13 @@ static void do_radae_rx(hamlib_digi_state *s, uint32_t ring_rate)
 
     radae_rx_write_modem_iq(&s->radae_ctx, iq_buf, (int) n_8k);
 
-    /* Read decoded speech (16 kHz float). */
+    /* Read decoded speech (16 kHz float), as much as the time that came in:
+     * the start of an over arrives at once, and would overrun the ring. */
     static float speech_16k[8192];
-    int n_speech = radae_rx_read_speech(&s->radae_ctx, speech_16k,
-                                        (int)(sizeof(speech_16k)/sizeof(speech_16k[0])));
+    size_t speech_want = n_8k * RADAE_SPEECH_RATE / RADAE_MODEM_RATE;
+    if (speech_want > sizeof(speech_16k)/sizeof(speech_16k[0]))
+        speech_want = sizeof(speech_16k)/sizeof(speech_16k[0]);
+    int n_speech = radae_rx_read_speech(&s->radae_ctx, speech_16k, (int) speech_want);
     if (n_speech <= 0)
         return;
 

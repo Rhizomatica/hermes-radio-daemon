@@ -754,7 +754,20 @@ int rade_rx_v2_process(rade_rx_v2_state *rx, float *features_out,
             rx->count1++;
         else
             rx->count1 = 0;
-        if (rx->count1 == 5) {
+        if (rx->count1 == 5 && !rx->new_sig_f_hat) {
+            /* Only the timing moved: a sound card on the way lost or
+               repeated a block. Follow it, on the same carriers and with the
+               decoder's state: acquiring again mutes half a second more.
+               Which of two symbols starts a frame has to be found again. */
+            rx->delta_hat       = rx->delta_hat_g;
+            rx->count1          = 0;
+            rx->frame_sync_even = 0.0f;
+            rx->frame_sync_odd  = 0.0f;
+            rx->eoo_smooth      = 0.0f;
+            rx->n_retimed++;
+            if (rx->verbose)
+                fprintf(stderr, "sync: timing jumped, delta_hat=%.0f\n", rx->delta_hat);
+        } else if (rx->count1 == 5) {
             next_state = RADE_RX_V2_IDLE;
             rx->count  = 0;
             rx->count1 = 0;
