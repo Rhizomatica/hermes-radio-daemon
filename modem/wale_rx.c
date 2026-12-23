@@ -57,6 +57,10 @@
 #define DEEP_FIXED_SYMS   (WALE_DEEP_FIXED * WALE_WALSH_CHIPS)                    /* 448 */
 #define COMMON_SYMS       (WALE_FAST_FIXED * WALE_WALSH_CHIPS)                    /* 160 */
 #define COMMON_OFF        (DEEP_FIXED_SYMS - COMMON_SYMS)                         /* 288 */
+/* A Fast preamble can begin at input sample zero. Leave space before
+ * the first real sample in internal indices so the common detector can
+ * also evaluate Deep's longer preamble without unsigned underflow. */
+#define INPUT_ORIGIN ((uint64_t) COMMON_OFF * SPS)
 #define EXC_SYMS          (WALE_EXCEPTIONAL * WALE_WALSH_CHIPS)                   /* 128 */
 #define EXC_VALUES        4         /* an exceptional di-bit: 2 bits */
 
@@ -392,6 +396,7 @@ static double ring_score(const wale_rx *rx, uint64_t t, const uint8_t *dibit, in
 
 static void emit(wale_rx *rx, wale_rx_event *ev)
 {
+    ev->sample = ev->sample >= INPUT_ORIGIN ? ev->sample - INPUT_ORIGIN : 0;
     if (rx->cb)
         rx->cb(ev, rx->user);
 }
@@ -875,6 +880,8 @@ static void run(wale_rx *rx)
                 for (int dt = -1; dt <= 1; dt++)
                 {
                     uint64_t tt = rx->peak_t + (uint64_t) dt;
+                    if (tt < rx->fresh)
+                        continue;
                     double c = seg_score(rx, tt, rx->deep_fixed + COMMON_OFF, COMMON_SYMS, rx->peak_bin);
                     if (c > sb)
                     {
@@ -1020,7 +1027,7 @@ wale_rx *wale_rx_new(wale_rx_cb cb, void *user)
                     rx->pat[b][p][h][j] = conjf(phasor(sym)) * rx->bin_rot[b][j];
                 }
     rx->st = ST_SEARCH;
-    rx->scan = (uint64_t) COMMON_OFF * SPS;
+    rx->scan = rx->fresh = rx->c_next = INPUT_ORIGIN;
     return rx;
 }
 
@@ -1097,7 +1104,7 @@ void wale_rx_feed(wale_rx *rx, const float *x, size_t n)
         if (rx->n_in > (uint64_t) MF_SPAN * SPS)
         {
             if (rx->len == 0)
-                rx->base = rx->n_in - 1 - (uint64_t) MF_SPAN * SPS;
+                rx->base = INPUT_ORIGIN + rx->n_in - 1 - (uint64_t) MF_SPAN * SPS;
             rx->bb[rx->len++] = acc;
             rx->pavg += (crealf(acc * conjf(acc)) - rx->pavg) / (PAVG_S * WALE_RX_RATE);
         }
@@ -1107,6 +1114,7 @@ void wale_rx_feed(wale_rx *rx, const float *x, size_t n)
 
 void wale_rx_retune(wale_rx *rx, uint64_t from)
 {
+    from += INPUT_ORIGIN;
     if (from <= rx->fresh)
         return;
     rx->fresh = from;
