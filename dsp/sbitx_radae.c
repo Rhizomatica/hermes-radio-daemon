@@ -728,6 +728,45 @@ cleanup:
 /* Speech decoded while the receiver still checks the carriers, or whether the
  * over is encrypted. If it turns out clear, it is played: the over is heard
  * from its first words, that much later. Otherwise it is dropped. */
+/* The receiver needs some 0.4 s of a signal to find it. What it is given while
+ * it looks is kept, and decoded again once it knows the timing. */
+#define RADAE_RX_BACK_BLOCKS 15             /* blocks of one symbol: 0.3 s; more brings noise in */
+#define RADAE_RX_BACK_SYMBOL 160            /* modem samples, as rade_nin() is out of sync */
+
+typedef struct {
+    RADE_COMP iq[RADAE_RX_BACK_BLOCKS][RADAE_RX_BACK_SYMBOL];
+    int n;                                  /* blocks kept */
+    int next;                               /* where the next one goes */
+    int left;                               /* samples still to decode again */
+} radae_rx_back;
+
+static void radae_rx_back_keep(radae_rx_back *b, const RADE_COMP *iq, int n)
+{
+    if (n != RADAE_RX_BACK_SYMBOL) {
+        b->n = 0;
+        return;
+    }
+    memcpy(b->iq[b->next], iq, sizeof(b->iq[0]));
+    b->next = (b->next + 1) % RADAE_RX_BACK_BLOCKS;
+    if (b->n < RADAE_RX_BACK_BLOCKS)
+        b->n++;
+}
+
+/* The next samples to decode again, up to n of them. */
+static int radae_rx_back_take(radae_rx_back *b, RADE_COMP *iq, int n)
+{
+    const int all = RADAE_RX_BACK_BLOCKS * RADAE_RX_BACK_SYMBOL;
+    const RADE_COMP *ring = b->iq[0];
+    int at = (b->next * RADAE_RX_BACK_SYMBOL + all - b->left) % all;
+
+    if (n > b->left)
+        n = b->left;
+    for (int i = 0; i < n; i++)
+        iq[i] = ring[(at + i) % all];
+    b->left -= n;
+    return n;
+}
+
 #define RADAE_RX_HOLD_FRAMES  150     /* vocoder frames of 10 ms: 1.5 s, the oldest go first */
 #define RADAE_RX_HOLD_DATA    0.5f    /* the data symbol (+-1) of a frame that decoded */
 
@@ -757,6 +796,7 @@ static void *radae_rx_thread(void *arg)
     int stats_samples = 0;
     static rade_voice_rx vrxs[RADE_V2_NPOS];   /* unscrambling, and the play gate */
     static radae_rx_hold hold;
+    static radae_rx_back back;
     int was_pos = RADE_V2_POS_CENTRE;  /* the carriers the decoder is on */
     rade_vc_status was_crypto = RADE_VC_CLEAR;
     long unsynced = 0;                 /* modem samples since sync was lost */
@@ -796,6 +836,7 @@ static void *radae_rx_thread(void *arg)
             was_synced = false;
             unsynced = 0;
             hold.n = 0;
+            back.n = back.left = 0;
             ctx->rx_reset_requested = false;
         }
 
@@ -806,8 +847,8 @@ static void *radae_rx_thread(void *arg)
         int available = BUFFER_SIZE(ctx->rx_modem_buffer_write_idx,
                                     ctx->rx_modem_buffer_read_idx,
                                     RADAE_MODEM_BUFFER_SIZE * 2) / 2;
-        if (available >= nin) {
-            for (int i = 0; i < nin; i++) {
+        if (available + back.left >= nin) {
+            for (int i = radae_rx_back_take(&back, rx_in, nin); i < nin; i++) {
                 rx_in[i].real = ctx->rx_modem_buffer[ctx->rx_modem_buffer_read_idx];
                 ctx->rx_modem_buffer_read_idx = (ctx->rx_modem_buffer_read_idx + 1) % (RADAE_MODEM_BUFFER_SIZE * 2);
                 rx_in[i].imag = ctx->rx_modem_buffer[ctx->rx_modem_buffer_read_idx];
@@ -829,6 +870,8 @@ static void *radae_rx_thread(void *arg)
         if (!have_frame)
             continue;
 
+        if (!was_synced)
+            radae_rx_back_keep(&back, rx_in, nin);
         int has_eoo_out = 0;
         int n_features = rade_rx(rx_rade, features_out, &has_eoo_out, NULL, rx_in);
         if (has_eoo_out)
@@ -847,6 +890,9 @@ static void *radae_rx_thread(void *arg)
         }
         if (synced != was_synced) {
             stats_samples = 0;
+            /* Locked: decode what came in meanwhile. Lost: start keeping anew. */
+            back.left = synced ? back.n * RADAE_RX_BACK_SYMBOL : 0;
+            back.n = 0;
             if (synced)
                 HLOGI(LOG_C, "RADAE RX: sync (SNR %.1f dB, offset %+.1f Hz)",
                         (double) rade_snrdB_3k_est(rx_rade), (double) rade_freq_offset(rx_rade));
