@@ -776,8 +776,11 @@ static void *radae_rx_thread(void *arg)
             if (synced)
                 HLOGI(LOG_C, "RADAE RX: sync (SNR %.1f dB, offset %+.1f Hz)",
                         (double) rade_snrdB_3k_est(rx_rade), (double) rade_freq_offset(rx_rade));
-            else
+            else {
                 HLOGI(LOG_C, "RADAE RX: sync lost%s", has_eoo_out ? " (end of over)" : "");
+                HLOGD(LOG_C, "RADAE RX: last sample clock estimate %+.0f ppm",
+                        (double) rade_clock_offset_ppm(rx_rade));
+            }
             was_synced = synced;
         }
         const int pos = rade_rx_carrier_pos(rx_rade);

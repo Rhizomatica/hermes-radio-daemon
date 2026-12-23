@@ -21,7 +21,7 @@
 #define SIG_MAX        ((LONG_SECONDS + 2) * RADE_MODEM_SAMPLE_RATE)
 #define NOISE          0.1f                    /* each of I and Q; the signal is ~0.7 RMS */
 #define OFFSET_TOL_HZ  2.0f
-#define CLOCK_PPM      400                     /* between two sound cards, as measured */
+#define CLOCK_PPM      435                     /* observed between two radios */
 
 static RADE_COMP sig[SIG_MAX];
 static int sig_n;
@@ -182,15 +182,19 @@ static void test_bad_iq_recovery(void)
     rade_close(rx);
 }
 
-/* A long over whose symbols slide: 8 ms by its end, twice the guard. */
+/* Clock errors in either direction accumulate more than two guard intervals. */
 static void test_clock_difference(void)
 {
-    static const int ppm[] = {0, CLOCK_PPM, -CLOCK_PPM};
+    static const int ppm[] = {0, 400, -400, CLOCK_PPM, -CLOCK_PPM};
     make_over(LONG_SECONDS);
     for (size_t i = 0; i < sizeof(ppm) / sizeof(ppm[0]); i++) {
         struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
         TEST_ASSERT_NOT_NULL(rx);
+        TEST_ASSERT_EQUAL_FLOAT(0, rade_clock_offset_ppm(rx));
         const float d = receive(rx, 0, ppm[i]);
+        /* receive() advances the TX source faster for positive ppm,
+         * so the receiver's sample clock is slower. */
+        TEST_ASSERT_FLOAT_WITHIN(30.0f, -ppm[i], rade_clock_offset_ppm(rx));
         char what[64];
         snprintf(what, sizeof what, "%+d ppm: data symbol %.2f", ppm[i], (double) d);
         TEST_ASSERT_LESS_THAN_FLOAT_MESSAGE(-0.8f, d, what);
