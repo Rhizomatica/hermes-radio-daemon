@@ -458,8 +458,19 @@ bool modem_audio_tx_begin(long id)
     pthread_mutex_unlock(&s_key_mutex);
     /* Outside the lock: a CAT round trip must not stall the audio thread
      * in modem_audio_tx_feed. */
-    if (keyed_now)
-        radio_backend_set_ptt(s_radio, IN_TX, PTT_SRC_MODEM, id);
+    if (keyed_now && radio_backend_claim_ptt(s_radio, PTT_SRC_MODEM, id) != 0)
+    {
+        /* Another holder may have keyed or ALE taken the channel since
+         * the preflight check. Do not feed samples into their transmission. */
+        pthread_mutex_lock(&s_key_mutex);
+        if (s_tx_id == id)
+        {
+            s_tx_keyed = false;
+            tx_ring_clear();
+        }
+        pthread_mutex_unlock(&s_key_mutex);
+        return false;
+    }
     return ok;
 }
 

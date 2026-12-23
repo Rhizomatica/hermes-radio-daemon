@@ -497,6 +497,16 @@ static bool radio_follow(bool sending)
     }
     if (where == ALE_DV_SWITCH_OFF)
         change_profile(false);      /* RADEv2 is off there by now */
+    /* Never offer the microphone until the confirm has drained and the
+     * requested profile and codec are in place, including deferred changes. */
+    if (s_voice_link)
+    {
+        const bool ready = !sending && !s_data_ending && s_dv_wanted == s_dv_by_ale &&
+                           s_radio->profile_active_idx == s_home_profile &&
+                           radio_backend_get_digital_voice(s_radio, s_home_profile) == s_dv_wanted &&
+                           (!own_tx() || s_radio->owner == RADIO_OWNER_ALE_CHANNEL);
+        s_radio->owner = ready ? RADIO_OWNER_ALE_CHANNEL : RADIO_OWNER_ALE_FULL;
+    }
     return !sending || (!s_dv_by_ale && (!two || s_radio->profile_active_idx == s_ale_profile));
 }
 
@@ -578,6 +588,8 @@ static int take_radio(uint8_t mode)
                      "which ALE's signals need", s_radio->profile_active_idx);
         return ALE_LINK_EINVAL;
     }
+    if (!radio_backend_claim_ale(s_radio))
+        return ALE_LINK_EBUSY;
     radio_profile *p = &s_radio->profiles[s_radio->profile_active_idx];
     s_home_profile = s_radio->profile_active_idx;
     s_ale_profile = signals;
@@ -609,7 +621,6 @@ static int take_radio(uint8_t mode)
     cfg.start_hz = s_saved_hz;
     cfg.start_mode = side;
     ale_radio_ops ops = { op_retune, op_key, op_tx_audio, op_tx_played, NULL };
-    s_radio->owner = RADIO_OWNER_ALE_FULL;
     radio_backend_retune(s_radio, s_saved_hz, side == ALE_MODE_LSB ? MODE_LSB : MODE_USB);
     if (s_ale_profile != s_home_profile)
         change_profile(false);
@@ -708,12 +719,12 @@ static void begin_handoff(uint8_t generation, uint8_t handoff, bool rade, const 
         HLOGI(LOG_C, "linked with %s on %u Hz (%s): ALE keeps the radio", peer, hz, why);
         return;
     }
-    s_radio->owner = RADIO_OWNER_ALE_CHANNEL;
     /* ALE hears no words of its own meanwhile: radiod ends the link */
     if (generation == ALE_GENERATION_2G)
         ale_engine_set_link_idle_s(s_engine, ALE_DATA_LINK_IDLE_S);
     if (handoff == ALE_HANDOFF_DATA)
     {
+        s_radio->owner = RADIO_OWNER_ALE_DATA;
         HLOGI(LOG_C, "data on %u Hz with %s (%s): the channel is Mercury's until the session ends",
               hz, peer, why);
         return;
@@ -722,7 +733,7 @@ static void begin_handoff(uint8_t generation, uint8_t handoff, bool rade, const 
     s_voice_link = true;
     s_dv_wanted = rade;
     radio_follow(false);
-    HLOGI(LOG_C, "voice on %u Hz with %s (%s, %s): PTT is free", hz, peer, rade ? "RADEv2" : "SSB", why);
+    HLOGI(LOG_C, "voice on %u Hz with %s (%s, %s)", hz, peer, rade ? "RADEv2" : "SSB", why);
 }
 
 /* A PC-ALE link just up. */
@@ -826,6 +837,7 @@ static void watch_link(void)
 /* The link is down: back to ALE alone. */
 static void take_back(void)
 {
+    s_radio->owner = RADIO_OWNER_ALE_FULL;
     s_dv_wanted = s_voice_link = false;
     radio_follow(false);
     if (s_handoff != ALE_HANDOFF_NONE)
@@ -835,7 +847,6 @@ static void take_back(void)
         HLOGI(LOG_C, "%s link over after %.0f s; ALE has the radio again",
               s_handoff == ALE_HANDOFF_DATA ? "data" : "voice",
               (double) (mono_ms64() - s_data.up_ms) / MS_PER_S);
-        s_radio->owner = RADIO_OWNER_ALE_FULL;
     }
     s_link_up = s_we_called = s_call_data = s_data_ending = false;
     s_link_gen = 0;

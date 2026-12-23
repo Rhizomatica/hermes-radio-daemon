@@ -19,7 +19,7 @@
 /* The daemon side modem_audio drives, faked: fff records each call and its
  * arguments; pushing also counts the samples. */
 DEFINE_FFF_GLOBALS;
-FAKE_VOID_FUNC(radio_backend_set_ptt, radio *, bool, ptt_source, long);
+FAKE_VALUE_FUNC(int, radio_backend_claim_ptt, radio *, ptt_source, long);
 FAKE_VOID_FUNC(radio_backend_end_ptt, radio *, ptt_source, long);
 /* the radio is nobody's (radio:owner): every keyer may key */
 FAKE_VALUE_FUNC(bool, radio_backend_ptt_free, const radio *, ptt_source, long);
@@ -53,7 +53,7 @@ static int16_t blk[480];
 
 void setUp(void)
 {
-    RESET_FAKE(radio_backend_set_ptt);
+    RESET_FAKE(radio_backend_claim_ptt);
     RESET_FAKE(radio_backend_end_ptt);
     RESET_FAKE(radio_media_push_tx_audio);
     RESET_FAKE(radio_backend_ptt_free);
@@ -98,12 +98,11 @@ static void test_rx_sinks(void)
 static void test_one_modem_at_a_time(void)
 {
     TEST_ASSERT_TRUE_MESSAGE(modem_audio_tx_begin(-1), "first keyer refused");
-    TEST_ASSERT_EQUAL_INT(1, radio_backend_set_ptt_fake.call_count);
-    TEST_ASSERT_TRUE(radio_backend_set_ptt_fake.arg1_val == IN_TX);
-    TEST_ASSERT_EQUAL_INT(PTT_SRC_MODEM, radio_backend_set_ptt_fake.arg2_val);
-    TEST_ASSERT_EQUAL_INT64(-1, radio_backend_set_ptt_fake.arg3_val);
+    TEST_ASSERT_EQUAL_INT(1, radio_backend_claim_ptt_fake.call_count);
+    TEST_ASSERT_EQUAL_INT(PTT_SRC_MODEM, radio_backend_claim_ptt_fake.arg1_val);
+    TEST_ASSERT_EQUAL_INT64(-1, radio_backend_claim_ptt_fake.arg2_val);
     TEST_ASSERT_TRUE_MESSAGE(modem_audio_tx_begin(-1), "re-key by the holder refused");
-    TEST_ASSERT_EQUAL_INT_MESSAGE(1, radio_backend_set_ptt_fake.call_count, "a re-key switched PTT again");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, radio_backend_claim_ptt_fake.call_count, "a re-key switched PTT again");
     TEST_ASSERT_FALSE_MESSAGE(modem_audio_tx_begin(4242), "a second modem keyed over the first");
     TEST_ASSERT_TRUE(modem_audio_tx_keyed_by(-1));
     TEST_ASSERT_FALSE(modem_audio_tx_keyed_by(4242));
@@ -296,7 +295,11 @@ static void test_no_keying_while_ale_owns_the_radio(void)
     radio_backend_ptt_free_fake.return_val = false;
     TEST_ASSERT_FALSE(modem_audio_tx_begin(5));
     TEST_ASSERT_FALSE(modem_audio_tx_active());
-    TEST_ASSERT_EQUAL_INT(0, radio_backend_set_ptt_fake.call_count);
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt_fake.call_count);
+    radio_backend_ptt_free_fake.return_val = true;
+    radio_backend_claim_ptt_fake.return_val = -1;
+    TEST_ASSERT_FALSE(modem_audio_tx_begin(5));
+    TEST_ASSERT_FALSE(modem_audio_tx_active());
 }
 
 int main(void)

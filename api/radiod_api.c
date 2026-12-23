@@ -1157,7 +1157,8 @@ void radiod_api_ale_state_get(radiod_api_ale_state *out)
     out->link_seconds = st.link_seconds;
     out->votes = st.votes;
     out->channels = st.channels;
-    out->owner = st.owner;
+    /* Keep the public channel owner stable. handoff identifies its service. */
+    out->owner = st.owner == RADIO_OWNER_ALE_DATA ? RADIO_OWNER_ALE_CHANNEL : st.owner;
     out->handoff = st.handoff;
     out->channel_heard_ms = st.channel_heard_ms;
     out->auto_respond = s_radio && s_radio->ale_auto_respond;

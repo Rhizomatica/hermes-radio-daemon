@@ -186,8 +186,8 @@ typedef enum {
  * radio back, or comes from a modem. */
 void radio_backend_set_ptt(radio *radio_h, bool txrx_state,
                            ptt_source src, long id);
-/* Whether (src, id) may key now: anyone, but only ALE (PTT_SRC_MODEM,
- * ALE_LINK_PTT_ID) while ALE owns the radio. */
+bool radio_backend_claim_ale(radio *radio_h);
+/* ALE permits only the active handoff service and its own signalling. */
 bool radio_backend_ptt_free(const radio *radio_h, ptt_source src, long id);
 /* (src, id) finished its transmission: unkey if it still owns PTT. */
 void radio_backend_end_ptt(radio *radio_h, ptt_source src, long id);

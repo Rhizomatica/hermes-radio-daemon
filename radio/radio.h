@@ -153,10 +153,12 @@
 /* Who may tune and key the radio (radio:owner): everyone, or ALE while it
  * runs.  ALE_FULL: ALE alone tunes and keys (listening, scanning, calling,
  * handshake); ALE_CHANNEL: ALE keeps the channel (frequency, mode, filter)
- * and others may key, as in a voice or data session the call handed over. */
+ * and permits voice PTT. ALE_DATA reserves PTT for Mercury. */
 #define RADIO_OWNER_NONE         0
 #define RADIO_OWNER_ALE_FULL     1
 #define RADIO_OWNER_ALE_CHANNEL  2
+#define RADIO_OWNER_ALE_DATA     3
+#define MERCURY_LINK_PTT_ID (-1L)  /* in-process Mercury, distinct from RTP SSRCs */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -664,6 +666,7 @@ typedef struct {
      * modem_audio; ale:stock_receiver runs PC-ALE's per-word receiver,
      * ale:combine the combining one at each K listed (ALE_COMBINE_MAX). */
     bool    enable_ale;
+    _Atomic uint64_t mercury_rtp_id; /* announced SSRC + 1, zero if unknown */
     _Atomic uint8_t owner;          /* RADIO_OWNER_* */
     /* A PTT off from someone else while ALE owns the radio: ALE stops
      * (radio_backend_set_ptt sets it, modem/ale_link.c clears it). */

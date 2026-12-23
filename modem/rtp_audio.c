@@ -411,6 +411,7 @@ static void read_tx_status(const uint8_t *p, size_t len)
     {
         s_mercury_ssrc = ssrc;
         s_have_mercury = true;
+        s_radio->mercury_rtp_id = (uint64_t) ssrc + 1;
     }
 }
 
@@ -567,6 +568,7 @@ static void tx_stop(void)
         return;
     s_tx_run = false;
     pthread_join(s_tx_tid, NULL);
+    s_radio->mercury_rtp_id = 0;
     s_tx_started = false;
     close(s_tx_status_fd);
     s_tx_status_fd = -1;
