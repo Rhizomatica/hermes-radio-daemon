@@ -39,9 +39,8 @@ typedef struct {
     char label[17];                      /* the service's, up to 16 bytes */
 } sbitx_drm_tx_config;
 
-/* Once, before the first start and not on the DSP thread: whether this
- * Dream can report its receiver's status (--status-file). */
-void   sbitx_drm_init(const char *dream_path);
+/* Initialize the control thread and optional dumps before the DSP starts. */
+void   sbitx_drm_init(void);
 
 /* Receive. dir is Dream's working directory (made if missing). */
 bool   sbitx_drm_rx_start(const char *dream_path, const char *dir);

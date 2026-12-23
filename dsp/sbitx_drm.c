@@ -28,7 +28,7 @@
 #define DRM_RING (SBITX_DRM_RATE * 2 * 4)
 
 /* Dream is started and stopped by a thread of its own: starting one is a
- * fork, a directory and a Dream.ini written, stopping one waits for it to
+ * spawn, a directory and a Dream.ini written, stopping one waits for it to
  * exit (up to 2 s), and none of that may happen on the DSP thread, whose
  * every missed period is silence on the air. The DSP side asks (the _start
  * and _stop calls), and finds the running Dream through rx and tx: only the
@@ -165,7 +165,6 @@ void sbitx_drm_tx_sent(size_t sent, size_t silent, double rate)
 
 /* The receiver's status report: Dream rewrites it about once a second, on
  * the RAM disk rather than the SD card; one per radiod, by its pid. */
-static atomic_bool status_supported;   /* set by init, read by the control thread */
 static char status_path[64];
 static atomic_bool status_live;
 
@@ -206,7 +205,7 @@ static int16_t to_s16(float v)
 
 /* ---- the control thread ---- */
 
-static dream_proc *start_rx(const drm_req *r)
+static dream_proc *start_rx(const drm_req *r, bool *status_supported)
 {
     /* "I/Q input positive, 0 Hz IF": the IQ is the dial's; audio out mono
      * (both channels mixed, in a Dream that does). An empty Dream.ini each
@@ -215,7 +214,11 @@ static dream_proc *start_rx(const drm_req *r)
     int n = 8;
     dream_proc *p;
 
-    if (atomic_load(&status_supported)) {
+    /* Dream can be installed or replaced while radiod is running. Probe
+     * the requested binary on the control thread, including on retries. */
+    *status_supported = dream_proc_has_option(r->path, "--status-file");
+    unlink(status_path);
+    if (*status_supported) {
         args[n++] = "--status-file";
         args[n++] = status_path;
     }
@@ -258,7 +261,7 @@ static void dumps_off(bool is_rx)
 static void stop_one(const drm_stop *s)
 {
     dream_proc_stop(s->p);
-    if (s->is_rx && atomic_load(&status_supported))
+    if (s->is_rx)
         unlink(status_path);
     dumps_off(s->is_rx);
 }
@@ -292,13 +295,14 @@ static void *ctl_main(void *arg)
 
         q->want = false;
         pthread_mutex_unlock(&ctl_lock);
-        dream_proc *p = is_rx ? start_rx(&r) : start_tx(&r);
+        bool status_supported = false;
+        dream_proc *p = is_rx ? start_rx(&r, &status_supported) : start_tx(&r);
         pthread_mutex_lock(&ctl_lock);
 
         /* still wanted (no stop or newer start meanwhile): it is the one */
         if (p && q->gen == r.gen && !atomic_load(slot)) {
             if (is_rx)          /* a stop asked meanwhile would have bumped gen */
-                atomic_store(&status_live, atomic_load(&status_supported));
+                atomic_store(&status_live, status_supported);
             atomic_store(slot, p);
         } else if (!p) {
             pthread_mutex_unlock(&ctl_lock);
@@ -354,10 +358,15 @@ static void ctl_ask_stop(drm_req *q, atomic_bool *pending, _Atomic(dream_proc *)
      * nothing is running and nothing is under way */
     if (!atomic_load(pending) && !atomic_load(slot))
         return;                         /* nothing running, nothing asked */
-    p = atomic_exchange(slot, NULL);
+    /* Serialize cancellation with publication. A queued request we cancel
+     * here may never reach ctl_main to clear its pending flag. */
     pthread_mutex_lock(&ctl_lock);
+    p = atomic_exchange(slot, NULL);
+    if (is_rx)
+        atomic_store(&status_live, false);
     q->want = false;
     q->gen++;
+    atomic_store(pending, false);
     if (p && n_to_stop < (int) (sizeof(to_stop) / sizeof(to_stop[0]))) {
         to_stop[n_to_stop++] = (drm_stop) { p, is_rx };
         pthread_cond_signal(&ctl_more);
@@ -369,13 +378,12 @@ static void ctl_ask_stop(drm_req *q, atomic_bool *pending, _Atomic(dream_proc *)
 
 /* ---- receive ---- */
 
-void sbitx_drm_init(const char *dream_path)
+void sbitx_drm_init(void)
 {
     const char *dump = getenv("RADIOD_DRM_DUMP");
 
     if (!status_path[0])        /* once: the control thread reads it */
         snprintf(status_path, sizeof(status_path), "/dev/shm/radiod-drm-%d.json", (int) getpid());
-    atomic_store(&status_supported, dream_proc_has_option(dream_path, "--status-file"));
     if (dump && dump[0] && !dump_iq) {
         /* 4 s of each, as the rings to Dream */
         dump_iq = async_writer_new("DRM receiver I/Q dump", DRM_RING * 2, NULL, NULL);
@@ -400,7 +408,6 @@ bool sbitx_drm_rx_start(const char *dream_path, const char *dir)
 
 void sbitx_drm_rx_stop(void)
 {
-    atomic_store(&status_live, false);
     ctl_ask_stop(&rx_req, &rx_pending, &rx, true);
 }
 
@@ -535,9 +542,7 @@ size_t sbitx_drm_rx_status(char *out, size_t len)
 /* a start under way counts as running: the DSP's retry must not cancel it */
 bool sbitx_drm_rx_running(void)
 {
-    dream_proc *p = atomic_load(&rx);
-
-    return p ? dream_proc_running(p) : atomic_load(&rx_pending);
+    return atomic_load(&rx_pending) || dream_proc_running(atomic_load(&rx));
 }
 
 void sbitx_drm_rx_iq(const float *i, const float *q, size_t n)
@@ -691,9 +696,7 @@ void sbitx_drm_shutdown(void)
 
 bool sbitx_drm_tx_running(void)
 {
-    dream_proc *p = atomic_load(&tx);
-
-    return p ? dream_proc_running(p) : atomic_load(&tx_pending);
+    return atomic_load(&tx_pending) || dream_proc_running(atomic_load(&tx));
 }
 
 void sbitx_drm_tx_audio(const float *in, size_t n)
