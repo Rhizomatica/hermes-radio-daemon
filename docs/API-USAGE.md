@@ -546,6 +546,64 @@ Push-to-talk and sending digital-mode text are not on REST: they are WebSocket c
 
 ---
 
+### Calls in hermes-frontend
+
+Keep these controls independent.
+
+| Control | Choices and API |
+| --- | --- |
+| Microphone and speaker | Local audio or browser audio over WebRTC, configured with `rtc.offer` and `rtc.close` |
+| ALE signalling | `2g`, `4g`, or `auto` for a call. Omit `generation` to use the station default. Explicit 4G supports `fast` and `deep`. |
+| Service after linking | `handoff` of `voice` or `data` |
+| Voice over the air | `voice_mode` of `ssb` or `rade` (RADEv2) on an ALE voice call. D-Star is available separately on supported radios. |
+| Push to talk | `radio.ptt` on the controlling WebSocket. Use the same connection for the browser microphone. |
+
+Changing the audio device must leave the on-air mode and PTT alone. Browser audio
+can be ready before a link exists. A link can also be ready without browser audio.
+
+1. Read `GET /stations` for the configured UUCP and NNCP directory. `ale_address`
+   gives the callsign when available. `wale_mapped` reflects the local address book.
+   `linked_generations` reports successful links observed in recent call history.
+   None of these guarantees that the peer is listening.
+2. Subscribe to `ale.state` and `ale.events`. Apply the state snapshot on reconnect,
+   then merge subsequent updates. Use `call_waiting` to show the answer controls.
+   A late subscriber can miss the original call event. The current snapshot is also
+   available through `GET /ale`.
+3. With the station already in listen or scan, an operator can request a voice call
+   using `POST /ale/call` or the equivalent WebSocket command below. Placing or
+   accepting a call transmits. The station must be authorized to use the channel.
+
+   ```json
+   {"type":"cmd","id":"42","cmd":"ale.call","args":{"to":"B0AB","handoff":"voice","voice_mode":"rade","generation":"auto"}}
+   ```
+
+   Auto selects 4G when WALE is running and both addresses are mapped. Otherwise it
+   selects 2G. A failed 4G call does not trigger a second 2G call. Listen stays on
+   the dial. Scan ranks channels using the peer's link quality history.
+4. Save `call.id` as a string and use it in `ale.accept`, `ale.reject` and
+   `ale.terminate`. For example, an answer might look like this.
+
+   ```json
+   {"type":"cmd","id":"43","cmd":"ale.accept","args":{"call_id":"1798060000123"}}
+   ```
+
+   The outer ID matches the reply. The inner ID identifies the incoming call.
+   A stale ID returns `busy`. Refresh the state and let the operator decide.
+   The same arguments work with the corresponding REST actions.
+5. On a voice link, wait for `voice_ready` before offering PTT and check that
+   `radio.ptt` succeeds. Display `rade_sync` and `rade_snr_db` independently.
+   Silence between overs can clear receiver sync. The SNR is null when unavailable.
+   Closing an idle socket leaves ALE listening. Use `ale.stop` to release the radio.
+6. For queued traffic, use `POST /queue/call` with a station name. While ALE owns the
+   radio, the transport requests a data link and waits for Mercury handoff. Follow
+   the returned `transfer_ids` in `GET /queue/transfers`. Each attempt gets a
+   `call_id` once the radio starts the call. `arq_active` reflects in-process
+   Mercury sessions. External RTP Mercury relies on PTT activity. A local
+   `completed` result confirms only a successful transport process exit.
+7. Read `GET /ale/calls` for the last 32 completed attempts, including failures.
+   A single ID covers channel retries. The call and transfer histories are in
+   memory and reset on daemon restart.
+
 ## 8. Real-time (WebSocket)
 
 For live state (radio, GPS, modem chat) and commands, use one WebSocket at `/api/v2/ws`, protocol
@@ -684,8 +742,7 @@ sure the proxy runs on the same machine and sends `X-Forwarded-Proto: https`.
 
 ## 10. What is implemented today
 
-The contract defines 100 REST operations, 13 WebSocket commands and 15 topics; this build implements the
-ones below. Everything else is **planned** and answers 404 (REST) or `unknown_cmd` (WebSocket).
+The following table covers common operations. The generated references give the complete list.
 
 | Area | Implemented |
 | --- | --- |
@@ -697,9 +754,9 @@ ones below. Everything else is **planned** and answers 404 (REST) or `unknown_cm
 | Digital modes | `getDigiLog`, `getDigiSettings`, `updateDigiSettings` |
 | Modem | `getModemStatus`, `getModemConfig`, `updateModemConfig` |
 | GPS | `getGps`, `updateGpsSettings` |
+| ALE | `getAleState`, `getAleCalls`, `getAleEvents`, `startAle`, `stopAle`, `callAle`, `acceptAle`, `rejectAle`, `terminateAle`, `soundAle` |
+| Stations and queue | `listStations`, `getStation`, `listQueue`, `cancelJob`, `callNow`, `listTransfers`, `stopCalls` |
 
-Messages, attachments, stations, schedules, the queue, Wi-Fi, apps, system actions, logs, avatars, devices
-and the rest of GPS are in the spec and not built yet.
 [API-REFERENCE.md](API-REFERENCE.md) marks every operation **implemented** or **planned**, generated from
 the code, so it stays accurate; regenerate it with `python3 api/spec/gen_reference.py` after changing the
 spec or adding a handler.

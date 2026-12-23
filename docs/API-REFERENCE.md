@@ -3802,8 +3802,8 @@ when ALE owns the radio, see `callNow`).
 With `generation` 4g (or none, and `ale:generation = 4g`) the call is 4G ALE (WALE,
 MIL-STD-188-141D Appendix G): a capture probe and an LSU_Req in `waveform` (or none, and
 `ale:wale_waveform`), to
-the station's 16-bit address from `ale:wale_address_file`; in scan mode it goes round the
-channel list. Its traffic type carries what `^D`, `handoff` and `voice_mode` ask for; the
+the station's 16-bit address from `ale:wale_address_file`. Scan mode tries the
+channels in the peer's link quality order. Listen mode stays on the dial. Its traffic type carries what `^D`, `handoff` and `voice_mode` ask for; the
 rest of the AMD text goes after the LSU_Req as a 4G text message (Text_Msg PDUs, G.5.6),
 8 characters a PDU (in Deep WALE, 1.28 s each). The station called reports it as 2G's:
 the `call` event's text, and an `amd` event; a station that overhears it, as a `wale_pdu`
