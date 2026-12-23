@@ -423,6 +423,14 @@ int radiod_api_set_bfo(uint32_t hz)
     return RADIOD_API_OK;
 }
 
+/* A disconnect only releases this holder. Explicit PTT off also stops ALE
+ * and calibration, even for an operator who did not key the radio. */
+void radiod_api_release_ptt(long conn_id)
+{
+    if (s_radio)
+        radio_backend_release_ptt(s_radio, PTT_SRC_WEBSOCKET, conn_id, "disconnected");
+}
+
 int radiod_api_ptt(long conn_id, bool on)
 {
     if (!s_radio)

@@ -3,6 +3,7 @@ package integration
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // The API can report listen even when the Hamlib bridge was never
@@ -21,4 +22,33 @@ func TestALEAloneStartsAudio(t *testing.T) {
 			t.Fatalf("missing %q in daemon log\n%s", want, d.Log())
 		}
 	}
+}
+
+// An observer closing a browser tab must never issue an operator's PTT off.
+func TestALEListenerSurvivesWebSocketClose(t *testing.T) {
+	needGoAPI(t)
+	d := startAPIDaemon(t, "log_level = info", "capture_device = null", "playback_device = null", "[ale]", "enable_ale = 1", "start = listen", "self_address = AB1CDE4", "generation = 2g", "lqa_file = "+t.TempDir()+"/test.dat")
+	if strings.Contains(d.Log(), "built without ALE") {
+		t.Skip("daemon built without PC-ALE")
+	}
+	token := setupAPI(t, d)
+	check := func() {
+		t.Helper()
+		q := callAuth(t, "GET", apiBase(d)+"/ale", "", token)
+		if q.body["mode"] != "listen" || q.body["owner"] != "ale" {
+			t.Fatalf("expected ALE listening, got %v", q.body)
+		}
+	}
+	check()
+	ws, _, err := wsDialAuth(strings.TrimSuffix(d.WSURL, "/")+"/api/v2/ws", "hermes.v1", token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if readFrame(t, ws, 5*time.Second)["type"] != "hello" {
+		t.Fatal("no hello")
+	}
+	ws.Close()
+	// Allow the worker to process any stop requested on disconnect.
+	time.Sleep(500 * time.Millisecond)
+	check()
 }

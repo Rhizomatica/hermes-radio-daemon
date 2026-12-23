@@ -369,6 +369,7 @@ type Radio interface {
 	// ErrProtection with the SWR protection tripped, ErrBusy while another
 	// client holds PTT. Off: ErrNoPTT when conn does not hold it.
 	PTT(conn int64, on bool) error
+	ReleasePTT(conn int64)
 
 	Settings() Settings
 	SetDefaultProfile(n int) error

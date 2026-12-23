@@ -203,6 +203,10 @@ func (binding) DigiSend(text string) error {
 	return codeErr(int(C.radiod_api_digi_send(ct)))
 }
 
+func (binding) ReleasePTT(conn int64) {
+	C.radiod_api_release_ptt(C.long(conn))
+}
+
 func (binding) PTT(conn int64, on bool) error {
 	return codeErr(int(C.radiod_api_ptt(C.long(conn), C.bool(on))))
 }

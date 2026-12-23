@@ -128,6 +128,10 @@ int radiod_api_set_tx_timeout(uint32_t seconds);
  * on: 0; EPROTECT with the SWR protection tripped; EBUSY while another
  * client (or the daemon) holds PTT. off: 0; ENOPTT when this connection
  * does not hold it (nothing changes). */
+/* A disconnect only releases this holder. Explicit PTT off also stops ALE
+ * and calibration, even for an operator who did not key the radio. */
+void radiod_api_release_ptt(long conn_id);
+
 int radiod_api_ptt(long conn_id, bool on);
 void radiod_api_reset_protection(void);
 /* sBitx: start (start true) or stop the TX power calibration of the band
