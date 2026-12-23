@@ -390,7 +390,8 @@ int radio_backend_claim_ptt(radio *radio_h, ptt_source src, long id)
 bool radio_backend_claim_ale(radio *radio_h)
 {
     pthread_mutex_lock(&ptt_lock);
-    const bool free = radio_h->owner == RADIO_OWNER_NONE &&
+    const bool free = !radio_h->tx_cal_request && radio_h->tx_cal_status != TX_CAL_RUNNING &&
+                      radio_h->owner == RADIO_OWNER_NONE &&
                       radio_h->txrx_state == IN_RX && ptt_owner_src == PTT_SRC_NONE;
     if (free)
         radio_h->owner = RADIO_OWNER_ALE_FULL;
@@ -665,7 +666,7 @@ bool radio_backend_set_digital_voice(radio *radio_h, bool digital_voice, uint32_
     if (radio_backend_get_digital_voice(radio_h, profile) == digital_voice)
         return true;
 
-    if (!digital_voice_may_change(radio_h))
+    if (tuning_refused(radio_h, "digital voice change") || !digital_voice_may_change(radio_h))
         return false;
 
     if (radio_h->digital_voice_codec == DV_CODEC_DSTAR)

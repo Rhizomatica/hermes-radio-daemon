@@ -648,7 +648,7 @@ static void give_back_profile(void)
     s_radio->profiles[s_ale_profile].freq = s_ale_saved_hz;
     s_radio->profiles[s_ale_profile].mode = s_ale_saved_mode;
     if (s_ale_saved_dv)
-        radio_backend_set_digital_voice(s_radio, true, s_ale_profile);
+        radio_backend_borrow_digital_voice(s_radio, true, s_ale_profile);
     s_ale_profile = s_home_profile;
 }
 
@@ -740,7 +740,7 @@ static void release_radio(const char *why)
     give_back_profile();
     radio_follow(false);            /* refused while another client transmits: then from the worker */
     s_radio->owner = RADIO_OWNER_NONE;
-    if (s_saved_dv && radio_backend_set_digital_voice(s_radio, true, s_radio->profile_active_idx))
+    if (s_saved_dv && radio_backend_borrow_digital_voice(s_radio, true, s_radio->profile_active_idx))
         s_dv_by_ale = false;        /* the operator's, not ours to switch off */
     ale_engine_set_stock(s_engine, s_radio->ale_stock_receiver);
     s_link_up = s_we_called = s_call_data = s_data_ending = s_answer_pending = false;

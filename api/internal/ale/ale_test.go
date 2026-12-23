@@ -209,6 +209,8 @@ func TestCallHandoffTokens(t *testing.T) {
 	for _, body := range []string{
 		`{"to":"SAM","handoff":"fax"}`,
 		`{"to":"SAM","handoff":"voice","voice_mode":"am"}`,
+		`{"to":"SAM","handoff":"voice","amd":"^D"}`,
+		`{"to":"SAM","handoff":"data","amd":"^V:RADE"}`,
 		`{"to":"SAM","voice_mode":"rade"}`,
 	} {
 		if r := e.Do("POST", "/ale/call", body); r.Status != 422 {

@@ -254,6 +254,9 @@ func guarded(action func(uint64) error) func(jsontext.Value) error {
 		if err := decode(args, &a); err != nil {
 			return err
 		}
+		if args.Kind() == 'n' {
+			return fieldError{"call_id", "expected an object"}
+		}
 		if len(a.ID) == 0 {
 			return action(0)
 		}
@@ -330,10 +333,8 @@ func (h handlers) call(args jsontext.Value) error {
 			}
 		}
 	}
-	gen, err := generationOf(a.Generation)
-	if a.Generation != nil && *a.Generation == "auto" {
-		gen = "auto"
-	} else if err != nil {
+	gen, err := generationOf(a.Generation, true)
+	if err != nil {
 		return err
 	}
 	wf, err := h.waveformOf(a.Waveform, gen)
@@ -347,13 +348,18 @@ func (h handlers) call(args jsontext.Value) error {
 	return err
 }
 
-// generationOf is a call's or sounding's generation: "2g", "4g", or ""
-// (none given) for the station's ale:generation.
-func generationOf(g *string) (string, error) {
+// Only a call has a target for automatic generation selection.
+func generationOf(g *string, allowAuto bool) (string, error) {
 	if g == nil {
 		return "", nil
 	}
+	if allowAuto && *g == "auto" {
+		return *g, nil
+	}
 	if *g != "2g" && *g != "4g" {
+		if allowAuto {
+			return "", fieldError{"generation", "2g, 4g or auto"}
+		}
 		return "", fieldError{"generation", "2g or 4g"}
 	}
 	return *g, nil
@@ -388,7 +394,7 @@ func (h handlers) sound(args jsontext.Value) error {
 	if err := decode(args, &a); err != nil {
 		return err
 	}
-	gen, err := generationOf(a.Generation)
+	gen, err := generationOf(a.Generation, false)
 	if err != nil {
 		return err
 	}

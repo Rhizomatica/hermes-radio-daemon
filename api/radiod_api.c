@@ -474,7 +474,8 @@ int radiod_api_tx_calibrate(bool start)
         return RADIOD_API_ENOTSUP;
     if (s_radio->swr_protection_enabled)
         return RADIOD_API_EPROTECT;
-    if (s_radio->tx_cal_status == TX_CAL_RUNNING || s_radio->txrx_state == IN_TX)
+    if (s_radio->owner != RADIO_OWNER_NONE || s_radio->tx_cal_status == TX_CAL_RUNNING ||
+        s_radio->txrx_state == IN_TX)
         return RADIOD_API_EBUSY;
     s_radio->tx_cal_request = true;
     return RADIOD_API_OK;

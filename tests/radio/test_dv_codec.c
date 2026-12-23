@@ -227,10 +227,22 @@ static void test_startup_carries_digital_voice(void)
 void setUp(void) {}
 void tearDown(void) {}
 
+static void test_only_ale_can_switch_voice_during_a_call(void)
+{
+    setup(DV_CODEC_RADEV2);
+    radio_h.owner = RADIO_OWNER_ALE_CHANNEL;
+    TEST_ASSERT_FALSE(radio_backend_set_digital_voice(&radio_h, true, 1));
+    TEST_ASSERT_FALSE(radio_backend_set_digital_voice_codec(&radio_h, DV_CODEC_DSTAR));
+    TEST_ASSERT_TRUE(radio_backend_borrow_digital_voice(&radio_h, true, 1));
+    TEST_ASSERT_TRUE(radio_backend_get_digital_voice(&radio_h, 1));
+    TEST_ASSERT_FALSE(radio_h.cfg_user_dirty);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_radev2);
+    RUN_TEST(test_only_ale_can_switch_voice_during_a_call);
     RUN_TEST(test_borrowed_is_not_saved);
     RUN_TEST(test_borrowed_under_dstar);
     RUN_TEST(test_dstar_round_trip);
