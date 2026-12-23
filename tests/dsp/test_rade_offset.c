@@ -239,6 +239,47 @@ static void test_clock_difference(void)
     }
 }
 
+/* A sound card on the way loses a block, or repeats silence: the receiver
+ * follows the timing, and does not start over on the carriers. */
+static void test_timing_jump(void)
+{
+    static const int jump[] = {99, -99, 216, -240};     /* samples lost, or put in */
+    enum { AT = QUIET + 3 * RADE_MODEM_SAMPLE_RATE / 2, SETTLE = RADE_MODEM_SAMPLE_RATE / 2 };
+    static RADE_COMP wave[SIG_MAX];
+    for (size_t j = 0; j < sizeof(jump) / sizeof(jump[0]); j++) {
+        struct rade *rx = rade_open("builtin", RADE_MODE_V2 | RADE_VERBOSE_0);
+        TEST_ASSERT_NOT_NULL(rx);
+        const int in = jump[j] < 0 ? -jump[j] : 0, out = jump[j] > 0 ? jump[j] : 0;
+        const int n = sig_n + in - out;
+        memset(wave, 0, sizeof wave);
+        memcpy(wave, sig, AT * sizeof(*wave));
+        memcpy(wave + AT + in, sig + AT + out, (size_t) (sig_n - AT - out) * sizeof(*wave));
+        for (int i = 0; i < n; i++) {
+            wave[i].real += NOISE * gauss();
+            wave[i].imag += NOISE * gauss();
+        }
+        float features[RADE_V2_FEATURES_OUT];
+        int good = 0, frames = 0, was = 0;
+        char what[64];
+        snprintf(what, sizeof what, "%d samples", jump[j]);
+        for (int at = 0; at + rade_nin(rx) <= n; ) {
+            int eoo = 0, nin = rade_nin(rx);
+            const int got = rade_rx(rx, features, &eoo, NULL, wave + at);
+            at += nin;
+            TEST_ASSERT_FALSE_MESSAGE(was && !rade_sync(rx), what);
+            was = rade_sync(rx);
+            if (got && at > AT + SETTLE) {
+                frames++;
+                good += rade_rx_get_data_symbol(rx) < -0.5f && rade_rx_carrier_known(rx);
+            }
+        }
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, rx->rx_v2.n_retimed, what);
+        TEST_ASSERT_GREATER_THAN_MESSAGE(40, frames, what);
+        TEST_ASSERT_GREATER_THAN_MESSAGE(frames * 9 / 10, good, what);
+        rade_close(rx);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -249,6 +290,7 @@ int main(void)
     RUN_TEST(test_next_station);
     RUN_TEST(test_bad_iq_recovery);
     RUN_TEST(test_end_requires_repeated_pilot);
+    RUN_TEST(test_timing_jump);
     RUN_TEST(test_clock_difference);
     return UNITY_END();
 }

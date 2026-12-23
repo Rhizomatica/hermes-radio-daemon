@@ -44,6 +44,9 @@ re-apply it on update:
   limited to +/-500 ppm to cover the measured 435 ppm difference. Only
   signal peaks within one cyclic prefix update the loop. During a fade
   it advances at the last learned rate. Reacquisition clears the estimate.
+- a jump in the timing alone (over 4 ms, for 5 symbols: a sound card lost a
+  block) is followed in place, keeping sync, the carriers and the decoder's
+  state. Upstream drops sync and acquires again. n_retimed counts them.
 
 API: single unified `rade_api.h`; select V2 with rade_open(model, RADE_MODE_V2 | flags).
 
