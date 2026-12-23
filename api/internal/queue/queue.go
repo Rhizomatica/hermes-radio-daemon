@@ -22,6 +22,8 @@ type handlers struct {
 
 func Register(rt *api.Router) {
 	h := handlers{r: rt.Radio(), log: logging.New(rt.Radio(), "api.queue")}
+	rt.Op("listStations", h.stations)
+	rt.Op("getStation", h.stations)
 	rt.Op("listQueue", h.list)
 	rt.Op("cancelJob", h.cancel)
 	rt.Op("callNow", h.call)

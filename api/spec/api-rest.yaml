@@ -957,7 +957,10 @@ paths:
     get:
       tags: [stations]
       operationId: listStations
-      summary: The stations this one can reach, from `/etc/uucp/sys`.
+      summary: Configured UUCP and NNCP stations with their ALE addresses.
+      description: |
+        This directory reports configured routes and observations from the current daemon.
+        A configured address does not establish that a peer is online or supports a voice codec.
       x-hermes-role: readonly
       responses:
         "200":
@@ -3752,6 +3755,11 @@ components:
       required: [uucp_name, enabled]
       properties:
         uucp_name: {$ref: "#/components/schemas/UucpName"}
+        aliases: {type: array, items: {type: string}}
+        transports: {type: array, items: {type: string, enum: [uucp, nncp]}}
+        ale_address: {type: [string, "null"], description: "Callsign derived from the station name or an alias when available."}
+        wale_mapped: {type: boolean, description: "This station and its peer are in the loaded WALE address book."}
+        linked_generations: {type: array, items: {type: string, enum: [2g, 4g]}, description: "Generations seen in successful links in the current call and recent history."}
         alias: {type: [string, "null"]}
         display_name: {type: [string, "null"]}
         frequency_hz: {type: [integer, "null"], minimum: 0}

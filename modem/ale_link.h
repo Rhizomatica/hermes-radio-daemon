@@ -90,6 +90,7 @@ int ale_link_set_mode(uint8_t mode);                  /* ALE_START_*; monitor re
 #define ALE_GENERATION_AUTO 255
 int ale_link_call(const char *to, const char *amd, uint8_t generation, int waveform, uint64_t *id);
 int ale_link_accept(uint64_t expected);
+bool ale_link_wale_mapped(const char *peer);
 size_t ale_link_history(station_call *out, size_t max);
 int ale_link_reject(uint64_t expected);
 int ale_link_terminate(uint64_t expected);       /* a data link: once its channel is quiet */

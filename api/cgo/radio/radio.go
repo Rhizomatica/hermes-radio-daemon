@@ -406,6 +406,7 @@ type Radio interface {
 	// AleState is ALE's state; Running false without ALE.
 	AleState() AleState
 	AleHistory() []AleSession
+	AleWaleMapped(peer string) bool
 	// AleEvents returns up to max events after seq `after`, oldest first,
 	// and the newest seq: ErrNotSupported without ALE.
 	AleEvents(after uint64, max int) ([]AleEvent, uint64, error)

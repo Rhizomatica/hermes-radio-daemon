@@ -1175,6 +1175,16 @@ void radiod_api_ale_state_get(radiod_api_ale_state *out)
 #endif
 }
 
+bool radiod_api_ale_wale_mapped(const char *peer)
+{
+#ifdef HAVE_ALE
+    return ale_link_running() && ale_link_wale_mapped(peer);
+#else
+    (void) peer;
+    return false;
+#endif
+}
+
 size_t radiod_api_ale_history(station_call *out, size_t max)
 {
 #ifdef HAVE_ALE

@@ -1400,19 +1400,37 @@ static void wale_load_channels(void)
     fclose(f);
 }
 
+/* The worker is the sole writer. Publish the entire address book together
+ * for station-directory readers, without holding the status lock over I/O. */
+bool ale_link_wale_mapped(const char *peer)
+{
+    uint16_t addr;
+    pthread_mutex_lock(&s_st_mutex);
+    bool mapped = peer && s_wtab_ok && s_wself && wale_addr_of(&s_wtab, peer, &addr);
+    pthread_mutex_unlock(&s_st_mutex);
+    return mapped;
+}
+
 static void wale_load_table(void)
 {
     char err[160];
-    int n = wale_addr_load(&s_wtab, s_radio->ale_wale_address_file, err, sizeof(err));
+    wale_addr_table table = {0};
+    int n = wale_addr_load(&table, s_radio->ale_wale_address_file, err, sizeof(err));
+    pthread_mutex_lock(&s_st_mutex);
+    s_wtab = table;
     s_wtab_ok = n >= 0;
+    s_wself = 0;
+    if (s_wtab_ok)
+        wale_addr_of(&s_wtab, s_radio->ale_self, &s_wself);
+    else
+        s_wtab.n = 0;
+    pthread_mutex_unlock(&s_st_mutex);
     if (!s_wtab_ok)
     {
-        s_wtab.n = 0;
         HLOGW(LOG_C, "4G addresses: %s: 4G calls are logged, not placed or answered", err);
         return;
     }
-    s_wself = 0;
-    if (!wale_addr_of(&s_wtab, s_radio->ale_self, &s_wself))
+    if (!s_wself)
         HLOGW(LOG_C, "4G addresses: %s (ale:self_address) is not in %s: 4G calls are logged, "
               "not placed or answered", s_radio->ale_self, s_radio->ale_wale_address_file);
     else

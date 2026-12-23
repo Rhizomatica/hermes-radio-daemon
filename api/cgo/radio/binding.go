@@ -112,6 +112,12 @@ func session(c C.station_call) AleSession {
 	return a
 }
 
+func (binding) AleWaleMapped(peer string) bool {
+	name := C.CString(peer)
+	defer C.free(unsafe.Pointer(name))
+	return bool(C.radiod_api_ale_wale_mapped(name))
+}
+
 func (binding) AleHistory() []AleSession {
 	var buf [C.STATION_CALL_HISTORY]C.station_call
 	n := int(C.radiod_api_ale_history(&buf[0], C.size_t(len(buf))))

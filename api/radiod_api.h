@@ -582,6 +582,7 @@ int radiod_api_ale_stop(void);
 int radiod_api_ale_call(const char *to, const char *amd, const char *generation,
                         const char *waveform, uint64_t *id);   /* amd may be NULL */
 int radiod_api_ale_accept(uint64_t expected);
+bool radiod_api_ale_wale_mapped(const char *peer);
 size_t radiod_api_ale_history(station_call *out, size_t max);
 int radiod_api_ale_reject(uint64_t expected);
 int radiod_api_ale_terminate(uint64_t expected);

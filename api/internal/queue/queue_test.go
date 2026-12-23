@@ -10,7 +10,6 @@ import (
 	"time"
 
 	rad "github.com/Rhizomatica/hermes-radio-daemon/api/cgo/radio"
-
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/testapi"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/transport"
 )
@@ -196,4 +195,20 @@ func TestQueueTransferFollowsTheCall(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("no completed transfer")
+}
+
+func TestStationRoutesAndObservedCalls(t *testing.T) {
+	e, _ := env(t)
+	e.Radio.SetAle(rad.AleState{Running: true, Call: rad.AleSession{Peer: "B0AA", Generation: "4g", LinkedMs: 123456}})
+	page := e.Do("GET", "/stations", "").JSON(t)
+	if rows, ok := page["data"].([]any); !ok || len(rows) != 2 {
+		t.Fatalf("directory %v", page)
+	}
+	s := e.Do("GET", "/stations/gw", "").JSON(t)
+	if s["uucp_name"] != "B0AA" || s["ale_address"] != "B0AA" || len(s["transports"].([]any)) != 2 || s["linked_generations"].([]any)[0] != "4g" || s["last_contact_at"] == nil {
+		t.Fatalf("station %v", s)
+	}
+	if r := e.Do("GET", "/stations/unknown", ""); r.Status != 404 {
+		t.Fatalf("unknown station %v", r)
+	}
 }

@@ -549,7 +549,8 @@ func aleArgsValid(generation, waveform string) bool {
 		(waveform == "" || waveform == "deep" || waveform == "fast")
 }
 
-func (s *Stub) AleHistory() []AleSession { return nil }
+func (s *Stub) AleWaleMapped(string) bool { return false }
+func (s *Stub) AleHistory() []AleSession  { return nil }
 
 func (s *Stub) AleCall(to, amd, generation, waveform string) (uint64, error) {
 	if !aleArgsValid(generation, waveform) && generation != "auto" {
