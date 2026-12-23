@@ -31,6 +31,7 @@
 #include <unistd.h>
 
 #include "radio_media.h"
+#include "media_play.h"
 #include "radio_pipeline.h"
 #include "audio_bridge.h"
 #include "shm_audio.h"
@@ -596,6 +597,7 @@ static void *playback_thread(void *ctx_v)
 
     int hard_errors = 0;
     media_tx_gaps gaps = { 0 };
+    unsigned underruns = 0;     /* of the sound card, in this over */
     media_tx_reserve reserve = { 0 };
     uint32_t generation = radio_h->tx_generation;
     audio_ring_buffer *source = NULL;
@@ -610,6 +612,9 @@ static void *playback_thread(void *ctx_v)
             if (gaps.gaps)
                 HLOGW(LOG_C, "TX playback: %u of %u periods short (silence filled in)",
                       gaps.gaps, gaps.periods);
+            if (underruns)
+                HLOGW(LOG_C, "TX playback: %u sound card underruns", underruns);
+            underruns = 0;
             gaps = (media_tx_gaps) { 0 };
             reserve = (media_tx_reserve) { 0 };
             if (source)
@@ -705,31 +710,20 @@ static void *playback_thread(void *ctx_v)
             got = frames;
         }
 
-        snd_pcm_sframes_t wrote = snd_pcm_writei(pcm, buffer, got);
-        if (wrote == -EPIPE)
+        unsigned lost = 0;
+        int err = media_play_block(pcm, buffer, got, &lost);
+        if (keyed)
+            underruns += lost;
+        if (err < 0)
         {
-            snd_pcm_prepare(pcm);
-            continue;
-        }
-        if (wrote == -EAGAIN || wrote == 0)
-        {
-            /* See capture_thread: virtual devices don't block on write. */
-            usleep(2000);
-            continue;
-        }
-        if (wrote < 0)
-        {
-            /* Recover xrun/suspend in place; for hard errors (-EIO/-ENODEV from
-             * the USB codec) close, drop the codec claim, and let the top of the
-             * loop reopen with capped backoff — self-healing, never storms. */
-            if (snd_pcm_recover(pcm, (int) wrote, 1) == 0)
-                continue;
-
+            /* Hard errors (-EIO/-ENODEV from the USB codec): close, drop the
+             * codec claim, and let the top of the loop reopen with capped
+             * backoff — self-healing, never storms. */
             if (hard_errors < 1000)
                 hard_errors++;
             if (hard_errors <= MEDIA_REOPEN_MAX_ATTEMPTS)
                 HLOGE(LOG_C, "playback write failed: %s — reopening %s "
-                        "(attempt %d)", snd_strerror((int) wrote),
+                        "(attempt %d)", snd_strerror(err),
                         radio_h->playback_device, hard_errors);
             close_pcm_bus(radio_h, pcm);
             pcm = NULL;
