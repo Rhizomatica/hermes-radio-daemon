@@ -47,6 +47,8 @@ re-apply it on update:
 - a jump in the timing alone (over 4 ms, for 5 symbols: a sound card lost a
   block) is followed in place, keeping sync, the carriers and the decoder's
   state. Upstream drops sync and acquires again. n_retimed counts them.
+- rade_rx_state_save() and rade_rx_state_restore() (rade_api.h): go back to an
+  earlier moment of the V2 receiver, to decode the samples since again.
 
 API: single unified `rade_api.h`; select V2 with rade_open(model, RADE_MODE_V2 | flags).
 

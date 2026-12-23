@@ -109,8 +109,8 @@ static void test_first_words_are_played(void)
     TEST_ASSERT_GREATER_THAN_MESSAGE(SPEECH_S * 1000 - MAY_MISS_MS, ms, what);
 }
 
-/* Encrypted, an over is heard with its key only. */
-#define ENCRYPTED_MISS_MS 1500      /* the over's nonce comes first */
+/* Encrypted, an over is heard with its key only, and from its first words:
+ * the message that carries its nonce is complete a second later. */
 static void test_encrypted_over(void)
 {
     static const uint8_t key[VOICE_KEY_BYTES] = {1}, other[VOICE_KEY_BYTES] = {2};
@@ -118,7 +118,7 @@ static void test_encrypted_over(void)
     int ms = heard_ms(key, key);
     snprintf(what, sizeof what, "%d ms of encrypted speech heard of %d", ms, SPEECH_S * 1000);
     TEST_MESSAGE(what);
-    TEST_ASSERT_GREATER_THAN_MESSAGE(SPEECH_S * 1000 - ENCRYPTED_MISS_MS, ms, what);
+    TEST_ASSERT_GREATER_THAN_MESSAGE(SPEECH_S * 1000 - MAY_MISS_MS, ms, what);
     TEST_ASSERT_EQUAL_INT(0, heard_ms(key, NULL));
     TEST_ASSERT_EQUAL_INT(0, heard_ms(key, other));
 }

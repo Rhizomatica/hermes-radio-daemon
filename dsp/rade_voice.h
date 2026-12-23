@@ -158,6 +158,9 @@ void rade_voice_rx_proof(rade_voice_rx *r, rade_vc_proof proof);
  * receiver lost the signal) starts afresh. */
 int rade_voice_rx_symbol(rade_voice_rx *r, float z[RADE_VOICE_LATENT],
                          const float aux[RADE_VOICE_AUX], uint32_t sym);
+/* The receiver goes back and gives the symbols since again, now that r is
+ * locked: those before the message are unmixed too. */
+void rade_voice_rx_again(rade_voice_rx *r);
 /* Whether decoded speech should be played: a clear over, or decrypting. */
 bool rade_voice_rx_play(const rade_voice_rx *r);
 
