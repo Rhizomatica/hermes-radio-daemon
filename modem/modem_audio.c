@@ -316,7 +316,32 @@ static uint32_t        s_tx_underruns;
 static _Atomic bool    s_tx_keyed;
 static _Atomic bool    s_tx_ending;     /* end seen: the ring is draining */
 static _Atomic long    s_tx_id;         /* the keyer */
-static int64_t         s_tx_end_ms;
+static _Atomic int64_t s_tx_end_ms;
+/* Do not release PTT between the last speech read and the encoder's
+ * asynchronous end frame. Once playback takes that frame, the ALSA
+ * buffer (~40 ms) and one period still need time to play. */
+#define RADE_PLAYOUT_MS 60
+static unsigned s_rade_serial;         /* under s_key_mutex */
+static _Atomic unsigned s_rade_request, s_rade_queued;
+static _Atomic int64_t s_rade_empty_ms;
+
+static void reset_rade_tail(void)
+{
+    s_rade_request = 0;
+    s_rade_queued = 0;
+    s_rade_empty_ms = 0;
+}
+
+unsigned modem_audio_rade_tail(void)
+{
+    return s_rade_request;
+}
+
+void modem_audio_rade_queued(unsigned request)
+{
+    if (request && request == s_rade_request)
+        s_rade_queued = request;
+}
 /* Another client asked for the radio to unkey (modem_audio_tx_end_within):
  * the over ends once drained, at the latest at this time, whatever the modem
  * still sends. 0 when no one asked. */
@@ -422,7 +447,12 @@ bool modem_audio_tx_begin(long id)
         s_tx_fed8k = 0;
         s_tx_seen_played = 0;
         s_tx_moved_ms = now_ms();
+        reset_rade_tail();
         s_tx_keyed = true;
+        /* While listening, the loopback can fill this ring with old
+         * microphone audio. Only the modem feeds speech once it keys. */
+        if (!tx_to_sbitx() && s_radio->profiles[s_radio->profile_active_idx].digital_voice)
+            media_clear_queue(&s_radio->tx_audio_ring);
         ok = keyed_now = true;
     }
     pthread_mutex_unlock(&s_key_mutex);
@@ -440,6 +470,8 @@ void modem_audio_tx_feed(const int16_t *pcm8k, size_t n)
     {
         if (!s_tx_deadline_ms)          /* the modem went on after all */
         {
+            if (s_tx_ending)
+                reset_rade_tail();
             s_tx_ending = false;
             s_tx_end_ms = 0;
         }
@@ -457,10 +489,20 @@ void modem_audio_tx_feed(const int16_t *pcm8k, size_t n)
 
 void modem_audio_tx_end(void)
 {
-    if (!s_tx_keyed || s_tx_ending)
-        return;
-    s_tx_end_ms = now_ms();
-    s_tx_ending = true;
+    pthread_mutex_lock(&s_key_mutex);
+    if (s_tx_keyed && !s_tx_ending)
+    {
+        if (!tx_to_sbitx() && s_tx_fed8k && s_radio->txrx_state == IN_TX &&
+            s_radio->profiles[s_radio->profile_active_idx].digital_voice)
+        {
+            if (++s_rade_serial == 0)
+                ++s_rade_serial;
+            s_rade_request = s_rade_serial;
+        }
+        s_tx_end_ms = now_ms();
+        s_tx_ending = true;
+    }
+    pthread_mutex_unlock(&s_key_mutex);
 }
 
 bool modem_audio_tx_end_within(unsigned max_ms)
@@ -499,6 +541,7 @@ void modem_audio_tx_unkey(const char *why)
     if (was_keyed)
     {
         s_tx_keyed = false;
+        reset_rade_tail();
         s_tx_ending = false;
         s_tx_deadline_ms = 0;
         tx_ring_clear();
@@ -521,7 +564,16 @@ bool modem_audio_tx_poll(void)
     if (!s_tx_keyed || !s_tx_ending)
         return s_tx_keyed;
     int64_t now = now_ms();
-    if (tx_queued() + tx_voice_queued() == 0 || now - s_tx_end_ms >= TX_DRAIN_MAX_MS)
+    unsigned request = s_rade_request;
+    bool drained = (!request || s_rade_queued == request) &&
+                   tx_queued() + tx_voice_queued() == 0;
+    if (drained && request)
+    {
+        if (!s_rade_empty_ms)
+            s_rade_empty_ms = now;
+        drained = now - s_rade_empty_ms >= RADE_PLAYOUT_MS;
+    }
+    if (drained || now - s_tx_end_ms >= TX_DRAIN_MAX_MS)
         modem_audio_tx_unkey(s_tx_deadline_ms ? "ended (unkey asked by another client)" : "ended");
     else if (s_tx_deadline_ms && now >= s_tx_deadline_ms)
         modem_audio_tx_unkey("cut: another client asked to unkey and the modem went on");

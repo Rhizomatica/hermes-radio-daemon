@@ -205,6 +205,50 @@ static void test_end_waits_for_the_encoded_voice(void)
     }
 }
 
+static void test_rade_end_requires_current_marker_and_playout(void)
+{
+    static int16_t samples[QUEUED_SAMPLES];
+    r.tx_audio_ring.samples = samples;
+    r.tx_audio_ring.capacity = QUEUED_SAMPLES;
+    r.profiles[0].digital_voice = true;
+    r.txrx_state = IN_TX;
+    r.tx_audio_ring.count = QUEUED_SAMPLES;
+    TEST_ASSERT_TRUE(modem_audio_tx_begin(4242));
+    TEST_ASSERT_EQUAL_size_t(0, r.tx_audio_ring.count);
+    modem_audio_tx_feed(blk, MODEM_AUDIO_FRAME);
+    modem_audio_tx_end();
+    unsigned first = modem_audio_rade_tail();
+    TEST_ASSERT_NOT_EQUAL(0, first);
+    TEST_ASSERT_TRUE(modem_audio_tx_poll());
+
+    /* A late packet cancels the first end. Its acknowledgement cannot
+     * complete the next end, even if both rings are empty. */
+    modem_audio_tx_feed(blk, MODEM_AUDIO_FRAME);
+    TEST_ASSERT_EQUAL_UINT(0, modem_audio_rade_tail());
+    modem_audio_tx_end();
+    unsigned second = modem_audio_rade_tail();
+    TEST_ASSERT_NOT_EQUAL(0, second);
+    TEST_ASSERT_NOT_EQUAL(first, second);
+    modem_audio_rade_queued(first);
+    TEST_ASSERT_TRUE(modem_audio_tx_poll());
+    usleep(END_WITHIN_WAIT_US);
+    TEST_ASSERT_TRUE(modem_audio_tx_poll());
+
+    r.tx_radae_ring.count = QUEUED_SAMPLES;
+    modem_audio_rade_queued(second);
+    TEST_ASSERT_TRUE(modem_audio_tx_poll());
+    r.tx_radae_ring.count = 0;
+    TEST_ASSERT_TRUE(modem_audio_tx_poll());
+    usleep(END_WITHIN_WAIT_US);
+    TEST_ASSERT_FALSE(modem_audio_tx_poll());
+    TEST_ASSERT_EQUAL_UINT(0, modem_audio_rade_tail());
+    TEST_ASSERT_EQUAL_INT(1, radio_backend_end_ptt_fake.call_count);
+    r.txrx_state = IN_RX;
+    r.profiles[0].digital_voice = false;
+    r.tx_audio_ring.samples = NULL;
+    r.tx_audio_ring.capacity = 0;
+}
+
 /* The playout counter: what has left modem_audio for the radio. */
 static void test_tx_played_counts_what_left(void)
 {
@@ -272,6 +316,7 @@ int main(void)
     RUN_TEST(test_shutdown_unkeys);
     RUN_TEST(test_end_within_drains_then_cuts);
     RUN_TEST(test_end_waits_for_the_encoded_voice);
+    RUN_TEST(test_rade_end_requires_current_marker_and_playout);
     RUN_TEST(test_tx_played_counts_what_left);
     RUN_TEST(test_tx_stalled_when_nothing_leaves);
     RUN_TEST(test_no_keying_while_ale_owns_the_radio);

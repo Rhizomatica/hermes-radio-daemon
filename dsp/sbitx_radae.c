@@ -133,6 +133,11 @@ static void tx_store_modem_iq(radae_context *ctx, const RADE_COMP *samples, int 
 
     pthread_mutex_lock(&ctx->tx_mutex);
 
+    /* A stop/rekey while the encoder was working invalidates its output. */
+    if (!ctx->tx_running || ctx->tx_reset_requested) {
+        pthread_mutex_unlock(&ctx->tx_mutex);
+        return;
+    }
     int free_complex = BUFFER_FREE(ctx->tx_modem_buffer_write_idx,
                                    ctx->tx_modem_buffer_read_idx,
                                    RADAE_MODEM_BUFFER_SIZE * 2) / 2;
@@ -339,10 +344,12 @@ void radae_tx_stop(radae_context *ctx)
     if (!ctx->tx_running)
         return;
 
+    pthread_mutex_lock(&ctx->tx_mutex);
     ctx->tx_eoo_only = false;
     ctx->tx_eoo_pending = false;
     ctx->tx_running = false;
     pthread_cond_signal(&ctx->tx_cond);
+    pthread_mutex_unlock(&ctx->tx_mutex);
     HLOGW(LOG_C, "RADAE TX: flow disabled");
 }
 
@@ -361,6 +368,20 @@ bool radae_tx_emit_eoo(radae_context *ctx)
     if (radae_debug)
         HLOGI(LOG_C, "RADAE TX: EOO requested (queued for in-process encoder)");
     return true;
+}
+
+bool radae_tx_finish(radae_context *ctx)
+{
+    if (!ctx || !ctx->initialized)
+        return false;
+    pthread_mutex_lock(&ctx->tx_mutex);
+    bool active = ctx->tx_running;
+    if (active && !ctx->tx_eoo_only) {
+        ctx->tx_eoo_pending = true;
+        pthread_cond_signal(&ctx->tx_cond);
+    }
+    pthread_mutex_unlock(&ctx->tx_mutex);
+    return active;
 }
 
 bool radae_tx_drained(radae_context *ctx)
@@ -433,6 +454,10 @@ int radae_tx_write_speech(radae_context *ctx, const float *samples, int n_sample
 
     pthread_mutex_lock(&ctx->tx_mutex);
 
+    if (!ctx->tx_running || ctx->tx_eoo_only || ctx->tx_eoo_pending) {
+        pthread_mutex_unlock(&ctx->tx_mutex);
+        return 0;
+    }
     int free_space = BUFFER_FREE(ctx->tx_speech_buffer_write_idx,
                                  ctx->tx_speech_buffer_read_idx,
                                  RADAE_SPEECH_BUFFER_SIZE);
@@ -573,7 +598,8 @@ static void *radae_tx_thread(void *arg)
             continue;
         }
 
-        if (!session_ready || ctx->tx_reset_requested) {
+        bool reset = atomic_exchange(&ctx->tx_reset_requested, false);
+        if (!session_ready || reset) {
             if (!radae_reset_tx_session(&tx_rade))
                 break;
             /* A new over is a new stream: start the feature extractor afresh. */
@@ -587,13 +613,20 @@ static void *radae_tx_thread(void *arg)
             rade_voice_clip_reset(&clip);
             if (vtx.encrypt)
                 HLOGI(LOG_C, "RADAE TX: encrypted over");
-            ctx->tx_reset_requested = false;
             n_features = 0;
             session_ready = true;
         }
 
         pthread_mutex_lock(&ctx->tx_mutex);
-        bool emit_eoo = ctx->tx_eoo_pending;
+        if (ctx->tx_reset_requested || !ctx->tx_running) {
+            pthread_mutex_unlock(&ctx->tx_mutex);
+            continue;
+        }
+        bool finish = ctx->tx_eoo_pending;
+        bool empty = ctx->tx_speech_buffer_read_idx == ctx->tx_speech_buffer_write_idx;
+        bool emit_eoo = finish && (ctx->tx_eoo_only || (empty && !n_features));
+        if (emit_eoo)
+            ctx->tx_eoo_only = true;
         bool eoo_only = ctx->tx_eoo_only;
         pthread_mutex_unlock(&ctx->tx_mutex);
 
@@ -615,7 +648,8 @@ static void *radae_tx_thread(void *arg)
              * radae_tx_drained() cannot see "nothing pending, buffer
              * empty" in between and let PTT drop before it is sent. */
             pthread_mutex_lock(&ctx->tx_mutex);
-            ctx->tx_eoo_pending = false;
+            if (!ctx->tx_reset_requested)
+                ctx->tx_eoo_pending = false;
             pthread_mutex_unlock(&ctx->tx_mutex);
             continue;
         }
@@ -633,8 +667,15 @@ static void *radae_tx_thread(void *arg)
         int available = BUFFER_SIZE(ctx->tx_speech_buffer_write_idx,
                                     ctx->tx_speech_buffer_read_idx,
                                     RADAE_SPEECH_BUFFER_SIZE);
-        if (available >= RADAE_FRAME_SIZE) {
-            for (int i = 0; i < RADAE_FRAME_SIZE; i++) {
+        if (ctx->tx_reset_requested || !ctx->tx_running) {
+            pthread_mutex_unlock(&ctx->tx_mutex);
+            continue;
+        }
+        if (available >= RADAE_FRAME_SIZE || finish) {
+            int take = available < RADAE_FRAME_SIZE ? available : RADAE_FRAME_SIZE;
+            if (take < RADAE_FRAME_SIZE)
+                memset(speech_buffer + take, 0, (RADAE_FRAME_SIZE - take) * sizeof(float));
+            for (int i = 0; i < take; i++) {
                 speech_buffer[i] = ctx->tx_speech_buffer[ctx->tx_speech_buffer_read_idx];
                 ctx->tx_speech_buffer_read_idx = (ctx->tx_speech_buffer_read_idx + 1) % RADAE_SPEECH_BUFFER_SIZE;
             }
@@ -693,6 +734,7 @@ static void *radae_rx_thread(void *arg)
     float *features_out = NULL;
     int16_t pcm[RADAE_VOCODER_FRAME];
     bool was_synced = false;
+    int stats_samples = 0;
     static rade_voice_rx vrxs[RADE_V2_NPOS];   /* unscrambling, and the play gate */
     int was_pos = RADE_V2_POS_CENTRE;  /* the carriers the decoder is on */
     rade_vc_status was_crypto = RADE_VC_CLEAR;
@@ -772,7 +814,17 @@ static void *radae_rx_thread(void *arg)
         /* Log lock changes: without them a receiver that never locks and
          * one that locks but misses the end of over look the same. */
         bool synced = rade_sync(rx_rade) != 0;
+        if (radae_debug && synced) {
+            stats_samples += nin;
+            if (stats_samples >= RADE_MODEM_SAMPLE_RATE / 2) {
+                HLOGI(LOG_C, "RADAE RX: SNR %.1f dB (3 kHz), offset %+.1f Hz, clock %+.0f ppm",
+                        (double) rade_snrdB_3k_est(rx_rade), (double) rade_freq_offset(rx_rade),
+                        (double) rade_clock_offset_ppm(rx_rade));
+                stats_samples = 0;
+            }
+        }
         if (synced != was_synced) {
+            stats_samples = 0;
             if (synced)
                 HLOGI(LOG_C, "RADAE RX: sync (SNR %.1f dB, offset %+.1f Hz)",
                         (double) rade_snrdB_3k_est(rx_rade), (double) rade_freq_offset(rx_rade));
