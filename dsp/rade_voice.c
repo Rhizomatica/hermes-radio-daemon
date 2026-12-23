@@ -682,7 +682,10 @@ int rade_voice_rx_symbol(rade_voice_rx *r, float z[RADE_VOICE_LATENT],
      * one has been seen, or wherever one might; not on a clear over (no aux
      * power, unless the decoder has not shown it clear: then a message alone
      * is looked for, as combining costs a lot). */
-    if (r->locked) {
+    const bool earlier = r->locked && (int32_t) (sym - r->ref_sym) < 0;   /* rade_voice_rx_again() */
+    if (earlier) {
+        /* the message to come has said all there is to know */
+    } else if (r->locked) {
         /* a message of another over (a new nonce) takes over at once */
         if (((sym - r->ref_sym) % MSG_SYMS) == 0) {
             float soft[CODED_BITS];
@@ -718,12 +721,21 @@ int rade_voice_rx_symbol(rade_voice_rx *r, float z[RADE_VOICE_LATENT],
     if ((sym - r->ref_sym) & 1U)
         return 0;                        /* the other alignment */
     const uint32_t k = r->ref_k + (uint32_t) ((int32_t) (sym - r->ref_sym) / 2);
+    if (earlier && k > r->ref_k) {
+        r->status = RADE_VC_ACQUIRING;   /* before the over's first frame */
+        return 1;
+    }
     if (!rade_voice_scramble(z, r->r, k, true)) {
         r->locked = false;               /* the key went away */
         rx_status(r);
         return -1;
     }
     return 1;
+}
+
+void rade_voice_rx_again(rade_voice_rx *r)
+{
+    r->any = false;                      /* the symbol counter goes back */
 }
 
 bool rade_voice_rx_play(const rade_voice_rx *r)

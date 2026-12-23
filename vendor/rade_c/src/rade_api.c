@@ -283,6 +283,19 @@ int rade_rx_carrier_pos(struct rade *r) {
     return (r->flags & RADE_MODE_V2) ? r->rx_v2.carrier_pos : 0;
 }
 
+/* The state holds no pointer into itself: a copy is all it takes. */
+size_t rade_rx_state_size(void) {
+    return sizeof(rade_rx_v2_state);
+}
+
+void rade_rx_state_save(const struct rade *r, void *state) {
+    memcpy(state, &r->rx_v2, sizeof(r->rx_v2));
+}
+
+void rade_rx_state_restore(struct rade *r, const void *state) {
+    memcpy(&r->rx_v2, state, sizeof(r->rx_v2));
+}
+
 int rade_rx_carrier_known(struct rade *r) {
     assert(r != NULL);
     return (r->flags & RADE_MODE_V2) ? rade_rx_v2_pos_known(&r->rx_v2) : 1;

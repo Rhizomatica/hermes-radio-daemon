@@ -38,7 +38,7 @@
 
 
 // Buffer sizes
-#define RADAE_SPEECH_BUFFER_SIZE   (RADAE_SPEECH_RATE * 2)  // 2 seconds of speech
+#define RADAE_SPEECH_BUFFER_SIZE   (RADAE_SPEECH_RATE * 4)  // 4 seconds of speech: RX writes up to 2.4 s at once
 #define RADAE_MODEM_BUFFER_SIZE    (RADAE_MODEM_RATE * 2)   // 2 seconds of modem IQ
 
 // Feature extraction frame size (10ms @ 16kHz = 160 samples)

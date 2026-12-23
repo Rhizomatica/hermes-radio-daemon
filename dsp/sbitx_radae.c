@@ -767,6 +767,47 @@ static int radae_rx_back_take(radae_rx_back *b, RADE_COMP *iq, int n)
     return n;
 }
 
+/* An encrypted over is unscrambled from its first message on, which takes
+ * 1.04 s to come. The modem samples since the lock are kept until then, with
+ * the receiver's state at the lock, and decoded again with the over's nonce.
+ * There is time for the second one, 1.04 s later, as a weak signal often
+ * takes. Longer is not worth the delay: the over is then heard from there. */
+#define RADAE_RX_AGAIN_SAMPLES (RADE_MODEM_SAMPLE_RATE * 12 / 5)    /* 2.4 s */
+
+typedef struct {
+    void *state;                            /* of the receiver, at the lock */
+    RADE_COMP iq[RADAE_RX_AGAIN_SAMPLES];
+    int  n;                                 /* samples kept */
+    int  at;                                /* the next to decode again, n: none */
+    bool open;                              /* keeping: no message so far */
+} radae_rx_again;
+
+static void radae_rx_again_keep(radae_rx_again *a, const RADE_COMP *iq, int n)
+{
+    if (a->n + n > RADAE_RX_AGAIN_SAMPLES)
+        a->open = false;
+    if (!a->open)
+        return;
+    memcpy(a->iq + a->n, iq, (size_t) n * sizeof(*iq));
+    a->n += n;
+    a->at = a->n;
+}
+
+static void radae_rx_again_drop(radae_rx_again *a)
+{
+    a->n = a->at = 0;
+    a->open = false;
+}
+
+static int radae_rx_again_take(radae_rx_again *a, RADE_COMP *iq, int n)
+{
+    if (n > a->n - a->at)
+        n = a->n - a->at;
+    memcpy(iq, a->iq + a->at, (size_t) n * sizeof(*iq));
+    a->at += n;
+    return n;
+}
+
 #define RADAE_RX_HOLD_FRAMES  150     /* vocoder frames of 10 ms: 1.5 s, the oldest go first */
 #define RADAE_RX_HOLD_DATA    0.5f    /* the data symbol (+-1) of a frame that decoded */
 
@@ -797,6 +838,7 @@ static void *radae_rx_thread(void *arg)
     static rade_voice_rx vrxs[RADE_V2_NPOS];   /* unscrambling, and the play gate */
     static radae_rx_hold hold;
     static radae_rx_back back;
+    static radae_rx_again again;
     int was_pos = RADE_V2_POS_CENTRE;  /* the carriers the decoder is on */
     rade_vc_status was_crypto = RADE_VC_CLEAR;
     long unsynced = 0;                 /* modem samples since sync was lost */
@@ -818,7 +860,8 @@ static void *radae_rx_thread(void *arg)
     int feature_capacity = rade_n_features_in_out(rx_rade);
     rx_in = (RADE_COMP *)calloc((size_t)rx_frame_capacity, sizeof(*rx_in));
     features_out = (float *)calloc((size_t)feature_capacity, sizeof(*features_out));
-    if (!rx_in || !features_out) {
+    again.state = malloc(rade_rx_state_size());
+    if (!rx_in || !features_out || !again.state) {
         HLOGE(LOG_C, "RADAE RX: Failed to allocate decoder buffers");
         goto cleanup;
     }
@@ -837,6 +880,7 @@ static void *radae_rx_thread(void *arg)
             unsynced = 0;
             hold.n = 0;
             back.n = back.left = 0;
+            radae_rx_again_drop(&again);
             ctx->rx_reset_requested = false;
         }
 
@@ -847,8 +891,10 @@ static void *radae_rx_thread(void *arg)
         int available = BUFFER_SIZE(ctx->rx_modem_buffer_write_idx,
                                     ctx->rx_modem_buffer_read_idx,
                                     RADAE_MODEM_BUFFER_SIZE * 2) / 2;
-        if (available + back.left >= nin) {
-            for (int i = radae_rx_back_take(&back, rx_in, nin); i < nin; i++) {
+        const bool replay = again.at < again.n;
+        if (available + back.left + again.n - again.at >= nin) {
+            int i = radae_rx_again_take(&again, rx_in, nin);
+            for (i += radae_rx_back_take(&back, rx_in + i, nin - i); i < nin; i++) {
                 rx_in[i].real = ctx->rx_modem_buffer[ctx->rx_modem_buffer_read_idx];
                 ctx->rx_modem_buffer_read_idx = (ctx->rx_modem_buffer_read_idx + 1) % (RADAE_MODEM_BUFFER_SIZE * 2);
                 rx_in[i].imag = ctx->rx_modem_buffer[ctx->rx_modem_buffer_read_idx];
@@ -872,6 +918,8 @@ static void *radae_rx_thread(void *arg)
 
         if (!was_synced)
             radae_rx_back_keep(&back, rx_in, nin);
+        else if (!replay)
+            radae_rx_again_keep(&again, rx_in, nin);
         int has_eoo_out = 0;
         int n_features = rade_rx(rx_rade, features_out, &has_eoo_out, NULL, rx_in);
         if (has_eoo_out)
@@ -893,6 +941,11 @@ static void *radae_rx_thread(void *arg)
             /* Locked: decode what came in meanwhile. Lost: start keeping anew. */
             back.left = synced ? back.n * RADAE_RX_BACK_SYMBOL : 0;
             back.n = 0;
+            radae_rx_again_drop(&again);
+            if (synced) {
+                rade_rx_state_save(rx_rade, again.state);
+                again.open = true;
+            }
             if (synced)
                 HLOGI(LOG_C, "RADAE RX: sync (SNR %.1f dB, offset %+.1f Hz)",
                         (double) rade_snrdB_3k_est(rx_rade), (double) rade_freq_offset(rx_rade));
@@ -902,6 +955,17 @@ static void *radae_rx_thread(void *arg)
                         (double) rade_clock_offset_ppm(rx_rade));
             }
             was_synced = synced;
+        }
+        bool locked = false;
+        for (int i = 0; i < RADE_V2_NPOS; i++)
+            locked |= vrxs[i].locked;
+        if (locked && again.open) {
+            again.open = false;
+            again.at = 0;
+            rade_rx_state_restore(rx_rade, again.state);
+            for (int i = 0; i < RADE_V2_NPOS; i++)
+                rade_voice_rx_again(&vrxs[i]);
+            continue;
         }
         const int pos = rade_rx_carrier_pos(rx_rade);
         if (pos != was_pos && synced)
@@ -917,7 +981,7 @@ static void *radae_rx_thread(void *arg)
             radae_rx_over_reset(vrxs);
         /* An encrypted over this station cannot decrypt (yet) is muted,
          * not played as noise. */
-        const bool known = !synced || rade_rx_carrier_known(rx_rade);
+        const bool known = !synced || rade_rx_carrier_known(rx_rade) || (replay && vrx->locked);
         const bool play = known && rade_voice_rx_play(vrx);
         /* With no over, rade_voice_rx keeps "acquiring" to mute the start
          * of the next; the station reports clear, as D-STAR does. */
@@ -971,6 +1035,7 @@ cleanup:
     radae_synthesis_free(synthesis);
     free(rx_in);
     free(features_out);
+    free(again.state);
     if (rx_rade)
         rade_close(rx_rade);
     HLOGE(LOG_C, "RADAE RX: Thread exiting");

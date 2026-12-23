@@ -37,6 +37,7 @@
 #ifndef __RADE_API__
 #define __RADE_API__
 
+#include <stddef.h>
 #include <sys/types.h>
 
 #if IS_BUILDING_RADE_API
@@ -226,6 +227,12 @@ RADE_EXPORT int rade_rx_carrier_pos(struct rade *r);
 // as sent or the hook unscrambles it, when it may be noise from
 // the wrong carriers, or a scrambled over's
 RADE_EXPORT int rade_rx_carrier_known(struct rade *r);
+
+// V2 only (daemon-local): the receiver's whole state, rade_rx_state_size()
+// bytes, to go back to and process the samples since again
+RADE_EXPORT size_t rade_rx_state_size(void);
+RADE_EXPORT void rade_rx_state_save(const struct rade *r, void *state);
+RADE_EXPORT void rade_rx_state_restore(struct rade *r, const void *state);
 
 RADE_EXPORT void rade_set_latent_hook(struct rade *r, rade_v2_latent_hook hook, void *user);
 
