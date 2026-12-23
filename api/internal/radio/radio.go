@@ -410,14 +410,16 @@ func (h handlers) apply(n int, p patch) error {
 	// A mode change may select a new passband. Apply the requested width
 	// afterwards, before changing power or volume. The rig can still refuse
 	// a valid request (for example if ALE takes ownership mid-update).
+	// The width comes after everything else that can be refused: an sBitx
+	// profile without a saved width (0) has none to go back to.
 	var steps []profileChange
 	steps = change(steps, n, h.r.SetMode, p.mode, old.Mode)
 	steps = change(steps, n, h.r.SetFrequency, p.frequency, old.FrequencyHz)
-	steps = change(steps, n, h.r.SetFilterWidth, p.filterWidth, old.FilterWidthHz)
 	steps = change(steps, n, h.r.SetDigitalVoice, p.digitalVoice, old.DigitalVoice)
+	steps = change(steps, n, h.r.SetNoiseReduction, p.noiseReduction, old.NoiseReduction)
+	steps = change(steps, n, h.r.SetFilterWidth, p.filterWidth, old.FilterWidthHz)
 	steps = change(steps, n, h.r.SetPower, p.power, old.Power)
 	steps = change(steps, n, h.r.SetVolume, p.volume, old.Volume)
-	steps = change(steps, n, h.r.SetNoiseReduction, p.noiseReduction, old.NoiseReduction)
 	for i, step := range steps {
 		if err := step.write(); err != nil {
 			for j := i - 1; j >= 0; j-- {

@@ -44,3 +44,36 @@ func TestProfileRollback(t *testing.T) {
 		t.Error("did not finish restoring the other fields")
 	}
 }
+
+// sbitxRadio refuses the widths the sBitx filter does, 0 among them, and
+// digital voice, as when a transmission starts during the update.
+type sbitxRadio struct{ *rad.Stub }
+
+func (r sbitxRadio) State() rad.State {
+	s := r.Stub.State()
+	s.Backend = "sbitx"
+	return s
+}
+func (r sbitxRadio) SetFilterWidth(n int, hz uint32) error {
+	if hz < 100 || hz > 20000 {
+		return rad.ErrNotSupported
+	}
+	return r.Stub.SetFilterWidth(n, hz)
+}
+func (r sbitxRadio) SetDigitalVoice(int, bool) error { return rad.ErrBusy }
+
+func TestRefusalLeavesUnsetFilterWidth(t *testing.T) {
+	r := sbitxRadio{rad.NewStub()}
+	if err := r.Stub.SetFilterWidth(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := r.Profile(0)
+	freq, width, voice := uint32(7200000), uint32(2400), true
+	p := patch{frequency: &freq, filterWidth: &width, digitalVoice: &voice}
+	if err := (handlers{r}).apply(0, p); !errors.Is(err, rad.ErrBusy) {
+		t.Fatalf("digital voice refusal = %v", err)
+	}
+	if got, _ := r.Profile(0); got != old {
+		t.Fatalf("partial update: %+v", got)
+	}
+}
