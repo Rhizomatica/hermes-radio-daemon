@@ -2568,8 +2568,8 @@ paths:
         Mercury gateways can send a gateway beacon while they listen for calls
         (docs/BEACON-FORMAT.md §2, layout 2): the callsign, the dial frequency,
         a grid square, the bandwidth and one service. A gateway offering several
-        services sends them in turn, so `services` collects every one heard from
-        the callsign. Not authenticated; it is as the sender says.
+        services sends them in turn, so `services` collects those heard from
+        the callsign in the 48 hours up to its last beacon. Not authenticated; it is as the sender says.
       x-hermes-role: readonly
       responses:
         "200":
@@ -3801,7 +3801,7 @@ components:
         bandwidth_hz: {type: [integer, "null"], enum: [500, 2300, 2750, null]}
         services:
           type: array
-          description: Every service code heard from it, ascending; empty when its beacons don't say.
+          description: The service codes heard from it in the 48 hours up to heard_at, ascending; empty when its beacons don't say.
           items: {$ref: "#/components/schemas/GatewayService"}
         heard_at: {$ref: "#/components/schemas/Timestamp"}
     GatewayService:

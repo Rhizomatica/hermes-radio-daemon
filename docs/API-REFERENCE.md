@@ -3488,8 +3488,8 @@ curl -sS -X GET "$BASE/gps/beacons" \
 Mercury gateways can send a gateway beacon while they listen for calls
 (docs/BEACON-FORMAT.md §2, layout 2): the callsign, the dial frequency,
 a grid square, the bandwidth and one service. A gateway offering several
-services sends them in turn, so `services` collects every one heard from
-the callsign. Not authenticated; it is as the sender says.
+services sends them in turn, so `services` collects those heard from
+the callsign in the 48 hours up to its last beacon. Not authenticated; it is as the sender says.
 
 **Responses**
 
@@ -4286,7 +4286,7 @@ Type: one of `FT8`, `JS8`, `CW`, `RTTY`, `DSTAR`, `BEACON`
 | `frequency_hz` | integer or null | yes | The dial frequency it listens on; null when its beacon doesn't say |
 | `grid` | string or null | yes | A 4-character Maidenhead grid square; null when its beacon doesn't say |
 | `bandwidth_hz` | one of `500`, `2300`, `2750`, `None` | yes |  |
-| `services` | array of [GatewayService](#schema-gatewayservice) | yes | Every service code heard from it, ascending; empty when its beacons don't say |
+| `services` | array of [GatewayService](#schema-gatewayservice) | yes | The service codes heard from it in the 48 hours up to heard_at, ascending; empty when its beacons don't say |
 | `heard_at` | [Timestamp](#schema-timestamp) | yes | ISO 8601, UTC |
 
 <a id="schema-gatewayservice"></a>

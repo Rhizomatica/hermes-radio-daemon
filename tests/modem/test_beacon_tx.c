@@ -266,6 +266,76 @@ static void test_gateway_services_collect(void)
     TEST_ASSERT_EQUAL_INT(1, beacon_gateways(g, 1));
 }
 
+/* A service the gateway stopped naming goes after 48 h of its beacons; one
+ * that went silent keeps its last known services. */
+static void test_gateway_service_dropped(void)
+{
+    const double h = 3600, t0 = 1000;
+    beacon_gateway rms = gw("K7EK-10", 7101000, "DN13", 2300, 5);
+    beacon_gateway bbs = gw("K7EK-10", 7101000, "DN13", 2300, 7);
+    beacon_gateway_heard_add(&rms, t0);
+    beacon_gateway_heard_add(&bbs, t0 + 48 * h);
+    beacon_gateway_heard g[1];
+    TEST_ASSERT_EQUAL_INT(1, beacon_gateways(g, 1));
+    TEST_ASSERT_EQUAL_HEX64(1ull << 5 | 1ull << 7, g[0].services);
+
+    /* the times of the services outlive a restart */
+    char path[300];
+    snprintf(path, sizeof path, "%s/gateways-drop.tsv", g_dir);
+    TEST_ASSERT_TRUE(beacon_gateways_save(path));
+    beacon_gateways_reset();
+    TEST_ASSERT_TRUE(beacon_gateways_load(path));
+
+    beacon_gateway_heard_add(&bbs, t0 + 48 * h + 1);
+    TEST_ASSERT_EQUAL_INT(1, beacon_gateways(g, 1));
+    TEST_ASSERT_EQUAL_HEX64(1ull << 7, g[0].services);
+
+    beacon_gateway_heard_add(&rms, t0);                           /* too old to count */
+    TEST_ASSERT_EQUAL_INT(1, beacon_gateways(g, 1));
+    TEST_ASSERT_EQUAL_HEX64(1ull << 7, g[0].services);
+}
+
+/* All 63 services fit in a line of the file. */
+static void test_gateway_all_services_saved(void)
+{
+    for (int c = 1; c <= BEACON_SERVICE_MAX; c++)
+    {
+        beacon_gateway g = gw("K7EK-10", 7101000, "DN13", 2300, (uint8_t) c);
+        beacon_gateway_heard_add(&g, 1798156800.0 + c);
+    }
+    char path[300];
+    snprintf(path, sizeof path, "%s/gateways-all.tsv", g_dir);
+    TEST_ASSERT_TRUE(beacon_gateways_save(path));
+    beacon_gateways_reset();
+    TEST_ASSERT_TRUE(beacon_gateways_load(path));
+    beacon_gateway_heard g[2];
+    TEST_ASSERT_EQUAL_INT(1, beacon_gateways(g, 2));
+    TEST_ASSERT_EQUAL_HEX64(~1ull, g[0].services);
+}
+
+static int  g_saves;
+static bool g_save_ok;
+static bool fake_save(const char *path) { (void) path; g_saves++; errno = ENOSPC; return g_save_ok; }
+
+/* A full disk: one try a minute, not one a second. */
+static void test_save_retry_waits(void)
+{
+    beacon_table_saver s = {0};
+    g_saves = 0;
+    g_save_ok = false;
+    for (int t = 0; t < 120; t++)
+        TEST_ASSERT_FALSE(beacon_table_save(&s, "x", fake_save, 1000 + t));
+    TEST_ASSERT_EQUAL_INT(2, g_saves);
+    g_save_ok = true;
+    TEST_ASSERT_FALSE(beacon_table_save(&s, "x", fake_save, 1119));
+    TEST_ASSERT_TRUE(beacon_table_save(&s, "x", fake_save, 1120));
+    TEST_ASSERT_TRUE(beacon_table_save(&s, "x", fake_save, 1121));   /* at once again */
+    g_save_ok = false;
+    TEST_ASSERT_FALSE(beacon_table_save(&s, "x", fake_save, 1122));
+    g_save_ok = true;
+    TEST_ASSERT_TRUE(beacon_table_save(&s, "x", fake_save, INFINITY)); /* shutting down */
+}
+
 static void test_gateways_full(void)
 {
     for (int i = 0; i <= BEACON_GATEWAYS_MAX; i++)
@@ -279,6 +349,30 @@ static void test_gateways_full(void)
     TEST_ASSERT_EQUAL_INT(BEACON_GATEWAYS_MAX, beacon_gateways(all, BEACON_GATEWAYS_MAX + 1));
     for (int i = 0; i < BEACON_GATEWAYS_MAX; i++)
         TEST_ASSERT_NOT_EQUAL(0, strcmp("G0", all[i].callsign));   /* the oldest went */
+}
+
+static void test_gateways_legacy_mask(void)
+{
+    char path[300];
+    snprintf(path, sizeof path, "%s/legacy.tsv", g_dir);
+    FILE *f = fopen(path, "w");
+    TEST_ASSERT_NOT_NULL(f);
+    fputs("K6ORJ\t7102500\tCM87\t2300\t40\t1001.500\n"
+          "AB1\t0\t-\t0\t800000000000000a\t999.000\n"
+          "BAD\t0\t-\t0\t1002.000\t6:1001.000,broken\n", f);
+    fclose(f);
+    for (int i = 0; i < 2; i++)
+    {
+        beacon_gateways_reset();
+        TEST_ASSERT_TRUE(beacon_gateways_load(path));
+        beacon_gateway_heard g[3];
+        TEST_ASSERT_EQUAL_INT(2, beacon_gateways(g, 3));
+        TEST_ASSERT_EQUAL_DOUBLE(1001.5, g[0].heard_at);
+        TEST_ASSERT_EQUAL_HEX64(1ull << 6, g[0].services);
+        TEST_ASSERT_EQUAL_DOUBLE(999, g[1].heard_at);
+        TEST_ASSERT_EQUAL_HEX64(0x800000000000000aULL, g[1].services);
+        TEST_ASSERT_TRUE(beacon_gateways_save(path));
+    }
 }
 
 static void test_gateways_save_load(void)
@@ -516,8 +610,12 @@ int main(void)
     RUN_TEST(test_received_into_log);
     RUN_TEST(test_gateway_received);
     RUN_TEST(test_gateway_services_collect);
+    RUN_TEST(test_gateway_service_dropped);
+    RUN_TEST(test_gateway_all_services_saved);
+    RUN_TEST(test_save_retry_waits);
     RUN_TEST(test_gateways_full);
     RUN_TEST(test_gateways_save_load);
+    RUN_TEST(test_gateways_legacy_mask);
     RUN_TEST(test_build_now);
     RUN_TEST(test_queued_into_log);
     RUN_TEST(test_drop_scan);

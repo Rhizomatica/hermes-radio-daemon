@@ -76,8 +76,8 @@ typedef struct {
 
 /* A gateway heard by its gateway beacons (layout 2).  Each beacon names one
  * service, and a gateway offering several sends them in turn, so services
- * collects every code heard from the callsign (bit c for code c, 1..63);
- * the rest is its last beacon's. */
+ * collects the codes heard from the callsign (bit c for code c, 1..63) in the
+ * 48 hours up to its last beacon; the rest is that beacon's. */
 typedef struct {
     char     callsign[BEACON_CALL_MAX + 1];
     uint32_t frequency_hz;          /* 0 = unknown */
@@ -155,6 +155,13 @@ void beacon_stations_reset(void);
 bool beacon_stations_save(const char *path);
 bool beacon_stations_load(const char *path);
 void beacon_heard(const beacon *b, double at);
+/* When a table's file may be written again after a failure. */
+typedef struct {
+    bool   failing;
+    double retry_at;   /* monotonic seconds */
+} beacon_table_saver;
+bool beacon_table_save(beacon_table_saver *s, const char *path,
+                       bool (*save)(const char *), double now);
 void beacon_gateways_reset(void);
 bool beacon_gateways_save(const char *path);
 bool beacon_gateways_load(const char *path);

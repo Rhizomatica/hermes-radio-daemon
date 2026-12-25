@@ -415,14 +415,13 @@ func TestGatewayPersistence(t *testing.T) {
 				if err := os.Remove(path); err != nil {
 					t.Fatal(err)
 				}
-				// Retry while running, with no further reports or stop.
-				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-					if _, err := os.Stat(path); err == nil {
-						break
-					}
-				}
-				if _, err := os.Stat(path); err != nil {
-					t.Fatalf("no retry: %v", err)
+				// Allow the one-minute save backoff and scheduling slack.
+				// Recovery must require neither a new report nor shutdown.
+				if !eventually(75*time.Second, func() bool {
+					_, err := os.Stat(path)
+					return err == nil
+				}) {
+					t.Fatalf("gateway table missing after retry deadline: %s", d.Log())
 				}
 			}
 			d.Stop()
