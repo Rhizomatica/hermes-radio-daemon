@@ -209,7 +209,7 @@ static void test_digital_text_profile_sets_pktusb(void)
         TEST_ASSERT_EQUAL_STRING("AM", rig_strrmode(m));
         hamlib_apply_profile(&local, i);
         TEST_ASSERT_EQUAL_INT(RIG_OK, rig_get_mode(rig, RIG_VFO_CURR, &m, &w));
-        TEST_ASSERT_EQUAL_STRING_MESSAGE(want[i], rig_strrmode(m), mode_to_string(local.profiles[i].mode));
+        TEST_ASSERT_EQUAL_STRING_MESSAGE(want[i], rig_strrmode(m), cfg_mode_name(local.profiles[i].mode));
     }
 
     radio_hamlib_shutdown(&local);
@@ -317,7 +317,7 @@ static void test_start_keeps_a_digital_mode(void)
         local.profiles[0].operating_mode = OPERATING_MODE_FULL_LOOPBACK;
         local.profiles[0].freq = 7074000;
         TEST_ASSERT_TRUE(radio_hamlib_init(&local));
-        TEST_ASSERT_EQUAL_STRING(mode_to_string(modes[i]), mode_to_string(local.profiles[0].mode));
+        TEST_ASSERT_EQUAL_STRING(cfg_mode_name(modes[i]), cfg_mode_name(local.profiles[0].mode));
         radio_hamlib_shutdown(&local);
     }
     printf("  a start keeps a digital mode ......... ok\n");
