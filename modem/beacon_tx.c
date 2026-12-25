@@ -475,6 +475,42 @@ bool beacon_gateways_save(const char *path)
     return true;
 }
 
+static bool read_gateway_services(gateway_row *s, const char *fields)
+{
+    /* Early builds wrote a hex mask followed by the last report time.
+     * There was no per-service time, so age those services from that report. */
+    unsigned long long mask;
+    int used = 0;
+    if (sscanf(fields, "%16llx%*[ \t]%lf %n", &mask, &s->h.heard_at, &used) == 2 &&
+        fields[used] == '\0')
+    {
+        for (int c = 1; c <= BEACON_SERVICE_MAX; c++)
+            if (mask & SERVICE_BIT(c))
+                s->service_at[c] = s->h.heard_at;
+        return true;
+    }
+
+    used = 0;
+    if (sscanf(fields, "%lf%*[ \t]%n", &s->h.heard_at, &used) != 1 || !used)
+        return false;
+    const char *p = fields + used;
+    if (strcmp(p, "-") == 0)
+        return true;
+    for (;;)
+    {
+        int code;
+        double heard;
+        if (sscanf(p, "%d:%lf%n", &code, &heard, &used) != 2)
+            return false;
+        if (code > BEACON_SERVICE_NONE && code <= BEACON_SERVICE_MAX)
+            s->service_at[code] = heard;
+        p += used;
+        if (*p != ',')
+            return *p == '\0';
+        p++;
+    }
+}
+
 bool beacon_gateways_load(const char *path)
 {
     FILE *f = fopen(path, "r");
@@ -484,11 +520,13 @@ bool beacon_gateways_load(const char *path)
     while (fgets(line, sizeof line, f))
     {
         gateway_row s = {0};
+        line[strcspn(line, "\r\n")] = '\0';
         char call[LINE_CALL_MAX + 1], grid[8];
         unsigned freq;
         int at = 0;
-        if (sscanf(line, "%" STR(LINE_CALL_MAX) "s %u %7s %d %lf %n",
-                   call, &freq, grid, &s.h.bandwidth_hz, &s.h.heard_at, &at) != 5 || at == 0)
+        if (sscanf(line, "%" STR(LINE_CALL_MAX) "s %u %7s %d %n",
+                   call, &freq, grid, &s.h.bandwidth_hz, &at) != 4 ||
+            !read_gateway_services(&s, line + at))
             continue;
         uint8_t packed[6];
         if (!beacon_call_pack(call, packed))
@@ -497,18 +535,6 @@ bool beacon_gateways_load(const char *path)
         s.h.frequency_hz = freq;
         if (strcmp(grid, "-") != 0)
             snprintf(s.h.grid, sizeof s.h.grid, "%.4s", grid);
-        const char *p = line + at;
-        int code, used;
-        double heard;
-        while (sscanf(p, "%d:%lf%n", &code, &heard, &used) == 2)
-        {
-            if (code > BEACON_SERVICE_NONE && code <= BEACON_SERVICE_MAX)
-                s.service_at[code] = heard;
-            p += used;
-            if (*p != ',')
-                break;
-            p++;
-        }
         pthread_mutex_lock(&g_gw_lock);
         gateway_heard_locked(&s);
         pthread_mutex_unlock(&g_gw_lock);

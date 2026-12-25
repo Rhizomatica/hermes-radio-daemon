@@ -351,6 +351,30 @@ static void test_gateways_full(void)
         TEST_ASSERT_NOT_EQUAL(0, strcmp("G0", all[i].callsign));   /* the oldest went */
 }
 
+static void test_gateways_legacy_mask(void)
+{
+    char path[300];
+    snprintf(path, sizeof path, "%s/legacy.tsv", g_dir);
+    FILE *f = fopen(path, "w");
+    TEST_ASSERT_NOT_NULL(f);
+    fputs("K6ORJ\t7102500\tCM87\t2300\t40\t1001.500\n"
+          "AB1\t0\t-\t0\t800000000000000a\t999.000\n"
+          "BAD\t0\t-\t0\t1002.000\t6:1001.000,broken\n", f);
+    fclose(f);
+    for (int i = 0; i < 2; i++)
+    {
+        beacon_gateways_reset();
+        TEST_ASSERT_TRUE(beacon_gateways_load(path));
+        beacon_gateway_heard g[3];
+        TEST_ASSERT_EQUAL_INT(2, beacon_gateways(g, 3));
+        TEST_ASSERT_EQUAL_DOUBLE(1001.5, g[0].heard_at);
+        TEST_ASSERT_EQUAL_HEX64(1ull << 6, g[0].services);
+        TEST_ASSERT_EQUAL_DOUBLE(999, g[1].heard_at);
+        TEST_ASSERT_EQUAL_HEX64(0x800000000000000aULL, g[1].services);
+        TEST_ASSERT_TRUE(beacon_gateways_save(path));
+    }
+}
+
 static void test_gateways_save_load(void)
 {
     beacon_gateway a = gw("K6ORJ", 7102500, "CM87", 2300, 6);
@@ -591,6 +615,7 @@ int main(void)
     RUN_TEST(test_save_retry_waits);
     RUN_TEST(test_gateways_full);
     RUN_TEST(test_gateways_save_load);
+    RUN_TEST(test_gateways_legacy_mask);
     RUN_TEST(test_build_now);
     RUN_TEST(test_queued_into_log);
     RUN_TEST(test_drop_scan);
