@@ -76,10 +76,11 @@ The network's addresses and channels are in `conf/ale/<network>.addresses` and
    AB1CDE7  7
    ```
 
-4. In `/etc/hermes/user.ini`, set the frequency, `mode = "USB"` and the power of the profile in use.
-   On an sBitx, keep at least one data profile with `operating_mode = 1`. ALE uses the active data
-   profile or borrows the first one for signalling when you start on a voice profile. For 4G, set
-   `bpf_high = "3500"` too: the signal is wider than the usual 3100 Hz filter, which costs it about 2 dB.
+4. In `/etc/hermes/user.ini`, set the frequency, `mode = "USB"` and TX power on the active profile.
+   On an sBitx, ALE sends calls and replies on a data profile (`operating_mode = 1`). It uses the
+   active data profile or, if you start on a voice profile, the first data profile in the file.
+   **Check TX power on that data profile before enabling automatic answers.** For 4G, set
+   `bpf_high = "3500"` on the same profile. The usual 3100 Hz filter costs about 2 dB on 4G.
 5. Start them again: `sudo systemctl start radiod`, then `sudo systemctl start modem`.
 
 Run `journalctl -u radiod -b` and look for `listening as AB1CDE4`. On Hamlib, also check
@@ -116,11 +117,12 @@ every retune** to see only calls, links and messages.
 5. Add a short message if you like. It appears on the other station's screen.
 6. Press **Call**.
 
-The state goes through `LBT` (checking that the channel is free), `CALLING` and `WAITING`, and ends in **LINKED**.
-In our bench tests that took 6 to 9 seconds in 4G, with the stations scanning three channels, and
-16 to 19 in 2G. Before the link is up, **Terminate link** cancels a 4G call.
+On a 4G call, the radio checks that the channel is free (`LBT`), sends the call (`CALLING`) and waits
+for a reply (`WAITING`). You can cancel with **Terminate link** during `LBT` or `WAITING`.
+The button is disabled while the radio sends the call.
 
-When you are done, press **Terminate link**.
+Wait for **LINKED**. In our bench tests with three channels to scan, this took 6 to 9 seconds in 4G
+and 16 to 19 seconds in 2G. When you are done, press **Terminate link**.
 
 ## 5. Answer a call
 
@@ -148,8 +150,8 @@ link ends by itself when the transfer is over.
 
 ## 7. 2G or 4G, Deep or Fast
 
-A station with ALE on hears 2G and 4G at the same time and answers both. The choice is only for the calls
-you make.
+In **Listen** or **Scan**, a station can answer both 2G and 4G calls. For 4G, both addresses must
+be in the address table. The generation you choose applies to outgoing calls. **Monitor** never answers.
 
 | | Use it when | Time to link | Weakest signal (SNR in 3 kHz) |
 |---|---|---|---|
