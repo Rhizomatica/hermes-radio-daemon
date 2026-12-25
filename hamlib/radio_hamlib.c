@@ -65,7 +65,7 @@ _Atomic bool timer_reset = true;
 _Atomic time_t timeout_counter = 0;
 
 static rmode_t mode_to_hamlib(uint16_t mode, bool data_path);
-static uint16_t hamlib_to_mode(rmode_t hmode);
+static int hamlib_to_mode(rmode_t hmode);
 static bool profile_data_path(const radio_profile *p);
 static pbwidth_t mode_passband(rmode_t hmode, const radio_profile *p);
 static void wait_next_activation(void);
@@ -806,8 +806,9 @@ static pbwidth_t mode_passband(rmode_t hmode, const radio_profile *p)
  * the user-facing MODE_USB label, so reading PKTUSB back from the rig must
  * stay as MODE_USB (otherwise applying a "USB on digi profile" would round-
  * trip to MODE_FT8 and overwrite the operator's selection). MODE_FT8 is a
- * daemon-side modulator choice, not something inferred from rig state. */
-static uint16_t hamlib_to_mode(rmode_t hmode)
+ * daemon-side modulator choice, not something inferred from rig state.
+ * Return -1 for rig modes with no profile equivalent. */
+static int hamlib_to_mode(rmode_t hmode)
 {
     if (hmode == RIG_MODE_USB || hmode == RIG_MODE_PKTUSB)
         return MODE_USB;
@@ -825,7 +826,15 @@ static uint16_t hamlib_to_mode(rmode_t hmode)
         return MODE_RTTY;
     if (hmode == RIG_MODE_DSTAR)
         return MODE_DSTAR;
-    return MODE_USB;
+    return -1;
+}
+
+/* The rig only sees the transport for a software modem. CW and RTTY
+ * also have native rig modes when the station uses the mic path. */
+static bool software_mode(const radio_profile *p, uint16_t mode)
+{
+    return mode == MODE_FT8 || mode == MODE_JS8 || mode == MODE_DRM ||
+           ((mode == MODE_CW || mode == MODE_RTTY) && profile_data_path(p));
 }
 
 /* The trx_v1's driver, connected (hamlib/trx_v1.h), or NULL. */
@@ -922,13 +931,13 @@ static bool radio_hamlib_init(radio *radio_h)
     if (cat_get_freq(radio_h, &hfreq) == RIG_OK && hfreq > 0)
         radio_h->profiles[profile].freq = (uint32_t) hfreq;
 
-    /* As the poll does: a digital-text profile (CW/RTTY/FT8) keeps its mode,
-     * which the rig's PKTUSB reads back as USB; overwriting it lost an FT8
-     * profile's mode at every start. */
-    uint16_t pm = radio_h->profiles[profile].mode;
-    if (pm != MODE_CW && pm != MODE_RTTY && pm != MODE_FT8 && pm != MODE_JS8 &&
-        cat_get_mode(radio_h, &hmode, &width) == RIG_OK)
-        radio_h->profiles[profile].mode = hamlib_to_mode(hmode);
+    radio_profile *p = &radio_h->profiles[profile];
+    if (!software_mode(p, p->mode) && cat_get_mode(radio_h, &hmode, &width) == RIG_OK)
+    {
+        int mode = hamlib_to_mode(hmode);
+        if (mode >= 0)
+            p->mode = mode;
+    }
     RIG_UNLOCK();
 
     hamlib_sync_txrx_state(radio_h, IN_RX);
@@ -1447,9 +1456,7 @@ static void swr_protection_check(radio *radio_h)
  * state (clients read these atomics directly; nothing else reads them back).
  * RX-only: in TX the serial link is busy with metering and the operator
  * shouldn't be retuning anyway. Serialized via the rig lock like every other
- * CAT access. In-memory only — we deliberately do not rewrite user.ini here,
- * so spinning the VFO knob doesn't churn the config; the configured profile
- * value is still what's restored on restart. */
+ * CAT access. */
 /* The rig's last reading, only for the io thread. A reading that moved since
  * the one before it on the same profile is someone at the rig, and is saved
  * as a client's change is. One that merely differs from the profile is not:
@@ -1499,13 +1506,14 @@ static void hamlib_poll_vfo_state(radio *radio_h)
             vfo_seen.hz = hz;
         }
 
-        /* Text modes sit on PKT/SSB. Reading those back as USB or LSB
-         * would disable the digital pump. */
+        /* Preserve the software modem over a PKT/SSB readback. If the
+         * last reading was native CW or RTTY, follow the next mode key
+         * even on a data profile. */
         if (mr == RIG_OK)
         {
-            const uint16_t mode = hamlib_to_mode(hmode);
-            if (previous_mode != MODE_CW && previous_mode != MODE_RTTY &&
-                previous_mode != MODE_FT8 && previous_mode != MODE_JS8)
+            const int mode = hamlib_to_mode(hmode);
+            const bool native = compare && hamlib_to_mode(vfo_seen.mode) == previous_mode;
+            if (mode >= 0 && (native || !software_mode(p, previous_mode)))
             {
                 const bool moved = compare && vfo_seen.mode != RIG_MODE_NONE &&
                                    hmode != vfo_seen.mode && mode != previous_mode;
@@ -2445,8 +2453,12 @@ static int hl_set_mode_name(radio *radio_h, const char *mode, uint32_t width)
     uint32_t p = radio_h->profile_active_idx;
     if (p < radio_h->profiles_count)
     {
-        radio_h->profiles[p].mode = hamlib_to_mode(rmode);
-        save_profile_mode(radio_h, p, radio_h->profiles[p].mode);
+        int mapped = hamlib_to_mode(rmode);
+        if (mapped >= 0)
+        {
+            radio_h->profiles[p].mode = mapped;
+            save_profile_mode(radio_h, p, mapped);
+        }
         if (width)
         {
             radio_h->profiles[p].filter_width = width;

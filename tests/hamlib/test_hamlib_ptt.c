@@ -306,8 +306,8 @@ static void test_band_change_keeps_the_mode(void)
  * rig's PKTUSB reads back as USB, which an FT8 profile must not become. */
 static void test_start_keeps_a_digital_mode(void)
 {
-    static const uint16_t modes[] = { MODE_FT8, MODE_CW, MODE_RTTY };
-    for (int i = 0; i < 3; i++) {
+    static const uint16_t modes[] = { MODE_FT8, MODE_JS8, MODE_CW, MODE_RTTY, MODE_DRM };
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
         radio local;
         init_local(&local);
         local.hamlib_model = RIG_MODEL_DUMMY;
@@ -318,9 +318,62 @@ static void test_start_keeps_a_digital_mode(void)
         local.profiles[0].freq = 7074000;
         TEST_ASSERT_TRUE(radio_hamlib_init(&local));
         TEST_ASSERT_EQUAL_STRING(cfg_mode_name(modes[i]), cfg_mode_name(local.profiles[0].mode));
+        vfo_seen.valid = false;
+        vfo_poll_suppress = 0;
+        hamlib_poll_vfo_state(&local);
+        TEST_ASSERT_EQUAL_UINT16(modes[i], local.profiles[0].mode);
         radio_hamlib_shutdown(&local);
     }
     printf("  a start keeps a digital mode ......... ok\n");
+}
+
+/* A native CW/RTTY selection can be left with the rig's mode key. A
+ * Hamlib mode with no profile equivalent must never be saved as USB. */
+static void test_native_mode_changes(void)
+{
+    radio local;
+    init_local(&local);
+    local.hamlib_model = RIG_MODEL_DUMMY;
+    local.rig_pathname[0] = '\0';
+    local.profiles_count = 1;
+    local.profiles[0].mode = MODE_LSB;
+    local.profiles[0].freq = 7100000;
+    local.cfg_user = dictionary_new(0);
+    cfg_set(&local, local.cfg_user, "profile0", "");
+    cfg_set(&local, local.cfg_user, "profile0:mode", "LSB");
+    TEST_ASSERT_TRUE(radio_hamlib_init(&local));
+    RIG *rig = (RIG *) local.rig;
+    vfo_seen.valid = false;
+    vfo_poll_suppress = 0;
+    hamlib_poll_vfo_state(&local);
+    static const struct { rmode_t rig; uint16_t profile; } changes[] = {
+        { RIG_MODE_CW, MODE_CW }, { RIG_MODE_USB, MODE_USB },
+        { RIG_MODE_RTTY, MODE_RTTY }, { RIG_MODE_LSB, MODE_LSB },
+        { RIG_MODE_WFM, MODE_LSB }
+    };
+    for (int data = 0; data <= 1; data++)
+    {
+        local.profiles[0].operating_mode = data ? OPERATING_MODE_FULL_LOOPBACK : OPERATING_MODE_FULL_VOICE;
+        for (size_t i = 0; i < sizeof changes / sizeof changes[0]; i++)
+        {
+            TEST_ASSERT_EQUAL_INT(RIG_OK, rig_set_mode(rig, RIG_VFO_CURR, changes[i].rig, RIG_PASSBAND_NOCHANGE));
+            hamlib_poll_vfo_state(&local);
+            TEST_ASSERT_EQUAL_UINT16(changes[i].profile, local.profiles[0].mode);
+            TEST_ASSERT_EQUAL_STRING(cfg_mode_name(changes[i].profile),
+                                     iniparser_getstring(local.cfg_user, "profile0:mode", ""));
+        }
+    }
+
+    local.cfg_user_dirty = false;
+    TEST_ASSERT_EQUAL_INT(RADIO_CTRL_OK, hl_set_mode_name(&local, "WFM", 0));
+    char name[32];
+    TEST_ASSERT_EQUAL_INT(RADIO_CTRL_OK, hl_get_mode_name(&local, name, sizeof name, NULL));
+    TEST_ASSERT_EQUAL_STRING("WFM", name);
+    TEST_ASSERT_EQUAL_UINT16(MODE_LSB, local.profiles[0].mode);
+    TEST_ASSERT_EQUAL_STRING("LSB", iniparser_getstring(local.cfg_user, "profile0:mode", ""));
+    TEST_ASSERT_FALSE(local.cfg_user_dirty);
+    radio_hamlib_shutdown(&local);
+    iniparser_freedict(local.cfg_user);
 }
 
 void setUp(void) {}
@@ -363,6 +416,7 @@ int main(void)
     RUN_TEST(test_reopens_a_dead_cat_link);
     RUN_TEST(test_band_change_keeps_the_mode);
     RUN_TEST(test_start_keeps_a_digital_mode);
+    RUN_TEST(test_native_mode_changes);
     RUN_TEST(test_client_open_keeps_the_vfo);
     int failed = UNITY_END();
 
