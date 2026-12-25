@@ -40,10 +40,20 @@ void tearDown(void) {}
 #define POOR_DEEP_SNR_DB 6.0
 #define POOR_FAST_SNR_DB 12.0
 /* The weak Fast test: at this SNR the equaliser decodes nearly all of these
- * (simulation: 96 %), but under half if it keeps the taps that hold only noise. */
+ * (simulation: 97 %), but under half if it trusts every tap alike. */
 #define WEAK_FAST_SNR_DB (-2.0)
 #define WEAK_FAST_SENT  40
 #define WEAK_FAST_MIN   32
+/* The weak paths test: the signal again, delayed by 0.73 and 1.46 ms, at -6
+ * and -9 dB, as a radio's filters leave it. Dropping the weak taps, or
+ * trusting every tap alike, decodes too few. */
+#define WEAK_PATHS_SNR_DB (-2.0)
+#define WEAK_PATH1_DELAY 7      /* 9600 Hz samples */
+#define WEAK_PATH1_GAIN 0.5
+#define WEAK_PATH2_DELAY 14
+#define WEAK_PATH2_GAIN 0.35
+#define WEAK_PATHS_SENT 40
+#define WEAK_PATHS_MIN  35
 /* The noisy preamble test: this much more noise over a Fast preamble than
  * over the data after it. Not every such call is detected, but those that
  * are must decode. */
@@ -379,6 +389,30 @@ static void test_fast_weak(void)
     TEST_ASSERT_GREATER_OR_EQUAL_INT(WEAK_FAST_MIN, good);
 }
 
+static void test_fast_weak_paths(void)
+{
+    int good = 0;
+    srand(SEED);
+    for (int i = 0; i < WEAK_PATHS_SENT; i++)
+    {
+        uint8_t pdu[1][WALE_PDU_OCTETS];
+        audio a = {0};
+        events e;
+        test_pdu(pdu[0]);
+        audio_silence(&a, GAP_S);
+        audio_transmission(&a, WALE_WAVEFORM_FAST, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, "awgn", 0.0);
+        audio_silence(&a, GAP_S);
+        /* from the end back: each sample adds earlier ones, not yet changed */
+        for (size_t n = a.n; n-- > WEAK_PATH2_DELAY;)
+            a.x[n] += (float) (WEAK_PATH1_GAIN * a.x[n - WEAK_PATH1_DELAY] + WEAK_PATH2_GAIN * a.x[n - WEAK_PATH2_DELAY]);
+        audio_noise(&a, TX_POWER, WEAK_PATHS_SNR_DB);
+        receive(&a, &e);
+        free(a.x);
+        good += e.n > 0 && e.ev[0].crc_ok && !memcmp(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(WEAK_PATHS_MIN, good);
+}
+
 /* A burst of noise over the preamble makes the receiver's noise estimate far
  * too high for the data; the equaliser must not lose the path to it. */
 static void test_fast_noisy_preamble(void)
@@ -700,6 +734,7 @@ int main(void)
     RUN_TEST(test_deep_poor);
     RUN_TEST(test_fast_poor);
     RUN_TEST(test_fast_weak);
+    RUN_TEST(test_fast_weak_paths);
     RUN_TEST(test_fast_noisy_preamble);
     RUN_TEST(test_deep_handover);
     RUN_TEST(test_fast_handover);

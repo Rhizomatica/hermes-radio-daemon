@@ -127,12 +127,6 @@
  * neighbouring ones (memory 5, 32 states). */
 #define K_PRE          8
 #define FAST_MEM       5
-/* A tap comes from 16 symbols, so it carries noise of its own, and one with
- * no path behind it adds only that. Taps whose power in the two K blocks is
- * under this many times what the noise alone gives there are taken as 0. If
- * none is left, all are kept: the noise is measured on the preamble, and a
- * burst there makes it read too high for the data. */
-#define FAST_TAP_MIN   4.0
 #define FAST_STATES    (1 << FAST_MEM)
 #define FAST_U         WALE_FAST_DATA_BLOCK                                          /* 96 */
 #define FAST_K         WALE_FAST_K_SYMBOLS                                           /* 32 */
@@ -660,7 +654,7 @@ static void fast_block(const wale_rx *rx, long u0, const float complex *ha, cons
                        float *soft)
 {
     enum { STEPS = FAST_U + FAST_MEM };
-    /* the 6 neighbouring taps with the most power, less those that are only noise */
+    /* the 6 neighbouring taps with the most power */
     int lo = 0;
     double best = -1.0;
     for (int s = 0; s + FAST_MEM < WALE_FAST_PROBE_LEN; s++)
@@ -675,19 +669,25 @@ static void fast_block(const wale_rx *rx, long u0, const float complex *ha, cons
         }
     }
     int dlo = lo - K_PRE;
-    const double noise_only = 2.0 * rx->noise / WALE_FAST_PROBE_LEN;   /* both blocks' */
-    bool path[FAST_MEM + 1], any = false;
+    /* A K block measures a tap on 16 symbols, noise and all; the preamble
+     * measured it on 288. Each tap is weighted by the share of its power that
+     * is signal, going by the preamble's: a delay with no path adds only
+     * noise, but weak taps carry signal too (a radio's filters spread the
+     * symbols over several). */
+    float weight[FAST_MEM + 1], sum = 0.0f;
     for (int i = 0; i <= FAST_MEM; i++)
     {
-        float complex a = ha[lo + i], b = hb[lo + i];
-        path[i] = crealf(a * conjf(a)) + crealf(b * conjf(b)) >= FAST_TAP_MIN * noise_only;
-        any = any || path[i];
+        float complex h = rx->rake[dlo + i + RAKE_PRE];
+        double path = crealf(h * conjf(h)) - rx->noise / WALE_FAST_PREAMBLE_SYMBOLS;
+        weight[i] = path > 0.0 ? (float) (path / (path + rx->noise / WALE_FAST_PROBE_LEN)) : 0.0f;
+        sum += weight[i];
     }
+    /* none stood out in the preamble: the taps as they are */
     float complex ta[FAST_MEM + 1], tb[FAST_MEM + 1];
     for (int i = 0; i <= FAST_MEM; i++)
     {
-        ta[i] = path[i] || !any ? ha[lo + i] : 0;
-        tb[i] = path[i] || !any ? hb[lo + i] : 0;
+        ta[i] = (sum > 0.0f ? weight[i] : 1.0f) * ha[lo + i];
+        tb[i] = (sum > 0.0f ? weight[i] : 1.0f) * hb[lo + i];
     }
 
     /* the symbols around the block: K before and after, and the data's scramble */

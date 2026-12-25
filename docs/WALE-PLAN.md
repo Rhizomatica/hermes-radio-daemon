@@ -342,10 +342,10 @@ through a callback:
   it gives the channel's taps directly. Taps are interpolated between K blocks, and a max-log
   BCJR (an MLSE equaliser with soft output, 32 states over the strongest 6 taps) gives each bit's
   soft value, the K symbols closing the trellis at both ends.
-  Of those 6 taps, the ones no stronger than the noise in their own estimate are left out (under 4
-  times its power); if that leaves none, all 6 are kept, since a burst of noise on the preamble
-  makes the noise read too high. In simulation this gains most near the limit: 43 to 96 % at −2 dB
-  AWGN, 85 to 92 % at +1 dB on the poor channel. A window of 7 or 9 taps did worse than 6.
+  Each tap is weighted by the share of its power that is signal, going by the preamble, which
+  measures it on 288 symbols against a K block's 16. Leaving weak taps out altogether did well in
+  simulation but not on the radios, whose filters spread each symbol over several weak taps that
+  carry signal. A window of 7 or 9 taps, unweighted, did worse than 6.
 - **Both:** deinterleave, soft tail-biting Viterbi (wrap-around, 48 steps each side), CRC.
 - **Several PDUs:** M says more follow but not how many, so PDUs are read until one fails its CRC
   (the slot after the last). The search goes on from that slot's start, so a call answered right
