@@ -122,8 +122,10 @@ Mercury's `docs/GATEWAY-BEACON.md` defines it
 ([Rhizomatica/mercury#733](https://github.com/Rhizomatica/mercury/pull/733);
 the service codes, [#764](https://github.com/Rhizomatica/mercury/pull/764);
 `dtn`, [#778](https://github.com/Rhizomatica/mercury/pull/778)).
-It isn't a position beacon, so radiod's decoder rejects it (`BEACON_E_LAYOUT`)
-and §8 drops it, as for any layout it doesn't know.
+It isn't a position beacon. radiod decodes it apart (`beacon_gateway_decode`),
+lists the gateways heard at `GET /gps/gateways` with the services each one
+named in the 48 hours up to its last beacon, and keeps them in
+`beacon-gateways.tsv`. They never join the position stations of §8.
 
 **Layout 3, the station ID.** Mercury itself sends it, as its regulatory
 identification. It says "this station is X" and nothing more: no position, no
