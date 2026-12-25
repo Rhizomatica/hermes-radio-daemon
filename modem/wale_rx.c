@@ -127,6 +127,12 @@
  * neighbouring ones (memory 5, 32 states). */
 #define K_PRE          8
 #define FAST_MEM       5
+/* A tap comes from 16 symbols, so it carries noise of its own, and one with
+ * no path behind it adds only that. Taps whose power in the two K blocks is
+ * under this many times what the noise alone gives there are taken as 0. If
+ * none is left, all are kept: the noise is measured on the preamble, and a
+ * burst there makes it read too high for the data. */
+#define FAST_TAP_MIN   4.0
 #define FAST_STATES    (1 << FAST_MEM)
 #define FAST_U         WALE_FAST_DATA_BLOCK                                          /* 96 */
 #define FAST_K         WALE_FAST_K_SYMBOLS                                           /* 32 */
@@ -654,7 +660,7 @@ static void fast_block(const wale_rx *rx, long u0, const float complex *ha, cons
                        float *soft)
 {
     enum { STEPS = FAST_U + FAST_MEM };
-    /* the 6 neighbouring taps with the most power */
+    /* the 6 neighbouring taps with the most power, less those that are only noise */
     int lo = 0;
     double best = -1.0;
     for (int s = 0; s + FAST_MEM < WALE_FAST_PROBE_LEN; s++)
@@ -669,6 +675,20 @@ static void fast_block(const wale_rx *rx, long u0, const float complex *ha, cons
         }
     }
     int dlo = lo - K_PRE;
+    const double noise_only = 2.0 * rx->noise / WALE_FAST_PROBE_LEN;   /* both blocks' */
+    bool path[FAST_MEM + 1], any = false;
+    for (int i = 0; i <= FAST_MEM; i++)
+    {
+        float complex a = ha[lo + i], b = hb[lo + i];
+        path[i] = crealf(a * conjf(a)) + crealf(b * conjf(b)) >= FAST_TAP_MIN * noise_only;
+        any = any || path[i];
+    }
+    float complex ta[FAST_MEM + 1], tb[FAST_MEM + 1];
+    for (int i = 0; i <= FAST_MEM; i++)
+    {
+        ta[i] = path[i] || !any ? ha[lo + i] : 0;
+        tb[i] = path[i] || !any ? hb[lo + i] : 0;
+    }
 
     /* the symbols around the block: K before and after, and the data's scramble */
     float complex sym[FAST_U + 2 * FAST_MEM];   /* index i: symbol u0 - FAST_MEM + i */
@@ -711,7 +731,7 @@ static void fast_block(const wale_rx *rx, long u0, const float complex *ha, cons
         {                                                                            \
             int bit_ = i_ == 0 ? (b) : (((s) >> (i_ - 1)) & 1);                      \
             float complex x_ = sym[si_ - i_] * (bit_ ? -1.0f : 1.0f);                \
-            float complex h_ = ha[lo + i_] + (float) w_ * (hb[lo + i_] - ha[lo + i_]); \
+            float complex h_ = ta[i_] + (float) w_ * (tb[i_] - ta[i_]);              \
             e_ += h_ * x_;                                                           \
         }                                                                            \
         float complex r_ = y_ - e_;                                                  \
