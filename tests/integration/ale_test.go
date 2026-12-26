@@ -33,14 +33,16 @@ func TestALEListenerSurvivesWebSocketClose(t *testing.T) {
 		t.Skip("daemon built without PC-ALE")
 	}
 	token := setupAPI(t, d)
-	check := func() {
-		t.Helper()
-		q := callAuth(t, "GET", apiBase(d)+"/ale", "", token)
-		if q.body["mode"] != "listen" || q.body["owner"] != "ale" {
-			t.Fatalf("expected ALE listening, got %v", q.body)
-		}
+	// The API can accept requests before the ALE worker publishes its
+	// first state. Wait only at startup, never after closing the socket.
+	var state map[string]any
+	listening := func() bool {
+		state = callAuth(t, "GET", apiBase(d)+"/ale", "", token).body
+		return state["mode"] == "listen" && state["owner"] == "ale"
 	}
-	check()
+	if !eventually(5*time.Second, listening) {
+		t.Fatalf("ALE did not start listening, got %v\n%s", state, d.Log())
+	}
 	ws, _, err := wsDialAuth(strings.TrimSuffix(d.WSURL, "/")+"/api/v2/ws", "hermes.v1", token)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +53,9 @@ func TestALEListenerSurvivesWebSocketClose(t *testing.T) {
 	ws.Close()
 	// Allow the worker to process any stop requested on disconnect.
 	time.Sleep(500 * time.Millisecond)
-	check()
+	if !listening() {
+		t.Fatalf("expected ALE listening after disconnect, got %v", state)
+	}
 }
 
 func TestALECallIdentityAndHistory(t *testing.T) {

@@ -275,7 +275,6 @@ static void test_carousel_out(void)
     uint8_t *data = random_bytes(len);
     char err[256] = "";
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, bcast_link_send_object("hello.bin", data, len, 2, -1, err, sizeof err), err);
-    TEST_ASSERT_EQUAL_INT(EBUSY, bcast_link_send_object("other.bin", data, 10, 1, -1, err, sizeof err));
 
     char rxdir[300];
     snprintf(rxdir, sizeof rxdir, "%s/codec-rx", g_dir);
@@ -366,6 +365,9 @@ static void test_frame_limit_and_stop(void)
 
     /* endless, then stopped */
     TEST_ASSERT_EQUAL_INT(0, bcast_link_send_object("endless.bin", data, 5000, 0, -1, err, sizeof err));
+    /* A finite carousel can finish on the worker before a second send.
+     * The endless one holds the link until we explicitly stop it. */
+    TEST_ASSERT_EQUAL_INT(EBUSY, bcast_link_send_object("other.bin", data, 10, 1, -1, err, sizeof err));
     fl.n = 0;
     read_frames(fd, &fl, 20, 2000);
     TEST_ASSERT_TRUE(fl.n >= 20);            /* one read can carry more than asked for */
