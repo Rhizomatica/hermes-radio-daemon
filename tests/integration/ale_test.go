@@ -193,4 +193,34 @@ func TestALECancel4GScan(t *testing.T) {
 	if len(calls) != 2 || calls[0].(map[string]any)["reason"] != "cancelled" {
 		t.Fatalf("history after retry %v", calls)
 	}
+
+	// A preview is receive-only. The unanswered first channel drops
+	// behind the cancelled one, and that order survives a link restart.
+	ws, _, err := wsDialAuth(strings.TrimSuffix(d.WSURL, "/")+"/api/v2/ws", "hermes.v1", token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	readFrame(t, ws, 5*time.Second)
+	preview := func() {
+		t.Helper()
+		reply := v1cmd(t, ws, "rank", `{"type":"cmd","id":"rank","cmd":"ale.rank","args":{"to":"XY2ZA","waveform":"fast"}}`)
+		plan, _ := reply["data"].(map[string]any)
+		rows, _ := plan["channels"].([]any)
+		if plan["mapped"] != true || len(rows) != 2 || plan["waveform"] != "fast" {
+			t.Fatalf("bad preview %v", reply)
+		}
+		top, bottom := rows[0].(map[string]any), rows[1].(map[string]any)
+		if top["quality"] != "unknown" || top["frequency_hz"] != second["frequency_hz"] ||
+			bottom["quality"] != "unanswered" || bottom["unanswered_at"] == nil || bottom["rx_snr_db"] != nil {
+			t.Fatalf("unexpected ranking %v", rows)
+		}
+		if cur := request("GET", "", ""); cur["call"] != nil || cur["transmitting"] != false || cur["state"] != "SCANNING" {
+			t.Fatalf("preview changed the station %v", cur)
+		}
+	}
+	preview()
+	request("POST", "/stop", "")
+	request("POST", "/start", `{"mode":"scan"}`)
+	preview()
 }

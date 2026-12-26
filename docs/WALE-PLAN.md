@@ -680,7 +680,7 @@ longest AMD; ringing calls accepted at the end of the window in each waveform, r
 answered; a stand-alone message), `test_wale_rx` (21: a spoiled message PDU stepped over, in each
 waveform), `test_ale_handoff` (the tokens left out). Not yet on the air.
 
-## 17. Phase 5: link quality and the channel noise floor (plan)
+## 17. Phase 5: link quality and the channel noise floor (in progress)
 
 ITU-R's tutorial on adaptive HF (Handbook HDB-64, 2022) puts link quality analysis at the
 centre of an adaptive system: a memory of how well each station was heard on each channel, kept
@@ -700,50 +700,52 @@ channels as it can.
 - **4G:** the receiver measures every PDU's SNR in 3 kHz (`wale_rx`), and the confirm carries the
   SNR of the request (`wale_snr_field`). The daemon now records receive SNR for
   decoded message headers, requests, confirms and soundings with a known sender in PC-ALE's
-  station database. A decoded PDU counts as one successful word. In scan mode the caller
-  uses the same station ranking as 2G and keeps that order through retries. Equal scores
-  retain scan order starting on the current channel. Listen mode stays on the dial.
+  station database. A decoded PDU counts as one successful word. Termination alone
+  cannot identify the sender. The 4G caller freezes its order through retries.
+  Listen mode stays on the dial.
   The current call and its history expose the waveform, outgoing attempt number
   and both setup SNRs when available under `call.wale`. The peer's measurement
   comes from a matching confirm. It stays separate from the local receive history.
-  The two-direction scoring, failure penalties and age policy below remain planned.
+  The read-only WebSocket command `ale.rank` previews the same selection routine.
+  The preview reserves nothing. Measurements or the scanning dial can change before a call.
 - **Noise:** the receivers see the noise on every channel they dwell on, and on a Hamlib radio
   radiod already reads the S-meter over CAT (`RIG_LEVEL_STRENGTH`, `s_meter_db`). Nothing records
   either per channel.
 
 ### 17.1 One link quality store for both generations
 
-The 4G side writes to PC-ALE's store instead of keeping a second one (one store, one file, one
-ranking). The key is the station's ALE address, which 4G already maps from its 16-bit number
-through `ale:wale_address_file`, so a station called in 2G one day and in 4G the next has a single
-history.
+Both generations key measurements by ALE address and frequency. WALE resolves the
+16-bit number through `ale:wale_address_file`. PC-ALE keeps its ordinary local
+measurements and 2G selector. The ALE worker keeps an additional 4G history for up
+to 10,000 station/frequency pairs. Each new sample gets half the weight in its
+direction. The first sample after expiry starts a fresh average.
 
-- **What is recorded, and when** (the time comes with each entry):
-  - **SNR here:** every 4G PDU this station decodes from another (a call, a confirm, a sounding, a
-    message, a terminate), against that station and the channel it came on;
-  - **SNR there:** the SNR field of every confirm we receive, which is how well the other station
-    heard our request (G.5.5.2).
-  - **Failures:** a call not answered on a channel also counts, with no SNR. A channel that never
-    answers drops down the order, though nothing was ever measured on it.
-- **The two directions are kept apart.** PC-ALE's entry has one SNR; it gains a second for the SNR
-  reported by the far end, which 2G's LQA reports would fill as well (a change to PC-ALE).
-- **The score of a channel for a station is the worse of the two directions,** each time-weighted:
-  a link that hears well one way only fails all the same. The handbook adds the two sides' scores
-  instead, but with SNR in dB the sum hides a direction that doesn't close.
-- **Age:** entries older than `ale:lqa_max_age_h` (default 24 hours, one full turn of propagation)
-  no longer rank. They stay in the file, as last seen.
+The local SNR, the peer SNR from a matching confirm (G.5.5.2) and the last
+unanswered attempt each have their own UTC timestamp. Each expires after
+`ale:lqa_max_age_h` (1–720 hours, default 24). A matching confirm clears the
+unanswered flag. A cancellation, busy channel or refusal to key does not set it.
+
+On link engine shutdown, radiod writes the counted PC-ALE v1 database and an
+optional length-tagged `WALE-LQA1` trailer to a temporary file, then renames
+it to `ale:lqa_file`. PC-ALE readers stop after the counted entries. Older
+writers discard the extension on their next save. A legacy file starts with
+no directional WALE history. Extending 2G reports with reverse SNR is future work.
 
 ### 17.2 Calling on the best channel first
 
-A 4G call orders its channels as a 2G call does, best score first, with three groups:
+The score is the lower of the two recent SNRs, or the only measured direction.
+The waveform threshold is −5 dB for Deep and +5 dB for Fast (Tables G-III and
+G-IV). The caller and `ale.rank` use the following order.
 
-1. channels known good for that station: a recent score at or above the waveform's 50 % point
-   (Tables G-III and G-IV; −5 dB for Deep WALE on a fading channel, +5 dB for Fast WALE);
-2. channels with no recent entry, in list order;
-3. channels known poor, then channels whose noise is high (§17.3), best first.
+1. **Good** channels meet the threshold, highest score first.
+2. **Unknown** channels have no recent WALE SNR. Recent PC-ALE composite
+   scores break ties here only. A composite score is never displayed as dB.
+3. **Weak** channels fall below the threshold, highest score first.
+4. **Unanswered** channels come last even with a strong earlier measurement.
 
-So a station with no history behaves exactly as today, and an untried channel isn't buried below
-one known not to work. A 2G call gets the same three groups, so the two generations choose alike.
+Ties keep the scan list order starting at the current channel. With no
+history, the station still tries every channel. Noise measurements, explicit
+LQA exchange and the REST report in the following sections remain planned.
 
 ### 17.3 The noise floor of each channel
 
@@ -795,3 +797,28 @@ occupancy").
 **Sources added:** ITU-R Handbook *A tutorial on frequency adaptive communication systems in the
 HF bands* (HDB-64, 2022), §1.2.1 and §2.1.2; Recommendations ITU-R F.1110 and F.1778; 141D
 G.4.1.5, G.4.2.1, G.4.2.3, G.5.4.1, G.5.5.2 and G.5.5.10.
+
+## 18. Upstream review, 26 December 2026
+
+The daemon pins [Rhizomatica/PC-ALE at 0d66d44d](https://github.com/Rhizomatica/PC-ALE/commit/0d66d44dad76ef913e1fabffc404da0af393771a).
+Its history includes [upstream main at 8061faf3](https://github.com/Alex-Pennington/PC-ALE/commit/8061faf3)
+and the [damaged address fix](https://github.com/Rhizomatica/PC-ALE/pull/5).
+[Upstream PR 6](https://github.com/Alex-Pennington/PC-ALE/pull/6) carries the
+on-air fixes back upstream. There is no missing upstream main commit to import.
+
+The [PC-ALE 2 feature audit](https://github.com/Alex-Pennington/pc-ale-2/blob/main/docs/pcale-feature-audit.md)
+and [mARScom index](https://github.com/Alex-Pennington/mARScom) are the places
+to follow the successor projects. Their terminal, station and DSP changes
+belong to different components from the C++ PC-ALE library radiod embeds.
+
+| Change | Relevance to radiod |
+| --- | --- |
+| [PC-ALE 2 #11](https://github.com/Alex-Pennington/pc-ale-2/pull/11) | Collective calls, active LQA polling, best channel, scan hold and tuner controls. Keep the read-only preview separate from any poll that transmits. |
+| [mARScom-link #10](https://github.com/Alex-Pennington/mARScom-link/pull/10) | Parallel evaluation of the eight 2G Goertzel tones. A candidate for a CPU and decode comparison against our 2G receiver. |
+| [mARScom-modem #86](https://github.com/Alex-Pennington/mARScom-modem/pull/86) | Interference measurements for STANAG 4415. The results describe a different waveform. |
+| [mARScom-station #109](https://github.com/Alex-Pennington/mARScom-station/pull/109) and [suite #56](https://github.com/Alex-Pennington/mARScom/pull/56) | Station test sequencing and release pins. Our browser test runs on Hamlib dummy with null audio. |
+| [mARScom-web #34](https://github.com/Alex-Pennington/mARScom-web/pull/34) | NET screen action keys and visibility tests. The demo checks role and state before enabling station actions. |
+
+Keep the current submodule revision. Compare any proposed 2G decoder changes
+on the same recordings for false detections, sensitivity and CPU time before
+changing the station receiver.

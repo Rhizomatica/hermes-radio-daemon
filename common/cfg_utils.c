@@ -844,6 +844,8 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     snprintf(radio_h->ale_channel_file, sizeof(radio_h->ale_channel_file), "%s", s);
     s = iniparser_getstring(ini, "ale:lqa_file", ALE_LQA_FILE_DEFAULT);
     snprintf(radio_h->ale_lqa_file, sizeof(radio_h->ale_lqa_file), "%s", s);
+    i = iniparser_getint(ini, "ale:lqa_max_age_h", WALE_MAX_AGE_DEFAULT_H);
+    radio_h->ale_lqa_max_age_h = i > 0 && i <= WALE_MAX_AGE_LIMIT_H ? i : WALE_MAX_AGE_DEFAULT_H;
     i = iniparser_getint(ini, "ale:scan_dwell_ms", ALE_SCAN_DWELL_MS_DEFAULT);
     radio_h->ale_scan_dwell_ms = (uint32_t) (i >= ALE_SCAN_DWELL_MS_MIN && i <= ALE_SCAN_DWELL_MS_MAX
                                              ? i : ALE_SCAN_DWELL_MS_DEFAULT);

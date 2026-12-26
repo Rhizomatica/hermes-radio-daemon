@@ -244,6 +244,7 @@ func Register(rt *api.Router) {
 	rt.Op("terminateAle", h.rest(guarded(h.r.AleTerminate)))
 	rt.Op("soundAle", h.rest(h.sound))
 
+	rt.Command("ale.rank", spec.RoleReadonly, h.rank)
 	rt.Command("ale.start", spec.RoleOperator, h.cmd(h.start))
 	rt.Command("ale.stop", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleStop() }))
 	rt.Command("ale.call", spec.RoleOperator, h.cmd(h.call))
@@ -293,6 +294,70 @@ func guarded(action func(uint64) error) func(jsontext.Value) error {
 		}
 		return fieldError{"call_id", "expected the current call ID"}
 	}
+}
+
+// rank asks the worker for a snapshot without reserving the radio. An
+// unmapped address still gets the local channel list for operator setup.
+func (h handlers) rank(_ context.Context, _ *api.Conn, args jsontext.Value) (any, *api.CmdError) {
+	var a struct {
+		To       string  `json:"to"`
+		Waveform *string `json:"waveform"`
+	}
+	if err := api.DecodeArgs(args, &a); err != nil {
+		return nil, err
+	}
+	if a.To == "" {
+		return nil, api.Errf(api.CodeMissingArg, "to")
+	}
+	if !addressRe.MatchString(a.To) {
+		return nil, api.Errf(api.CodeOutOfRange, "invalid ALE address")
+	}
+	wf, err := h.waveformOf(a.Waveform, "4g")
+	if err != nil {
+		return nil, api.Errf(api.CodeOutOfRange, "%v", err)
+	}
+	plan, err := h.r.AleRank(a.To, wf)
+	if errors.Is(err, rad.ErrNotSupported) {
+		return nil, api.Errf(api.CodeNotSupported, "start ALE listen or scan to preview channels")
+	}
+	if errors.Is(err, rad.ErrBusy) {
+		return nil, api.Errf(api.CodeBusy, "ALE worker busy")
+	}
+	if err != nil {
+		return nil, api.Errf(api.CodeInternal, "%v", err)
+	}
+	type channel struct {
+		Hz       uint32     `json:"frequency_hz"`
+		Sideband string     `json:"sideband"`
+		Quality  string     `json:"quality"`
+		RX       *float32   `json:"rx_snr_db"`
+		Peer     *float32   `json:"peer_snr_db"`
+		RXAt     *time.Time `json:"rx_at"`
+		PeerAt   *time.Time `json:"peer_at"`
+		Missed   *time.Time `json:"unanswered_at"`
+	}
+	stamp := func(ms int64) *time.Time {
+		if ms == 0 {
+			return nil
+		}
+		t := time.UnixMilli(ms).UTC()
+		return &t
+	}
+	rows := make([]channel, 0, len(plan.Channels))
+	for _, q := range plan.Channels {
+		r := channel{Hz: q.Hz, Sideband: "LSB", Quality: q.Quality, RXAt: stamp(q.RXMs), PeerAt: stamp(q.PeerMs), Missed: stamp(q.MissedMs)}
+		if q.USB {
+			r.Sideband = "USB"
+		}
+		if q.RXMs != 0 {
+			r.RX = &q.RXDB
+		}
+		if q.PeerMs != 0 {
+			r.Peer = &q.PeerDB
+		}
+		rows = append(rows, r)
+	}
+	return map[string]any{"to": a.To, "mapped": plan.Mapped, "waveform": plan.Waveform, "channels": rows}, nil
 }
 
 func (h handlers) start(args jsontext.Value) error {

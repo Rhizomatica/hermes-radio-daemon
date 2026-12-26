@@ -102,8 +102,7 @@ _Static_assert(ALE_WALE_DEEP == WALE_WAVEFORM_DEEP && ALE_WALE_FAST == WALE_WAVE
  * probe for 16 channels at the default dwell (784 ms x 18 = 14.1 s) and a
  * Deep request after it. */
 #define WALE_CAPTURED_MS          16000
-/* Channels a 4G call goes round (ale:channel_file); more are ignored. */
-#define WALE_CHANNELS_MAX         64
+/* Channel file syntax. WALE_CHANNELS_MAX bounds the list in wale_plan. */
 #define CHANNEL_LINE_MAX          256
 #define CHANNEL_MODE_CHARS        7         /* "USB", "LSB" */
 #define CHANNEL_MODE_FMT          "7"
@@ -204,7 +203,7 @@ static struct
     uint8_t  traffic;
     int      waveform;              /* WALE_WAVEFORM_* */
     uint32_t capture_ms;
-    unsigned order[WALE_CHANNELS_MAX]; /* frozen for the whole call */
+    wale_plan plan; /* frozen for the whole call */
     unsigned attempt, left;
     char     text[ALE_AMD_MAX + 1]; /* the AMD sent with it, its hand-off tokens left out */
 } s_wcall;
@@ -695,6 +694,7 @@ static int take_radio(uint8_t mode)
     snprintf(cfg.self, sizeof(cfg.self), "%s", s_radio->ale_self);
     cfg.channel_file = s_radio->ale_channel_file;
     cfg.lqa_file = s_radio->ale_lqa_file;
+    cfg.lqa_max_age_h = s_radio->ale_lqa_max_age_h;
     cfg.scan_dwell_ms = s_radio->ale_scan_dwell_ms;
     cfg.manual_accept = !s_radio->ale_auto_respond;
     cfg.accept_timeout_ms = s_radio->ale_accept_timeout_s * MS_PER_S;
@@ -1066,7 +1066,7 @@ static void report_wale_pdu(const wale_rx_event *ev)
         wname(h.recipient, to, sizeof(to));
         snprintf(r.peer, sizeof(r.peer), "%s", from);
         if (h.sender != s_wself)
-            ale_engine_record_rx(s_engine, from, r.hz, ev->snr_db);
+            ale_engine_record_rx(s_engine, from, r.hz, ev->snr_db, wall_ms());
         snprintf(r.text, sizeof(r.text), "Msg_Hdr to %s (%s, %.0f dB)", to, waveform_name(ev->waveform), ev->snr_db);
         push_event(&r);
         HLOGI(LOG_C, "4G from %s: %s", r.peer, r.text);
@@ -1090,7 +1090,7 @@ static void report_wale_pdu(const wale_rx_event *ev)
     /* A termination does not identify which end transmitted. Never
      * attribute it to the caller, or fold a peer's SNR into local RX. */
     if (l.type != WALE_LSU_TERM && (l.type == WALE_LSU_CONF ? l.called : l.caller) != s_wself)
-        ale_engine_record_rx(s_engine, r.peer, r.hz, ev->snr_db);
+        ale_engine_record_rx(s_engine, r.peer, r.hz, ev->snr_db, wall_ms());
     switch (l.type)
     {
     case WALE_LSU_REQ:
@@ -1345,6 +1345,10 @@ static void on_wale_event(const wale_event *ev, void *user)
         r.kind = ALE_EV_LINKED;
         snprintf(r.text, sizeof(r.text), "%s WALE, %s", waveform_name(ev->waveform), traffic_name(ev->traffic));
         push_event(&r);
+        /* Only the link layer knows whether a confirm matches our
+         * outstanding request. Overheard confirms are RX evidence only. */
+        if (ev->we_called && ev->peer_snr_valid)
+            ale_engine_record_confirm(s_engine, peer, r.hz, ev->peer_snr_db, wall_ms());
         if (ev->peer_snr_valid)
             HLOGI(LOG_C, "4G linked with %s (%s WALE, %s; it heard us at %d dB)", peer,
                   waveform_name(ev->waveform), traffic_name(ev->traffic), ev->peer_snr_db);
@@ -1383,6 +1387,8 @@ static void on_wale_event(const wale_event *ev, void *user)
             take_back();
         if (ev->we_called && s_wcall.active)
         {
+            if (ev->end == WALE_END_NO_RESPONSE)
+                ale_engine_record_miss(s_engine, peer, r.hz, wall_ms());
             bool again = s_wcall.left > 0 && (ev->end == WALE_END_NO_RESPONSE || ev->end == WALE_END_BUSY);
             if (again)
                 s_wcall.retry = true;           /* wale_follow */
@@ -1558,11 +1564,11 @@ static void wale_follow(void)
     {
         s_wcall.retry = false;
         s_wcall.left--;
-        const unsigned idx = s_wcall.order[++s_wcall.attempt];
-        uint32_t hz = s_wchan[idx].hz;
+        const wale_quality *ch = &s_wcall.plan.channels[++s_wcall.attempt];
+        uint32_t hz = ch->hz;
         char to[ALE_ADDRESS_MAX + 1];
         wname(s_wcall.to, to, sizeof(to));
-        if (ale_engine_tune(s_engine, hz, s_wchan[idx].mode)
+        if (ale_engine_tune(s_engine, hz, ch->usb ? ALE_MODE_USB : ALE_MODE_LSB)
             && wale_link_call(s_wale, s_wcall.to, s_wcall.traffic, s_wcall.text, s_wcall.waveform,
                               s_wcall.capture_ms, now))
         {
@@ -1592,6 +1598,37 @@ static int waveform_of(int waveform)
     return waveform == ALE_WALE_CONFIGURED ? s_radio->ale_wale_waveform : waveform;
 }
 
+/* Preview and call setup use the same policy. This runs on the ALE
+ * worker and never holds the scanner, changes the dial or keys PTT. */
+static void plan_4g(const char *to, int wf, wale_plan *plan)
+{
+    uint16_t addr;
+    *plan = (wale_plan) { .fast = wf == WALE_WAVEFORM_FAST,
+                          .mapped = s_wale && wale_addr_of(&s_wtab, to, &addr) && addr != s_wself };
+    const uint32_t hz = channel_hz();
+    if (s_mode == ALE_START_SCAN && s_wchan_n)
+    {
+        unsigned first = 0;
+        for (unsigned i = 0; i < s_wchan_n; i++)
+            if (s_wchan[i].hz == hz)
+                first = i;
+        plan->count = s_wchan_n;
+        for (unsigned i = 0; i < s_wchan_n; i++)
+        {
+            unsigned idx = (first + i) % s_wchan_n;
+            plan->channels[i].hz = s_wchan[idx].hz;
+            plan->channels[i].usb = s_wchan[idx].mode == ALE_MODE_USB;
+        }
+    }
+    else
+    {
+        plan->count = 1;
+        plan->channels[0].hz = hz;
+        plan->channels[0].usb = s_radio->profiles[s_radio->profile_active_idx].mode != MODE_LSB;
+    }
+    ale_engine_rank(s_engine, to, plan, wall_ms());
+}
+
 /* Our 4G call to `to`, asking for what amd's tokens ask (data, voice) in
  * its traffic type, the rest of amd as its text message, in waveform
  * (ALE_WALE_*). Scan mode uses the shared ranking, starting with the
@@ -1613,30 +1650,18 @@ static int call_4g(const char *to, const char *amd, int waveform)
     if (s_link_up || s_wcall.active || s_wtx.on || (st != WALE_IDLE && st != WALE_CAPTURED)
         || !ale_engine_hold(s_engine, true))
         return ALE_LINK_EBUSY;
-    uint32_t hz = channel_hz();
-    if (s_mode == ALE_START_SCAN && s_wchan_n)
-    {
-        uint32_t freqs[WALE_CHANNELS_MAX];
-        unsigned first = 0;
-        for (unsigned i = 0; i < s_wchan_n; i++)
-        {
-            freqs[i] = s_wchan[i].hz;
-            if (freqs[i] == hz)
-                first = i;
-        }
-        for (unsigned i = 0; i < s_wchan_n; i++)
-            s_wcall.order[i] = (first + i) % s_wchan_n;
-        ale_engine_rank(s_engine, to, freqs, s_wcall.order, s_wchan_n);
-        const unsigned best = s_wcall.order[0];
-        if (freqs[best] != hz && !ale_engine_tune(s_engine, freqs[best], s_wchan[best].mode))
-            return ALE_LINK_EBUSY;
-        hz = freqs[best];
-    }
+    const int wf = waveform_of(waveform);
+    plan_4g(to, wf, &s_wcall.plan);
+    const wale_quality *best = &s_wcall.plan.channels[0];
+    const uint32_t hz = best->hz;
+    uint8_t mode = best->usb ? ALE_MODE_USB : ALE_MODE_LSB;
+    if (s_mode == ALE_START_SCAN && (hz != channel_hz() ||
+        mode != s_radio->profiles[s_radio->profile_active_idx].mode) && !ale_engine_tune(s_engine, hz, mode))
+        return ALE_LINK_EBUSY;
     const uint8_t traffic = traffic_of_amd(amd);
     const uint32_t capture = wale_capture_ms();
     char text[ALE_AMD_MAX + 1];
     ale_amd_without_handoff(amd, text, sizeof(text));
-    const int wf = waveform_of(waveform);
     if (!wale_link_call(s_wale, addr, traffic, text, wf, capture, mono_ms64()))
         return ALE_LINK_EBUSY;
     snprintf(s_wcall.text, sizeof(s_wcall.text), "%s", text);
@@ -1647,7 +1672,7 @@ static int call_4g(const char *to, const char *amd, int waveform)
     s_wcall.waveform = wf;
     s_wcall.capture_ms = capture;
     s_wcall.attempt = 0;
-    s_wcall.left = s_mode == ALE_START_SCAN && s_wchan_n ? s_wchan_n - 1 : 0;
+    s_wcall.left = s_wcall.plan.count - 1;
     s_call.wale_attempt = 1;
     s_call.wale_channels = s_wcall.left + 1;
     s_call.wale_fast = wf == WALE_WAVEFORM_FAST;
@@ -1673,7 +1698,7 @@ static int sound_4g(bool twas, int waveform)
 
 /* ── the operator's actions: a mailbox to the worker ── */
 
-enum { CMD_NONE, CMD_MODE, CMD_CALL, CMD_ACCEPT, CMD_REJECT, CMD_TERMINATE, CMD_SOUND };
+enum { CMD_NONE, CMD_MODE, CMD_CALL, CMD_ACCEPT, CMD_REJECT, CMD_TERMINATE, CMD_SOUND, CMD_RANK };
 
 static pthread_mutex_t s_post_mutex = PTHREAD_MUTEX_INITIALIZER;   /* one caller at a time */
 static pthread_mutex_t s_cmd_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -1681,6 +1706,7 @@ static pthread_cond_t  s_cmd_cond = PTHREAD_COND_INITIALIZER;
 static struct
 {
     uint64_t expected, call_id;
+    wale_plan preview;
     int     op;
     uint8_t mode;                       /* CMD_MODE: ALE_START_*; CMD_SOUND: 1 for TWAS */
     uint8_t gen;                        /* CMD_CALL, CMD_SOUND: ALE_GENERATION_* */
@@ -1718,6 +1744,11 @@ static int run_command(void)
     }
     if (!ale_engine_link_running(s_engine))
         return ALE_LINK_ENOTRUNNING;
+    if (s_cmd.op == CMD_RANK)
+    {
+        plan_4g(s_cmd.to, waveform_of(s_cmd.waveform), &s_cmd.preview);
+        return ALE_LINK_OK;
+    }
     if (s_cmd.op == CMD_CALL && ale_amd_voice(s_cmd.amd) == ALE_AMD_VOICE_RADE &&
         s_radio->digital_voice_codec != DV_CODEC_RADEV2)
         return ALE_LINK_EINVAL;
@@ -1812,7 +1843,7 @@ static void serve_command(void)
 }
 
 static int post(int op, uint8_t mode, uint8_t gen, int waveform, const char *to, const char *amd,
-                uint64_t expected, uint64_t *id)
+                uint64_t expected, uint64_t *id, wale_plan *preview)
 {
     if (!s_started)
         return ALE_LINK_ENOTRUNNING;
@@ -1835,6 +1866,8 @@ static int post(int op, uint8_t mode, uint8_t gen, int waveform, const char *to,
     int result = s_cmd.done ? s_cmd.result : ALE_LINK_ETIMEOUT;
     if (id && result == ALE_LINK_OK)
         *id = s_cmd.call_id;
+    if (preview && result == ALE_LINK_OK)
+        *preview = s_cmd.preview;
     s_cmd.op = CMD_NONE;
     pthread_mutex_unlock(&s_cmd_mutex);
     pthread_mutex_unlock(&s_post_mutex);
@@ -1845,7 +1878,7 @@ int ale_link_set_mode(uint8_t mode)
 {
     if (mode > ALE_START_SCAN)
         return ALE_LINK_EINVAL;
-    return post(CMD_MODE, mode, 0, ALE_WALE_CONFIGURED, NULL, NULL, 0, NULL);
+    return post(CMD_MODE, mode, 0, ALE_WALE_CONFIGURED, NULL, NULL, 0, NULL, NULL);
 }
 
 static bool generation_valid(uint8_t gen)
@@ -1870,18 +1903,25 @@ int ale_link_call(const char *to, const char *amd, uint8_t generation, int wavef
     if ((generation != ALE_GENERATION_AUTO && !generation_valid(generation)) || !waveform_valid(generation, waveform) || !ale_address_valid(to)
         || (amd && !ale_amd_valid(amd)))
         return ALE_LINK_EINVAL;
-    return post(CMD_CALL, 0, generation, waveform, to, amd, 0, id);
+    return post(CMD_CALL, 0, generation, waveform, to, amd, 0, id, NULL);
 }
 
-int ale_link_accept(uint64_t expected)    { return post(CMD_ACCEPT, 0, 0, ALE_WALE_CONFIGURED, NULL, NULL, expected, NULL); }
-int ale_link_reject(uint64_t expected)    { return post(CMD_REJECT, 0, 0, ALE_WALE_CONFIGURED, NULL, NULL, expected, NULL); }
-int ale_link_terminate(uint64_t expected) { return post(CMD_TERMINATE, 0, 0, ALE_WALE_CONFIGURED, NULL, NULL, expected, NULL); }
+int ale_link_accept(uint64_t expected)    { return post(CMD_ACCEPT, 0, 0, ALE_WALE_CONFIGURED, NULL, NULL, expected, NULL, NULL); }
+int ale_link_reject(uint64_t expected)    { return post(CMD_REJECT, 0, 0, ALE_WALE_CONFIGURED, NULL, NULL, expected, NULL, NULL); }
+int ale_link_terminate(uint64_t expected) { return post(CMD_TERMINATE, 0, 0, ALE_WALE_CONFIGURED, NULL, NULL, expected, NULL, NULL); }
+
+int ale_link_rank(const char *to, int waveform, wale_plan *out)
+{
+    if (!out || !ale_address_valid(to) || !waveform_valid(ALE_GENERATION_4G, waveform))
+        return ALE_LINK_EINVAL;
+    return post(CMD_RANK, 0, ALE_GENERATION_4G, waveform, to, NULL, 0, NULL, out);
+}
 
 int ale_link_sound(bool twas, uint8_t generation, int waveform)
 {
     if (!generation_valid(generation) || !waveform_valid(generation, waveform))
         return ALE_LINK_EINVAL;
-    return post(CMD_SOUND, twas, generation, waveform, NULL, NULL, 0, NULL);
+    return post(CMD_SOUND, twas, generation, waveform, NULL, NULL, 0, NULL, NULL);
 }
 
 /* ── RX audio and the worker ── */

@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../radio/station_call.h"
+#include "../radio/wale_rank.h"
 
 /* Results of the setters. */
 #define RADIOD_API_OK        0
@@ -600,6 +601,7 @@ bool radiod_api_ale_wale_mapped(const char *peer);
 size_t radiod_api_ale_history(station_call *out, size_t max);
 int radiod_api_ale_reject(uint64_t expected);
 int radiod_api_ale_terminate(uint64_t expected);
+int radiod_api_ale_rank(const char *to, const char *waveform, wale_plan *out);
 int radiod_api_ale_sound(bool twas, const char *generation, const char *waveform);   /* TWAS: "here, not taking calls" */
 
 /* ── station ── */

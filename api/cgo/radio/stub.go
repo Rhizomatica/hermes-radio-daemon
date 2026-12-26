@@ -553,6 +553,19 @@ func aleArgsValid(generation, waveform string) bool {
 func (s *Stub) AleWaleMapped(string) bool { return false }
 func (s *Stub) AleHistory() []AleSession  { return nil }
 
+func (s *Stub) AleRank(peer, waveform string) (WalePlan, error) {
+	st := s.AleState()
+	if !st.Running || st.Mode == "monitor" {
+		return WalePlan{}, ErrNotSupported
+	}
+	if waveform == "" {
+		waveform = "deep"
+	}
+	return WalePlan{Mapped: s.AleWaleMapped(peer), Waveform: waveform, Channels: []WaleChannel{
+		{Hz: st.FrequencyHz, USB: st.USB, Quality: "unknown"},
+	}}, nil
+}
+
 func (s *Stub) AleCall(to, amd, generation, waveform string) (uint64, error) {
 	if !aleArgsValid(generation, waveform) && generation != "auto" {
 		return 0, ErrInvalid

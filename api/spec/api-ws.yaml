@@ -624,6 +624,7 @@ components:
         - rtc.offer
         - rtc.close
         - modem.chat.send
+        - ale.rank
         - ale.start
         - ale.stop
         - ale.call
@@ -651,6 +652,7 @@ components:
             - $ref: "#/components/schemas/RecordingArgs"
             - $ref: "#/components/schemas/RtcOfferArgs"
             - $ref: "#/components/schemas/ChatSendArgs"
+            - $ref: "#/components/schemas/AleRankArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleStartArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleCallArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleActionArgs"
@@ -662,6 +664,21 @@ components:
                 reply is `RigControls`), and `ale.stop`, `ale.accept`, `ale.reject`,
                 `ale.terminate` (operator, the last three also take `AleActionArgs`, replying with
                 ALE's state). `ale.sound` takes this too, or `AleSoundArgs`.
+    AleRankArgs:
+      type: object
+      title: ale.rank (readonly)
+      description: |
+        Preview a 4G call while listening or scanning. No tuning or transmission.
+        Returns `to`, `mapped`, `waveform` and `channels` in call order. Each channel
+        includes `frequency_hz`, `sideband`, `quality` (good, unknown, weak or unanswered),
+        `rx_snr_db` and `peer_snr_db` in 3 kHz, with UTC timestamps `rx_at`, `peer_at`
+        and `unanswered_at`. Missing or expired measurements and dates are null.
+        An unmapped peer cannot be called in 4G. Listen returns only the dial.
+      additionalProperties: false
+      required: [to]
+      properties:
+        to: {type: string, pattern: '^[A-Z0-9@?]{1,15}$'}
+        waveform: {type: string, enum: [deep, fast]}
     RadioSetArgs:
       type: object
       title: radio.set (operator)

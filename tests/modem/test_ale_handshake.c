@@ -99,6 +99,7 @@ static void st_event(const ale_link_event *ev, void *user)
 /* A channel list both stations scan (config/ale-channels.ale's three). */
 #define CHANNEL_LIST "7050000 USB a\n7060000 USB b\n7070000 USB c\n"
 static char channel_file[64];
+static const char *history_file;
 /* As stations scan (radio.h ALE_SCAN_DWELL_MS_DEFAULT): two word periods. */
 #define SCAN_DWELL_MS 784
 
@@ -121,6 +122,7 @@ static void start_on(station *s, const char *name, bool manual_accept, const cha
     strcpy(cfg.self, name);
     cfg.manual_accept = manual_accept;
     cfg.channel_file = channels;
+    cfg.lqa_file = history_file;
     if (channels)
         cfg.scan_dwell_ms = SCAN_DWELL_MS;
     cfg.accept_timeout_ms = 20000;
@@ -223,24 +225,93 @@ void setUp(void)
 }
 void tearDown(void)
 {
+    history_file = NULL;
     ale_engine_destroy(sam.e);
     ale_engine_destroy(bob.e);
     sam.e = bob.e = NULL;
 }
 
+static wale_plan plan_for(const char *peer, bool fast, int64_t now)
+{
+    wale_plan plan = { .count = 4, .fast = fast, .channels = {
+        { .hz = 9100000 }, { .hz = 11100000 }, { .hz = 5100000 }, { .hz = 7100000, .usb = true }
+    }};
+    ale_engine_rank(sam.e, peer, &plan, now);
+    return plan;
+}
+
 static void test_wale_uses_peer_lqa_without_reordering_ties(void)
 {
     start(&sam, "SAM", false);
-    const uint32_t hz[] = { 5100000, 7100000, 9100000, 11100000 };
-    unsigned order[] = { 2, 3, 0, 1 };
-    const unsigned original[] = { 2, 3, 0, 1 };
-    ale_engine_record_rx(sam.e, "BOB", hz[0], 5.0f);
-    ale_engine_record_rx(sam.e, "BOB", hz[1], 20.0f);
-    ale_engine_rank(sam.e, "ALICE", hz, order, 4);
-    TEST_ASSERT_EQUAL_UINT_ARRAY(original, order, 4);
-    ale_engine_rank(sam.e, "BOB", hz, order, 4);
-    const unsigned ranked[] = { 1, 0, 2, 3 };
-    TEST_ASSERT_EQUAL_UINT_ARRAY(ranked, order, 4);
+    const int64_t t = 1800000000000LL;
+    ale_engine_record_rx(sam.e, "BOB", 5100000, 5, t);
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 20, t);
+    wale_plan p = plan_for("ALICE", true, t);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[0].hz);
+    p = plan_for("BOB", true, t);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[0].hz);
+    TEST_ASSERT_TRUE(p.channels[0].usb);
+    TEST_ASSERT_EQUAL_UINT(5100000, p.channels[1].hz);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[2].hz);
+    TEST_ASSERT_EQUAL_UINT(11100000, p.channels[3].hz);
+
+    ale_engine_record_confirm(sam.e, "BOB", 7100000, -5, t);
+    p = plan_for("BOB", true, t);
+    TEST_ASSERT_EQUAL_UINT(5100000, p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_UNKNOWN, p.channels[1].quality);
+    TEST_ASSERT_EQUAL_UINT(WALE_WEAK, p.channels[3].quality);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[3].hz);
+    TEST_ASSERT_EQUAL_FLOAT(20, p.channels[3].rx_db);
+    TEST_ASSERT_EQUAL_FLOAT(-5, p.channels[3].peer_db);
+    p = plan_for("BOB", false, t);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[1].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_GOOD, p.channels[1].quality);
+    ale_engine_record_miss(sam.e, "BOB", 9100000, t);
+    p = plan_for("BOB", false, t);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[3].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[3].quality);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[3].rx_ms);
+    ale_engine_record_confirm(sam.e, "BOB", 9100000, 0, t+1);
+    p = plan_for("BOB", false, t+1);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[1].hz);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[1].missed_ms);
+}
+
+static void test_wale_age_and_restart(void)
+{
+    char path[] = "/tmp/wale-lqa-XXXXXX";
+    int fd = mkstemp(path);
+    TEST_ASSERT_TRUE(fd >= 0);
+    close(fd);
+    unlink(path);
+    history_file = path;
+    start(&sam, "SAM", false);
+    const int64_t t = 1800000000000LL, day = 86400000;
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 10, t);
+    ale_engine_record_confirm(sam.e, "BOB", 7100000, -8, t);
+    ale_engine_record_miss(sam.e, "BOB", 5100000, t);
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 20, t + 1000);
+    ale_engine_link_stop(sam.e);
+    ale_engine_destroy(sam.e);
+    start(&sam, "SAM", false);
+    unlink(path);
+    wale_plan p = plan_for("BOB", false, t + 1000);
+    TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[3].quality);
+    TEST_ASSERT_EQUAL_UINT(WALE_WEAK, p.channels[2].quality);
+    TEST_ASSERT_EQUAL_FLOAT(15, p.channels[2].rx_db);
+    TEST_ASSERT_EQUAL_FLOAT(-8, p.channels[2].peer_db);
+    p = plan_for("BOB", false, t + day);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[0].peer_ms);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[3].missed_ms);
+    p = plan_for("BOB", false, t + day + 1000);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[3].rx_ms);
+    p = plan_for("BOB", false, t + (1LL << 32) + 1001);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[0].hz);
+    ale_engine_record_rx(sam.e, "BOB", 7100000, -9, t + day + 1001);
+    p = plan_for("BOB", false, t + day + 1001);
+    TEST_ASSERT_EQUAL_FLOAT(-9, p.channels[3].rx_db);
 }
 
 static void test_call_links_and_terminates(void)
@@ -549,6 +620,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_bad_addresses_and_text_are_refused);
     RUN_TEST(test_wale_uses_peer_lqa_without_reordering_ties);
+    RUN_TEST(test_wale_age_and_restart);
     RUN_TEST(test_call_links_and_terminates);
     RUN_TEST(test_shared_prefix_link_and_terminate);
     RUN_TEST(test_no_empty_keyups);

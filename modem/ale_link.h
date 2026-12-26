@@ -79,6 +79,7 @@ void ale_link_stop(void);
 bool ale_link_running(void);
 
 /* The operator's actions, run on the worker; ALE_LINK_* */
+int ale_link_rank(const char *to, int waveform, wale_plan *out);
 int ale_link_set_mode(uint8_t mode);                  /* ALE_START_*; monitor releases the radio */
 /* A call (amd may be NULL or empty) and a sounding, in 2G or 4G
  * (ALE_GENERATION_*; 0: ale:generation).  A 4G call asks for the traffic

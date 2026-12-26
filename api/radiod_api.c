@@ -1306,6 +1306,18 @@ static int ale_waveform_of(const char *w, bool *ok)
 }
 #endif
 
+int radiod_api_ale_rank(const char *to, const char *waveform, wale_plan *out)
+{
+#ifdef HAVE_ALE
+    bool ok;
+    int w = ale_waveform_of(waveform, &ok);
+    return ok ? ale_rc(ale_link_rank(to, w, out)) : RADIOD_API_EINVAL;
+#else
+    (void) to; (void) waveform; (void) out;
+    return RADIOD_API_ENOTSUP;
+#endif
+}
+
 int radiod_api_ale_sound(bool twas, const char *generation, const char *waveform)
 {
 #ifdef HAVE_ALE

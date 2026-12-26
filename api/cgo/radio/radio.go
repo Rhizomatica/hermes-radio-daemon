@@ -293,6 +293,21 @@ const (
 	LogError  LogLevel = 4
 )
 
+// WalePlan is a read-only preview in call order, for one peer and waveform.
+type WalePlan struct {
+	Mapped   bool
+	Waveform string
+	Channels []WaleChannel
+}
+
+type WaleChannel struct {
+	Hz                     uint32
+	USB                    bool
+	Quality                string
+	RXDB, PeerDB           float32
+	RXMs, PeerMs, MissedMs int64
+}
+
 // AleSession follows one call across channels until it ends.
 type AleSession struct {
 	ID                                           uint64
@@ -424,6 +439,7 @@ type Radio interface {
 	// AleState is ALE's state; Running false without ALE.
 	AleState() AleState
 	AleHistory() []AleSession
+	AleRank(peer, waveform string) (WalePlan, error)
 	AleWaleMapped(peer string) bool
 	// AleEvents returns up to max events after seq `after`, oldest first,
 	// and the newest seq: ErrNotSupported without ALE.

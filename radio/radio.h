@@ -77,6 +77,7 @@
 #define ALE_VOICE_RADE    1
 #define ALE_PATH_MAX      256
 #define ALE_CHANNEL_FILE_DEFAULT "/etc/hermes/ale-channels.ale"
+#include "wale_rank.h"
 #define ALE_LQA_FILE_DEFAULT     "/var/lib/hermes/ale-lqa.dat"
 /* ale:scan_dwell_ms: time on each channel while scanning.  A scanning call
  * gives each channel two word periods (2 x 392 ms, PC-ALE's C x 2 x Trw), and
@@ -689,6 +690,7 @@ typedef struct {
     char     ale_self[16];
     char     ale_channel_file[ALE_PATH_MAX];
     char     ale_lqa_file[ALE_PATH_MAX];
+    unsigned ale_lqa_max_age_h;
     uint32_t ale_scan_dwell_ms;
     bool     ale_auto_respond;
     uint32_t ale_accept_timeout_s;

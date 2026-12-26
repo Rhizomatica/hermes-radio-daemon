@@ -359,6 +359,25 @@ func TestSessionGuardsAndReadiness(t *testing.T) {
 	}
 }
 
+func TestRank(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	if r := e.Cmd("ale.rank", `{"to":"SAM"}`); errCode(r) != "not_supported" {
+		t.Fatalf("monitor %v", r)
+	}
+	e.Cmd("ale.start", `{"mode":"listen"}`)
+	for _, invalid := range []string{`{}`, `{"to":"bad"}`, `{"to":"SAM","waveform":"unknown"}`, `{"to":"SAM","ptt":true}`} {
+		if r := e.Cmd("ale.rank", invalid); r["ok"] != false {
+			t.Fatalf("accepted %s", invalid)
+		}
+	}
+	r := e.Cmd("ale.rank", `{"to":"SAM","waveform":"deep"}`)
+	p, _ := r["data"].(map[string]any)
+	if p["to"] != "SAM" || p["mapped"] != false || p["waveform"] != "deep" || e.Radio.AleState().Call.ID != 0 {
+		t.Fatalf("preview %v", r)
+	}
+}
+
 func TestWaleSetup(t *testing.T) {
 	e := testapi.New(t)
 	st := rad.AleState{Running: true, Mode: "scan", State: "TERMINATING", Generation: "4g",

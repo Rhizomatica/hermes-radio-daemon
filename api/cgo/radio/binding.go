@@ -231,6 +231,31 @@ func (binding) AleSound(twas bool, generation, waveform string) error {
 	defer C.free(unsafe.Pointer(cw))
 	return codeErr(int(C.radiod_api_ale_sound(C.bool(twas), cg, cw)))
 }
+
+func (binding) AleRank(peer, waveform string) (WalePlan, error) {
+	ct := C.CString(peer)
+	defer C.free(unsafe.Pointer(ct))
+	cw := C.CString(waveform)
+	defer C.free(unsafe.Pointer(cw))
+	var p C.wale_plan
+	if err := codeErr(int(C.radiod_api_ale_rank(ct, cw, &p))); err != nil {
+		return WalePlan{}, err
+	}
+	out := WalePlan{Mapped: bool(p.mapped), Waveform: "deep"}
+	if bool(p.fast) {
+		out.Waveform = "fast"
+	}
+	labels := [...]string{C.WALE_GOOD: "good", C.WALE_UNKNOWN: "unknown", C.WALE_WEAK: "weak", C.WALE_MISSED: "unanswered"}
+	for _, q := range p.channels[:p.count] {
+		out.Channels = append(out.Channels, WaleChannel{
+			Hz: uint32(q.hz), USB: bool(q.usb), Quality: labels[q.quality],
+			RXDB: float32(q.rx_db), PeerDB: float32(q.peer_db),
+			RXMs: int64(q.rx_ms), PeerMs: int64(q.peer_ms), MissedMs: int64(q.missed_ms),
+		})
+	}
+	return out, nil
+}
+
 func (binding) AleCall(to, amd, generation, waveform string) (uint64, error) {
 	ct := C.CString(to)
 	defer C.free(unsafe.Pointer(ct))

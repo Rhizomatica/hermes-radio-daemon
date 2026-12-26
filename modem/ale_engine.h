@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../radio/wale_rank.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -103,6 +104,7 @@ typedef struct
     char     self[ALE_ADDRESS_MAX + 1];
     const char *channel_file;     /* PC-ALE's: "rx_hz[:tx_hz] [mode] [label]" a line; NULL: none */
     const char *lqa_file;         /* NULL: LQA kept in memory only */
+    unsigned lqa_max_age_h;     /* zero uses WALE_MAX_AGE_DEFAULT_H */
     uint32_t scan_dwell_ms;
     bool     manual_accept;       /* a call waits for ale_engine_accept (else answered at once) */
     uint32_t accept_timeout_ms;   /* unanswered for this long: dropped, no reply sent */
@@ -160,10 +162,12 @@ int  ale_engine_link_start(ale_engine *e, const ale_link_config *cfg,
 void ale_engine_link_stop(ale_engine *e);
 bool ale_engine_link_running(const ale_engine *e);
 
-/* Share PC-ALE's per-station LQA with WALE. order[] contains indices
- * into hz[], in the preferred order when scores tie. */
-void ale_engine_record_rx(ale_engine *e, const char *peer, uint32_t hz, float snr_db);
-void ale_engine_rank(ale_engine *e, const char *peer, const uint32_t *hz, unsigned *order, size_t n);
+/* Shared LQA, UTC milliseconds. A confirm reports how the peer heard us.
+ * Rank in place, preserving the original scan order for equal scores. */
+void ale_engine_record_rx(ale_engine *e, const char *peer, uint32_t hz, float db, int64_t now);
+void ale_engine_record_confirm(ale_engine *e, const char *peer, uint32_t hz, float db, int64_t now);
+void ale_engine_record_miss(ale_engine *e, const char *peer, uint32_t hz, int64_t now);
+void ale_engine_rank(ale_engine *e, const char *peer, wale_plan *plan, int64_t now);
 
 /* Operator actions; each false when the state does not allow it. */
 bool ale_engine_listen(ale_engine *e);            /* idle on the current channel */
