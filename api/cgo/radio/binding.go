@@ -245,12 +245,14 @@ func (binding) AleRank(peer, waveform string) (WalePlan, error) {
 	if bool(p.fast) {
 		out.Waveform = "fast"
 	}
-	labels := [...]string{C.WALE_GOOD: "good", C.WALE_UNKNOWN: "unknown", C.WALE_WEAK: "weak", C.WALE_MISSED: "unanswered"}
+	labels := [...]string{C.WALE_GOOD: "good", C.WALE_UNKNOWN: "unknown", C.WALE_WEAK: "weak", C.WALE_MISSED: "unanswered", C.WALE_NOISY: "noisy"}
 	for _, q := range p.channels[:p.count] {
 		out.Channels = append(out.Channels, WaleChannel{
 			Hz: uint32(q.hz), USB: bool(q.usb), Quality: labels[q.quality],
 			RXDB: float32(q.rx_db), PeerDB: float32(q.peer_db),
 			RXMs: int64(q.rx_ms), PeerMs: int64(q.peer_ms), MissedMs: int64(q.missed_ms),
+			NoiseDB: float32(q.survey.noise_db), NoiseDBFS: bool(p.noise_dbfs), NoiseMS: int64(q.survey.noise_ms),
+			Dwells: uint8(q.survey.dwells), OccupancyPct: uint8(q.survey.occupancy_pct), ObservedMS: int64(q.survey.observed_ms),
 		})
 	}
 	return out, nil

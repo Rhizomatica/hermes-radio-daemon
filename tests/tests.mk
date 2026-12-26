@@ -66,7 +66,7 @@ TEST_BINS += tests/modem/test_bcast_link tests/modem/test_bcast_host tests/modem
 endif
 # The ALE receiver is PC-ALE's decoder: its test needs the submodule.
 ifeq ($(HAVE_ALE),1)
-TEST_BINS += tests/modem/test_ale_engine tests/modem/test_ale_handshake
+TEST_BINS += tests/modem/test_ale_engine tests/modem/test_ale_handshake tests/modem/test_ale_survey
 endif
 # Browser audio end to end, against a real libdatachannel peer: only where
 # radiod itself builds with WebRTC.
@@ -270,6 +270,9 @@ tests/dsp/test_stream_resampler: tests/dsp/test_stream_resampler.c dsp/stream_re
 
 tests/dsp/test_band_clock: tests/dsp/test_band_clock.c dsp/band_clock.c dsp/band_clock.h
 	$(CC) $(TEST_CFLAGS) -Idsp $< dsp/band_clock.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
+
+tests/modem/test_ale_survey: tests/modem/test_ale_survey.c modem/ale_survey.c modem/ale_survey.h radio/scan_meter.h radio/wale_rank.h
+	$(CC) $(TEST_CFLAGS) $< modem/ale_survey.c $(UNITY_SRC) -lfftw3 -lm -o $@
 
 tests/modem/test_ale_sounding: tests/modem/test_ale_sounding.c modem/ale_sounding.c modem/ale_sounding.h modem/ale_engine.h
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_sounding.c $(UNITY_SRC) -o $@

@@ -327,14 +327,20 @@ func (h handlers) rank(_ context.Context, _ *api.Conn, args jsontext.Value) (any
 		return nil, api.Errf(api.CodeInternal, "%v", err)
 	}
 	type channel struct {
-		Hz       uint32     `json:"frequency_hz"`
-		Sideband string     `json:"sideband"`
-		Quality  string     `json:"quality"`
-		RX       *float32   `json:"rx_snr_db"`
-		Peer     *float32   `json:"peer_snr_db"`
-		RXAt     *time.Time `json:"rx_at"`
-		PeerAt   *time.Time `json:"peer_at"`
-		Missed   *time.Time `json:"unanswered_at"`
+		Hz         uint32     `json:"frequency_hz"`
+		Sideband   string     `json:"sideband"`
+		Quality    string     `json:"quality"`
+		RX         *float32   `json:"rx_snr_db"`
+		Peer       *float32   `json:"peer_snr_db"`
+		RXAt       *time.Time `json:"rx_at"`
+		PeerAt     *time.Time `json:"peer_at"`
+		Missed     *time.Time `json:"unanswered_at"`
+		Noise      *float32   `json:"noise_db"`
+		NoiseUnit  *string    `json:"noise_unit"`
+		NoiseAt    *time.Time `json:"noise_at"`
+		ObservedAt *time.Time `json:"observed_at"`
+		Dwells     uint8      `json:"dwells"`
+		Occupancy  *uint8     `json:"occupancy_pct"`
 	}
 	stamp := func(ms int64) *time.Time {
 		if ms == 0 {
@@ -354,6 +360,17 @@ func (h handlers) rank(_ context.Context, _ *api.Conn, args jsontext.Value) (any
 		}
 		if q.PeerMs != 0 {
 			r.Peer = &q.PeerDB
+		}
+		if q.NoiseMS != 0 {
+			r.Noise, r.NoiseAt = &q.NoiseDB, stamp(q.NoiseMS)
+			unit := "dB_S9"
+			if q.NoiseDBFS {
+				unit = "dBFS"
+			}
+			r.NoiseUnit = &unit
+		}
+		if q.Dwells != 0 {
+			r.Dwells, r.Occupancy, r.ObservedAt = q.Dwells, &q.OccupancyPct, stamp(q.ObservedMS)
 		}
 		rows = append(rows, r)
 	}

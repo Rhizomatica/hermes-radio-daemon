@@ -306,6 +306,10 @@ type WaleChannel struct {
 	Quality                string
 	RXDB, PeerDB           float32
 	RXMs, PeerMs, MissedMs int64
+	NoiseDB                float32
+	NoiseMS, ObservedMS    int64
+	NoiseDBFS              bool
+	Dwells, OccupancyPct   uint8
 }
 
 // AleSession follows one call across channels until it ends.

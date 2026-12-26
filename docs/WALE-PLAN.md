@@ -708,9 +708,8 @@ channels as it can.
   comes from a matching confirm. It stays separate from the local receive history.
   The read-only WebSocket command `ale.rank` previews the same selection routine.
   The preview reserves nothing. Measurements or the scanning dial can change before a call.
-- **Noise:** the receivers see the noise on every channel they dwell on, and on a Hamlib radio
-  radiod already reads the S-meter over CAT (`RIG_LEVEL_STRENGTH`, `s_meter_db`). Nothing records
-  either per channel.
+- **Noise and occupancy** are local to the station. The scanner records them
+  separately from a peer's SNR and exposes both via `ale.rank`.
 
 ### 17.1 One link quality store for both generations
 
@@ -741,32 +740,41 @@ G-IV). The caller and `ale.rank` use the following order.
 2. **Unknown** channels have no recent WALE SNR. Recent PC-ALE composite
    scores break ties here only. A composite score is never displayed as dB.
 3. **Weak** channels fall below the threshold, highest score first.
-4. **Unanswered** channels come last even with a strong earlier measurement.
+4. **Noisy** channels exceed the local margin below. A strong older SNR
+   cannot move them ahead of quieter channels.
+5. **Unanswered** channels come last even with a strong earlier measurement.
 
 Ties keep the scan list order starting at the current channel. With no
-history, the station still tries every channel. Noise measurements, explicit
-LQA exchange and the REST report in the following sections remain planned.
+history, the station still tries every channel. Explicit LQA exchange and
+the REST report in §17.4 remain planned.
 
 ### 17.3 The noise floor of each channel
 
-While scanning, each dwell with nothing decoded measures the channel's noise floor, and how often
-something is heard that isn't for this station (G.4.2.1's channel record keeps both: "recent
-occupancy").
+The ALE worker tracks the last 16 receive dwells per scan entry in memory.
+The measurement starts after the receiver settles. Each retune ends the
+previous measurement. The meter uses a different epoch for each dwell so a
+CAT response arriving after a frequency change cannot update the new channel.
+A call, a transmission or an interrupted scan can invalidate a dwell.
 
-- **Where it is measured:**
-  - **on the sBitx,** on radiod's own receive chain ahead of its AGC (`dsp/sbitx_dsp.c`), in dB
-    relative to full scale;
-  - **on a Hamlib radio,** from the S-meter read over CAT at the end of the dwell. Its audio has
-    already been through the radio's AGC, which lifts a quiet channel's noise to the same audio
-    level as a noisy one's, so the audio can't measure it.
-  Both are relative to the station's own receiver. That suits comparing one station's channels,
-  which is all this uses them for.
-- **How it is used:** a channel whose floor is more than `ale:noise_margin_db` (default 10 dB) above
-  the median of the channel list moves to group 3 for calls. It isn't dropped: it stays in the
-  scan, since another station may still reach us there, and the list is never emptied. Noise
-  changes faster than propagation, so a floor older than `ale:noise_max_age_min` (default 30
-  minutes) no longer counts.
-- **Kept in memory only:** a floor from before a restart says little about the channel now.
+- **sBitx** supplies the last filtered SSB audio block before noise reduction
+  and AGC. RMS is relative to full scale (dBFS), accounting for the half
+  amplitude of the selected sideband. A full-scale sine gives −3.01 dBFS.
+- **Hamlib** supplies the last successful RX S-meter reading in the dwell
+  (`RIG_LEVEL_STRENGTH`, dB relative to S9). This uses the existing CAT poll.
+  There is no extra rig access in the scanner. A missing reading stays unknown.
+
+The floor is the median of the available dwell levels with no ALE decode.
+This includes persistent interference. Activity detected by energy, a 2G word
+or a WALE detection counts towards occupancy. Occupancy is the percentage
+of observed dwells with activity, rounded to the nearest percent. It can be
+available even without a meter. The time limit applies to each observation
+independently. `ale:noise_max_age_min` defaults to 30 minutes (1–1440).
+
+WALE compares each floor with the median of the measured channels on this
+receiver. A channel more than `ale:noise_margin_db` (default 10 dB, 0–120)
+above that median is tried late. Missing floors have no influence. No
+channel is removed. Occupancy is informational. Listen mode stays on the dial.
+The scanner discards this history when ALE relinquishes the radio.
 
 ### 17.4 Keeping it current, and seeing it
 

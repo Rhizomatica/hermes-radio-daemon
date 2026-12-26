@@ -25,6 +25,9 @@ async function run(browser) {
   await page.goto(pathToFileURL(file).href);
   assert(await page.evaluate(() => document.body.scrollWidth <= 390));
   assert.match(await page.innerText('tbody tr:nth-child(2)'), /Unknown/i);
+  await click('metrics button[value=survey]');
+  assert.match(await page.innerText('tbody tr:last-child'), /-58.*dBFS.*88%.*Noisy/is);
+  await click('metrics button[value=snr]');
   await page.selectOption('#wave', 'deep');
   assert.match(await page.innerText('tbody tr:nth-child(2)'), /Good/i);
   await page.selectOption('#service', 'voice/rade');

@@ -1534,7 +1534,9 @@ Open [ale-demo.html](gui_interface/web/ale-demo.html) locally to try the
 [interactive walkthrough](docs/ALE-USER-GUIDE.md#3-the-ale-page) with no radio.
 The installed page at `https://<station>:8080/ale-demo.html` starts in the same
 simulator. **Connect station** switches to `hermes.v1` for live operation.
-`ale.rank` gives read-only clients the current 4G channel order and both SNRs.
+`ale.rank` gives read-only clients the current 4G channel order, both SNRs,
+the local noise floor and recent channel occupancy. In Scan, select
+**Noise & use** to see how interference affects channel selection.
 To run the optional browser test, install Playwright for Node and its Chromium,
 then run `ALE_DEMO_BROWSER=1 make integration-test`. Set `CHROMIUM` to the path
 of a system Chromium executable to use that instead.

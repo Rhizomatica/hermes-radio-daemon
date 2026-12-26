@@ -206,7 +206,7 @@ func TestALECancel4GScan(t *testing.T) {
 	}
 	defer ws.Close()
 	readFrame(t, ws, 5*time.Second)
-	preview := func() {
+	preview := func() []any {
 		t.Helper()
 		reply := v1cmd(t, ws, "rank", `{"type":"cmd","id":"rank","cmd":"ale.rank","args":{"to":"XY2ZA","waveform":"fast"}}`)
 		plan, _ := reply["data"].(map[string]any)
@@ -222,9 +222,45 @@ func TestALECancel4GScan(t *testing.T) {
 		if cur := request("GET", "", ""); cur["call"] != nil || cur["transmitting"] != false || cur["state"] != "SCANNING" {
 			t.Fatalf("preview changed the station %v", cur)
 		}
+		return rows
 	}
 	preview()
 	request("POST", "/stop", "")
+	restart := time.Now().Truncate(time.Millisecond)
 	request("POST", "/start", `{"mode":"scan"}`)
-	preview()
+	// No persisted RF levels. The scanner gathers new observations even
+	// on Hamlib backends which do not supply a signal-strength reading.
+	var rows []any
+	if !eventually(6*time.Second, func() bool {
+		time.Sleep(150 * time.Millisecond)
+		rows = preview()
+		ready := true
+		for _, row := range rows {
+			q := row.(map[string]any)
+			for _, key := range []string{"observed_at", "noise_at"} {
+				if stamp, ok := q[key].(string); ok {
+					when, err := time.Parse(time.RFC3339Nano, stamp)
+					if err != nil || when.Before(restart) {
+						t.Fatalf("stale %s after restart %v", key, q)
+					}
+				}
+			}
+			if q["dwells"] == 0.0 {
+				if q["occupancy_pct"] != nil || q["noise_db"] != nil {
+					t.Fatalf("measurements without observations %v", q)
+				}
+				ready = false
+				continue
+			}
+			if q["observed_at"] == nil || q["occupancy_pct"] == nil {
+				t.Fatalf("missing occupancy metadata %v", q)
+			}
+			if q["noise_db"] != nil && (q["noise_unit"] != "dB_S9" || q["noise_at"] == nil) {
+				t.Fatalf("missing Hamlib meter metadata %v", q)
+			}
+		}
+		return ready
+	}) {
+		t.Fatalf("missing scan observations %v", rows)
+	}
 }

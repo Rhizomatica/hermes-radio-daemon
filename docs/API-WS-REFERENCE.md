@@ -172,9 +172,13 @@ The `arq` plane needs an ARQ session up; without one the reply is `no_link`.
 
 Preview a 4G call while listening or scanning. No tuning or transmission.
 Returns `to`, `mapped`, `waveform` and `channels` in call order. Each channel
-includes `frequency_hz`, `sideband`, `quality` (good, unknown, weak or unanswered),
+includes `frequency_hz`, `sideband`, `quality` (good, unknown, weak, noisy or unanswered),
 `rx_snr_db` and `peer_snr_db` in 3 kHz, with UTC timestamps `rx_at`, `peer_at`
 and `unanswered_at`. Missing or expired measurements and dates are null.
+Scan adds local `noise_db`, `noise_unit` (dBFS on sBitx, dB_S9 on Hamlib) and
+`noise_at` for the latest eligible level. `occupancy_pct` is the percent of recent
+completed receive dwells with activity. `dwells` is the sample count (0 to 16)
+and `observed_at` the latest dwell time. Unavailable readings are null.
 An unmapped peer cannot be called in 4G. Listen returns only the dial.
 
 | Field | Type | Required | Notes |

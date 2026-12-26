@@ -20,6 +20,7 @@
 #include "ale_engine.h"
 #include "ale_handoff.h"
 #include "ale_sounding.h"
+#include "ale_survey.h"
 #include "modem_audio.h"
 #ifdef HAVE_MERCURY
 #include "mercury_link.h"
@@ -211,8 +212,15 @@ static struct
 {
     uint32_t hz;
     uint8_t  mode;                  /* ALE_MODE_* */
+    ale_survey survey;
 } s_wchan[WALE_CHANNELS_MAX];
 static unsigned         s_wchan_n;
+static struct {
+    ale_survey *channel;
+    int64_t ready_ms;
+    bool armed, decoded, activity, audio;
+} s_dwell;
+static uint32_t s_epoch;
 /* Samples fed to the 4G receiver (at its 9600 Hz): a retune is placed among
  * them (wale_rx_retune). */
 static uint64_t         s_wrx_fed;
@@ -428,6 +436,8 @@ static void report_sounding(const ale_sounding *s)
 static void on_word(const ale_word_event *ev, void *user)
 {
     (void) user;
+    if (s_dwell.armed)
+        s_dwell.decoded = true;
     ale_link_event_rec r;
     memset(&r, 0, sizeof(r));
     r.kind = ALE_LINK_EV_WORD;
@@ -526,12 +536,50 @@ static void rx_restart(void)
 /* Retunes timed (the scan dwell has to be longer than them). */
 static uint32_t s_retunes, s_retune_max_ms, s_retune_sum_ms;
 
+/* Finish only complete receive dwells. A call or a mode change discards
+ * the partial observation. A missing meter still allows occupancy. */
+static void end_dwell(bool complete)
+{
+    float db = 0;
+    bool measured = scan_meter_close(&s_radio->ale_meter, &db);
+    if (complete && s_dwell.armed && s_dwell.audio && !own_tx() && !s_call.id)
+        ale_survey_record(s_dwell.channel, wall_ms(), s_dwell.decoded, s_dwell.activity, measured, db);
+    memset(&s_dwell, 0, sizeof(s_dwell));
+}
+
+static void observe_dwell(void)
+{
+    if (!s_dwell.channel)
+        return;
+    if (s_mode != ALE_START_SCAN || own_tx() || s_call.id || s_link_up || s_wcall.active)
+    {
+        end_dwell(false);
+        return;
+    }
+    if (!s_dwell.armed && mono_ms64() >= s_dwell.ready_ms)
+    {
+        if (++s_epoch == 0)
+            ++s_epoch;
+        scan_meter_arm(&s_radio->ale_meter, s_epoch);
+        s_dwell.armed = true;
+    }
+}
+
 static bool op_retune(uint32_t hz, uint8_t mode, void *user)
 {
     (void) user;
+    end_dwell(s_mode == ALE_START_SCAN);
     uint32_t t0 = mono_ms();
     bool ok = radio_backend_retune(s_radio, hz, mode == ALE_MODE_LSB ? MODE_LSB : MODE_USB);
     rx_restart();
+    if (ok)
+        for (unsigned i = 0; i < s_wchan_n; ++i)
+            if (s_wchan[i].hz == hz && s_wchan[i].mode == mode)
+            {
+                s_dwell.channel = &s_wchan[i].survey;
+                s_dwell.ready_ms = mono_ms64() + RX_SETTLE_MS;
+                break;
+            }
     uint32_t ms = mono_ms() - t0;
     s_retunes++;
     s_retune_sum_ms += ms;
@@ -732,6 +780,7 @@ static void release_radio(const char *why)
     if (!ale_engine_link_running(s_engine))
         return;
     finish_call(why);
+    end_dwell(false);
     wale_link_down();
     ale_engine_link_stop(s_engine);
     if (s_retunes)
@@ -1127,6 +1176,8 @@ static void on_wale_rx(const wale_rx_event *ev, void *user)
      * read from its shared part on. */
     if (own_tx())
         return;
+    if (s_dwell.armed)
+        s_dwell.decoded = true;
     if (!s_link_up && link_layer_idle())
         s_channel_heard_ms = wall_ms();         /* someone else's 4G */
     if (ev->kind == WALE_RX_PROBE)
@@ -1420,6 +1471,7 @@ static uint32_t wale_capture_ms(void)
 /* ale:channel_file, for 4G calls: "rx_hz[:tx_hz] [USB|LSB] [label]" a line. */
 static void wale_load_channels(void)
 {
+    memset(s_wchan, 0, sizeof(s_wchan));
     s_wchan_n = 0;
     FILE *f = fopen(s_radio->ale_channel_file, "r");
     if (!f)
@@ -1604,7 +1656,10 @@ static void plan_4g(const char *to, int wf, wale_plan *plan)
 {
     uint16_t addr;
     *plan = (wale_plan) { .fast = wf == WALE_WAVEFORM_FAST,
+                          .noise_dbfs = s_radio->backend_kind == RADIO_BACKEND_HFSIGNALS,
+                          .noise_margin_db = s_radio->ale_noise_margin_db,
                           .mapped = s_wale && wale_addr_of(&s_wtab, to, &addr) && addr != s_wself };
+    const int64_t now = wall_ms();
     const uint32_t hz = channel_hz();
     if (s_mode == ALE_START_SCAN && s_wchan_n)
     {
@@ -1618,6 +1673,7 @@ static void plan_4g(const char *to, int wf, wale_plan *plan)
             unsigned idx = (first + i) % s_wchan_n;
             plan->channels[i].hz = s_wchan[idx].hz;
             plan->channels[i].usb = s_wchan[idx].mode == ALE_MODE_USB;
+            plan->channels[i].survey = ale_survey_read(&s_wchan[idx].survey, now, s_radio->ale_noise_max_age_min);
         }
     }
     else
@@ -1626,7 +1682,7 @@ static void plan_4g(const char *to, int wf, wale_plan *plan)
         plan->channels[0].hz = hz;
         plan->channels[0].usb = s_radio->profiles[s_radio->profile_active_idx].mode != MODE_LSB;
     }
-    ale_engine_rank(s_engine, to, plan, wall_ms());
+    ale_engine_rank(s_engine, to, plan, now);
 }
 
 /* Our 4G call to `to`, asking for what amd's tokens ask (data, voice) in
@@ -1959,12 +2015,15 @@ static void *worker(void *arg)
         if (s_rx_was_tx && !tx)
             rx_restart();       /* what follows our TX is the T/R switch's first */
         s_rx_was_tx = tx;
+        observe_dwell();
         uint64_t head = atomic_load_explicit(&s_head, memory_order_acquire);
         uint64_t tail = atomic_load_explicit(&s_tail, memory_order_relaxed);
         while (tail < head)
         {
             size_t n = head - tail > ALE_FEED_BLOCK ? ALE_FEED_BLOCK : (size_t) (head - tail);
             const bool settled = tail >= s_rx_fresh;
+            if (settled && s_dwell.armed)
+                s_dwell.audio = true;
             for (size_t i = 0; i < n; i++)
                 block[i] = s_ring[(tail + i) % ALE_RING_SAMPLES];
             tail += n;
@@ -1974,6 +2033,8 @@ static void *worker(void *arg)
             /* not while we transmit: what comes in then is not the channel */
             if (!own_tx() && settled && ale_rx_activity_block(&s_rx_activity, block, n))
             {
+                if (s_dwell.armed)
+                    s_dwell.activity = true;
                 s_rx_heard_ms = mono_ms64();
                 if (!s_link_up && link_layer_idle())
                     s_channel_heard_ms = wall_ms();     /* a signal not ours */

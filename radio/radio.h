@@ -78,6 +78,7 @@
 #define ALE_PATH_MAX      256
 #define ALE_CHANNEL_FILE_DEFAULT "/etc/hermes/ale-channels.ale"
 #include "wale_rank.h"
+#include "scan_meter.h"
 #define ALE_LQA_FILE_DEFAULT     "/var/lib/hermes/ale-lqa.dat"
 /* ale:scan_dwell_ms: time on each channel while scanning.  A scanning call
  * gives each channel two word periods (2 x 392 ms, PC-ALE's C x 2 x Trw), and
@@ -573,6 +574,7 @@ typedef struct {
     /* RX signal strength (S-meter), dB relative to S9 (S9 = 0): S0 ~ -54,
      * each S-unit 6 dB, positive = over S9. -200 = no reading yet. */
     _Atomic int32_t  s_meter_db;
+    scan_meter ale_meter;
 
     /* Informational */
     _Atomic uint32_t serial_number;
@@ -691,6 +693,7 @@ typedef struct {
     char     ale_channel_file[ALE_PATH_MAX];
     char     ale_lqa_file[ALE_PATH_MAX];
     unsigned ale_lqa_max_age_h;
+    unsigned ale_noise_max_age_min, ale_noise_margin_db;
     uint32_t ale_scan_dwell_ms;
     bool     ale_auto_respond;
     uint32_t ale_accept_timeout_s;

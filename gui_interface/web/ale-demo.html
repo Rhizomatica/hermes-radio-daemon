@@ -74,7 +74,8 @@ input::placeholder{color:#829aa5;letter-spacing:0;font:14px system-ui}
 #session{overflow-wrap:anywhere;margin-bottom:16px}
 #headline{font:23px var(--mono);color:var(--mint)}
 #session p{white-space:pre-line}
-#rankInfo{margin:6px 0 12px}
+#rank .description{margin:7px 0;flex-wrap:wrap;gap:6px}
+#metrics button{flex:auto;font-size:12px;padding:4px 10px;white-space:nowrap}
 .scroll{overflow:auto;max-height:294px}
 table{width:100%;border-spacing:0;white-space:nowrap;text-align:left;font:14px var(--mono)}
 td,th{padding:11px 6px;border-bottom:1px solid var(--line)}
@@ -85,7 +86,7 @@ tr:first-child td:first-child{color:var(--mint)}
 td small{font-size:11px}
 .meter{display:inline-block;margin-right:8px;width:50px;height:10px;background:repeating-linear-gradient(90deg,transparent 0 4px,var(--panel) 4px 6px),linear-gradient(90deg,var(--tone) var(--value),#30424b var(--value))}
 .quality{display:flex;gap:7px;align-items:center;color:var(--dim);font:13px system-ui;text-transform:capitalize}
-.good{color:var(--mint)}.weak{color:var(--gold)}.unanswered{color:var(--red)}
+.good{color:var(--mint)}.weak{color:var(--gold)}.unanswered,.noisy{color:var(--red)}
 #events{max-height:240px;overflow:auto;list-style:none;padding:0;margin:13px 0 0}
 #events li{display:grid;grid-template-columns:84px 86px 1fr;gap:10px;padding:10px 0;align-items:center;border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
 time,#events b{font:13px var(--mono);color:var(--dim)}
@@ -176,8 +177,9 @@ footer{padding-bottom:10px}
 </section>
 <section id="rank">
 <div class="row"><h2><svg class="icon"><use href="#bars"/></svg>Channel order</h2><button class="plain" id="refresh"><svg class="icon"><use href="#refresh"/></svg>Refresh</button></div>
-<p class="small" id="rankInfo"></p>
-<div class="scroll"><table hidden id="table"><thead><tr><th>#</th><th>MHz</th><th>RX · dB</th><th>Peer · dB</th><th>Quality</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="row description"><p class="small" id="rankInfo"></p>
+<div class="seg" id="metrics" aria-label="Channel measurements"><button value="snr">SNR</button><button value="survey">Noise &amp; use</button></div></div>
+<div class="scroll"><table hidden id="table"><thead><tr><th>#</th><th>MHz</th><th id="measure1"></th><th id="measure2"></th><th>Quality</th></tr></thead><tbody id="rows"></tbody></table></div>
 </section>
 <section id="activity">
 <div class="row"><h2><svg class="icon"><use href="#log"/></svg>Activity</h2><button class="plain" id="clear">Clear log</button></div>
@@ -310,14 +312,25 @@ function render() {
   $('retryOption').hidden = !demo || !!c || a.mode!=='scan' || generation==='2g' || peer!=='B0AB';
   $('refresh').disabled = !linking() || !may('rank') || !valid(peer) || generation==='2g' || !!c;
 }
+let surveyView = false;
+for (const b of $('metrics').children) b.onclick = ()=>{
+  surveyView = b.value==='survey';
+  showPlan(preview);
+};
 function showPlan(plan, reason) {
   preview = plan;
   render();
   $('table').hidden = !plan;
+  $('metrics').hidden = !plan || state.mode!=='scan';
   $('rows').replaceChildren();
   if (!plan) return put('rankInfo', reason);
+  const survey = surveyView && state.mode==='scan';
+  for (const b of $('metrics').children) b.setAttribute('aria-pressed', (b.value==='survey')===survey);
+  put('measure1',survey?'Floor':'RX · dB');
+  put('measure2',survey?'Busy':'Peer · dB');
   put('rankInfo', plan.to+' · '+plan.waveform.toUpperCase()+' WALE · '+
-      (!plan.mapped?'No remote 4G mapping':state.mode==='listen'?'Current dial only':'Best first by weaker SNR'));
+      (!plan.mapped?'No remote 4G mapping':state.mode==='listen'?'Current dial only':
+        survey?'Local scan history':'Best first by weaker SNR'));
   for (const [i,q] of plan.channels.entries()) {
     const tr = $('rows').insertRow();
     tr.insertCell().textContent = String(i+1).padStart(2,'0');
@@ -326,7 +339,22 @@ function showPlan(plan, reason) {
     const side = document.createElement('small');
     side.textContent = q.sideband;
     dial.append(side);
-    for (const dir of ['rx','peer']) {
+    if (survey) {
+      const floor = tr.insertCell(), busy = tr.insertCell();
+      floor.textContent = db(q.noise_db);
+      if (q.noise_db!=null) {
+        const unit = document.createElement('small');
+        unit.textContent = q.noise_unit==='dB_S9'?' dB vs S9':' dBFS';
+        floor.append(unit);
+      }
+      floor.title = q.noise_at || 'No recent floor';
+      const meter = document.createElement('span');
+      meter.className = 'meter';
+      meter.style.setProperty('--value',(q.occupancy_pct || 0)+'%');
+      meter.style.setProperty('--tone',q.quality==='noisy'?'var(--red)':'var(--dim)');
+      busy.append(meter,q.occupancy_pct==null?'—':q.occupancy_pct+'%');
+      busy.title = [q.dwells+' dwells',q.observed_at].filter(Boolean).join(' · ');
+    } else for (const dir of ['rx','peer']) {
       const td = tr.insertCell(), n = q[dir+'_snr_db'];
       const meter = document.createElement('span');
       meter.className = 'meter';
@@ -386,18 +414,23 @@ function stopJobs() {
   jobs.clear();
 }
 const initialChannels = [
-  [7050000,'LSB',14,11], [10145000,'USB',9,2], [14109000,'USB',null,null], [5357000,'USB',-6,-8,true]
+  // Hz, sideband, RX, peer, unanswered, floor (dBFS), busy (%).
+  [7050000,'LSB',14,11,false,-86,13], [10145000,'USB',9,2,false,-81,25],
+  [14109000,'USB',null,null,false,-84,6], [5357000,'USB',12,10,false,-58,88]
 ];
 let examples;
 function simPlan({to,waveform='fast'}) {
   const channels = examples.filter(([hz])=>state.mode==='scan' || state.frequency_hz===hz)
-    .map(([hz,side,rx,peer,miss])=>{
+    .map(([hz,side,rx,peer,miss,floor,busy])=>{
       if (to!=='B0AB') rx=peer=miss=null;
       const score = Math.min(rx,peer);
+      // The four fixture levels have a median of -82.5 dBFS.
+      const noisy = state.mode==='scan' && floor > -82.5 + 10;
       return {frequency_hz:hz,sideband:side,rx_snr_db:rx,peer_snr_db:peer,score,
-        quality:miss?'unanswered':rx==null?'unknown':score>=(waveform==='fast'?5:-5)?'good':'weak'};
+        noise_db:floor,noise_unit:'dBFS',noise_at:utc(),dwells:16,occupancy_pct:busy,observed_at:utc(),
+        quality:miss?'unanswered':noisy?'noisy':rx==null?'unknown':score>=(waveform==='fast'?5:-5)?'good':'weak'};
     });
-  const order=['good','unknown','weak','unanswered'];
+  const order=['good','unknown','weak','noisy','unanswered'];
   channels.sort((a,b)=>order.indexOf(a.quality)-order.indexOf(b.quality) || b.score-a.score);
   return {channels,to,waveform,mapped:['B0AB','B0AC'].includes(to)};
 }
@@ -479,6 +512,7 @@ function reset(sim) {
   socket = pending = preview = lastAMD = null;
   replies.clear();
   demo = sim;
+  surveyView = false;
   state = {};
   commands = [];
   generation = '4g';

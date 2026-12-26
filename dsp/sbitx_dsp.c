@@ -2359,6 +2359,9 @@ void dsp_process_rx(uint8_t *signal_input, uint8_t *output_speaker, uint8_t *out
     for (int i = 0; i < MAX_BINS / 2; i++)
         rx_float_buf[i] = (float) cimag(fft_time[i + (MAX_BINS / 2)]);
 
+    if (orig_rx_mode == MODE_USB || orig_rx_mode == MODE_LSB)
+        scan_meter_ssb(&radio_h_dsp->ale_meter, rx_float_buf, MAX_BINS / 2);
+
     /* Digital-mode RX decode taps the clean demod here (pre NR/AGC, which
      * would distort FSK/CW timing). No-op for voice/FM/AM/DRM modes. */
     dsp_digi_rx_decode(orig_rx_mode, rx_float_buf, MAX_BINS / 2,

@@ -806,12 +806,22 @@ extern "C" void ale_engine_rank(ale_engine *e, const char *peer, wale_plan *plan
     const auto &history = e->link->wale;
     const auto legacy = e->link->ctrl.lqa_analyzer().rank_channels_for_station(peer);
     const float threshold = plan->fast ? 5.0f : -5.0f;
+    float floors[WALE_CHANNELS_MAX];
+    unsigned n = 0;
+    for (unsigned i = 0; i < plan->count; ++i) {
+        const auto &s = plan->channels[i].survey;
+        if (s.noise_ms)
+            floors[n++] = s.noise_db;
+    }
+    std::sort(floors, floors + n);
+    const float median = n ? (floors[(n-1)/2] + floors[n/2]) / 2 : 0;
     struct Ranked { wale_quality q; float score; };
     Ranked rows[WALE_CHANNELS_MAX];
     for (unsigned i = 0; i < plan->count; ++i) {
         const auto &channel = plan->channels[i];
         auto q = history.read(peer, channel.hz, now);
         q.usb = channel.usb;
+        q.survey = channel.survey;
         float score = 0;
         if (q.rx_ms || q.peer_ms) {
             score = q.rx_ms && q.peer_ms ? std::min(q.rx_db, q.peer_db) :
@@ -828,6 +838,8 @@ extern "C" void ale_engine_rank(ale_engine *e, const char *peer, wale_plan *plan
                 break;
             }
         }
+        if (q.survey.noise_ms && q.survey.noise_db > median + plan->noise_margin_db)
+            q.quality = WALE_NOISY;
         if (q.missed_ms) {
             q.quality = WALE_MISSED;
             score = 0;

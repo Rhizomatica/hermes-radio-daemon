@@ -100,6 +100,8 @@ It does not measure terrain or propagation.
 1. Keep **B0AB** as the destination. Switch from **Fast** to **Deep**.
    At 10.145 MHz the peer heard us at +2 dB. That clears the Deep threshold,
    so this channel moves ahead of the unmeasured one.
+   Choose **Noise & use**. The strong 5.357 MHz channel has a −58 dBFS
+   floor, well above the other three. This is why it is tried late.
 2. Select **Simulate no answer on the first channel**, choose **RADEv2 voice**
    and press **Call B0AB**. Watch the attempt counter, setup SNR and voice
    status. End the link and check the new channel order.
@@ -212,10 +214,19 @@ list short: each channel makes every call longer.
 
 4G uses the lower of the recent receive SNR and the SNR reported by the peer.
 If only one is known, it uses that one. Good channels come first, then unknown,
-weak and unanswered channels. An unanswered attempt stays last until a matching
+weak, noisy and unanswered channels. An unanswered attempt stays last until a matching
 confirmation arrives or the penalty expires. Set `lqa_max_age_h` in `[ale]`
 to change the lifetime of each observation (1 to 720 hours, default 24).
 The order stays fixed through one call. In Listen, 4G uses only the dial.
+
+In the demo, **Noise & use** shows the local floor and how often the scanner
+heard activity in the last 16 visits to each channel. A blank reading means
+the receiver has no recent measurement. The sBitx reports dBFS and Hamlib
+reports dB relative to S9. Compare readings from the same receiver.
+By default, the scanner marks a channel noisy when the floor exceeds the
+median of measured channels by more than 10 dB. Adjust `noise_margin_db`
+and `noise_max_age_min` (default 30) in `[ale]`. Stopping ALE clears these
+local observations. Stored SNR history survives.
 
 The antenna has to be matched on every channel of the list. Check the SWR on each one before leaving a
 station scanning.
