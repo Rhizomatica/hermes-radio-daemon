@@ -370,6 +370,10 @@ static void update_status(void)
         s_call.hz = s_st.hz;
     s_st.call = s_call;
     s_st.ending = s_link_up && (s_data_ending || s_data.end_asked);
+    /* A timeout's LSU_Term ends a channel attempt, not the whole call.
+     * The operator can still cancel the remaining attempts. */
+    if (s_wale && wale_link_state(s_wale) == WALE_TERMINATING)
+        s_st.ending = !s_wcall.active;
     s_st.voice_ready = s_voice_link && s_st.owner == RADIO_OWNER_ALE_CHANNEL &&
                        !s_st.ending && !s_radio->swr_protection_enabled;
     s_st.arq_active = s_link_up && s_handoff == ALE_HANDOFF_DATA && s_data.arq_active;
@@ -734,8 +738,7 @@ static void release_radio(const char *why)
         HLOGI(LOG_C, "%u retunes, %u ms on average, %u ms at most", s_retunes,
               s_retune_sum_ms / s_retunes, s_retune_max_ms);
     s_retunes = s_retune_sum_ms = s_retune_max_ms = 0;
-    if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
-        modem_audio_tx_unkey("ALE stopped");
+    modem_audio_tx_unkey_by(ALE_LINK_PTT_ID, "ALE stopped");
     s_dv_wanted = s_voice_link = false;
     give_back_profile();
     radio_follow(false);            /* refused while another client transmits: then from the worker */
@@ -1147,12 +1150,39 @@ static void wale_feed(const int16_t *pcm, size_t n)
     s_wrx_fed += m;
 }
 
-static void wale_tx_finish(void)
+static void wale_tx_clear(void)
 {
     free(s_wtx.pcm);
     memset(&s_wtx, 0, sizeof(s_wtx));
+}
+
+static void wale_tx_finish(void)
+{
+    wale_tx_clear();
     if (s_wale)
         wale_link_tx_done(s_wale, mono_ms64());
+}
+
+/* Abort our request without leaving a peer that may have decoded it
+ * waiting for traffic. During the probe we can stop locally. Once any
+ * request audio has gone to the radio, terminate as in WAITING, even
+ * if we cut an appended message short. */
+static bool wale_terminate(void)
+{
+    if (wale_link_state(s_wale) == WALE_CALLING)
+    {
+        const uint64_t probe = (uint64_t) wale_capture_blocks_for(s_wcall.capture_ms)
+                               * WALE_CAPTURE_BLOCK_MS * WALE_AUDIO_RATE / MS_PER_S;
+        const bool sent = s_wtx.fed > probe;
+        modem_audio_tx_unkey_by(ALE_LINK_PTT_ID, "cancelled");
+        wale_tx_clear();
+        if (sent)
+            wale_link_tx_done(s_wale, mono_ms64());
+    }
+    if (!wale_link_terminate(s_wale, mono_ms64()))
+        return false;
+    s_wcall.active = s_wcall.retry = false;
+    return true;
 }
 
 /* Keep the radio fed WALE_TX_LEAD_SAMPLES ahead; done once all has played. */
@@ -1462,11 +1492,7 @@ static void wale_link_up(void)
 
 static void wale_link_down(void)
 {
-    if (s_wtx.on)
-    {
-        free(s_wtx.pcm);
-        memset(&s_wtx, 0, sizeof(s_wtx));
-    }
+    wale_tx_clear();
     memset(&s_wcall, 0, sizeof(s_wcall));
     wale_link_free(s_wale);
     s_wale = NULL;
@@ -1700,8 +1726,7 @@ static int run_command(void)
         if (s_call.id && s_call.generation == ALE_GENERATION_2G && !s_call.incoming &&
             !s_link_up && ale_engine_cancel(s_engine, s_mode == ALE_START_SCAN))
         {
-            if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
-                modem_audio_tx_unkey("cancelled");
+            modem_audio_tx_unkey_by(ALE_LINK_PTT_ID, "cancelled");
             s_we_called = s_call_data = false;
             s_call_voice = ALE_AMD_VOICE_NONE;
             finish_call("cancelled");
@@ -1711,11 +1736,7 @@ static int run_command(void)
         if (s_link_up && s_handoff == ALE_HANDOFF_DATA)
             ok = s_data.end_asked = true;
         else if (wale_busy())
-        {
-            ok = wale_link_terminate(s_wale, mono_ms64());
-            if (ok)
-                s_wcall.active = false;     /* a call going round the channels stops */
-        }
+            ok = wale_terminate();
         else
             ok = ale_engine_terminate(s_engine);
         if (ok && s_link_up && s_handoff != ALE_HANDOFF_DATA)

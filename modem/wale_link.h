@@ -203,6 +203,8 @@ bool wale_link_call(wale_link *l, uint16_t to, uint8_t traffic, const char *text
                     uint32_t capture_ms, int64_t now_ms);
 /* Answer the ringing call: confirm it, or refuse it. */
 bool wale_link_answer(wale_link *l, bool accept, int64_t now_ms);
+/* For CALLING, first stop the audio. If the peer could have heard
+ * LSU_Req, report tx_done before terminating so it gets LSU_Term. */
 bool wale_link_terminate(wale_link *l, int64_t now_ms);
 bool wale_link_sound(wale_link *l, uint8_t status, int waveform, uint32_t capture_ms, int64_t now_ms);
 /* Back to idle at once, sending nothing (the host stops, or retunes). */

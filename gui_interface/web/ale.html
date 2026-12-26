@@ -317,11 +317,9 @@ function showState() {
   $('call').disabled = !may('ale.call') || !idle;
   $('sound').disabled = !may('ale.sound') || !idle;
   $('soundtwas').disabled = $('sound').disabled;
-  // a 4G call can be cancelled before its link is up
-  $('terminate').disabled = !may('ale.terminate') ||
-    !(a.state === 'LINKED' ||
-      (a.generation === '2g' && a.call && a.call.direction === 'outgoing' && a.call.phase === 'calling') ||
-      (a.generation === '4g' && (a.state === 'LBT' || a.state === 'WAITING')));
+  var calling = a.call && a.call.direction === 'outgoing' && a.call.phase === 'calling';
+  $('terminate').disabled = !may('ale.terminate') || !a.call ||
+    !(calling || (a.state === 'LINKED' && a.call.phase !== 'ending'));
   $('accept').disabled = !may('ale.accept');
   $('reject').disabled = !may('ale.reject');
   // The snapshot is authoritative even when we missed the call event.

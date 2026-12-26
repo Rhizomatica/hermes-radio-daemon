@@ -132,7 +132,7 @@ func stateOf(s rad.AleState) State {
 	}
 	if out.Call != nil {
 		switch {
-		case s.Ending || s.State == "TERMINATING":
+		case s.Ending:
 			out.Call.Phase = "ending"
 		case s.CallWaiting:
 			out.Call.Phase = "ringing"

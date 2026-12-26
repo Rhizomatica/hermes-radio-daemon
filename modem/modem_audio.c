@@ -539,14 +539,14 @@ bool modem_audio_tx_end_within(unsigned max_ms)
     return ok;
 }
 
-void modem_audio_tx_unkey(const char *why)
+static void unkey(const char *why, bool scoped, long owner)
 {
     bool was_keyed;
     long id;
     uint32_t underruns;
 
     pthread_mutex_lock(&s_key_mutex);
-    was_keyed = s_tx_keyed;
+    was_keyed = s_tx_keyed && (!scoped || s_tx_id == owner);
     id = s_tx_id;
     underruns = s_tx_underruns;
     if (was_keyed)
@@ -568,6 +568,16 @@ void modem_audio_tx_unkey(const char *why)
         HLOGI(LOG_C, "TX from modem %ld %s (%u underruns)", id, why, underruns);
     else
         HLOGI(LOG_C, "TX from modem %ld %s", id, why);
+}
+
+void modem_audio_tx_unkey(const char *why)
+{
+    unkey(why, false, 0);
+}
+
+void modem_audio_tx_unkey_by(long id, const char *why)
+{
+    unkey(why, true, id);
 }
 
 bool modem_audio_tx_poll(void)

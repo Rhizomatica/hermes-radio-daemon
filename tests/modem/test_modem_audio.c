@@ -123,7 +123,10 @@ static void test_feed_from_another_thread(void)
 static void test_immediate_unkey(void)
 {
     TEST_ASSERT_TRUE(modem_audio_tx_begin(-1));
-    modem_audio_tx_unkey("ended");
+    modem_audio_tx_unkey_by(4242, "stale cancellation");
+    TEST_ASSERT_TRUE(modem_audio_tx_keyed_by(-1));
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_end_ptt_fake.call_count);
+    modem_audio_tx_unkey_by(-1, "ended");
     TEST_ASSERT_EQUAL_INT(1, radio_backend_end_ptt_fake.call_count);
     TEST_ASSERT_EQUAL_INT64(-1, radio_backend_end_ptt_fake.arg2_val);
     TEST_ASSERT_FALSE(modem_audio_tx_active());

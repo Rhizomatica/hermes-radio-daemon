@@ -3955,7 +3955,9 @@ curl -sS -X POST "$BASE/ale/reject" \
 - Role: **operator**
 - Status: **implemented**
 
-Cancel a pending 2G attempt or a 4G attempt in LBT or WAITING.
+Cancel an outgoing 2G or 4G call while its phase is `calling`, including
+all remaining channels. During a 4G probe the radio stops locally.
+If the peer may have heard the request, the radio sends a termination.
 After a link ends, ALE returns to listening or scanning. A data link
 ends once its channel has been quiet for a few seconds, so the termination cuts no
 Mercury frame.
@@ -4125,7 +4127,7 @@ Type: one of `2g`, `4g`
 | `rade_snr_db` | number or null |  | RADEV2 SNR in 3 kHz while synchronized |
 | `running` | boolean | yes | ALE is built in and `ale:enable_ale` is on |
 | `mode` | one of `monitor`, `listen`, `scan` | yes |  |
-| `state` | one of `False`, `IDLE`, `SCANNING`, `CALLING`, `HANDSHAKE`, `LINKED`, `SOUNDING`, `ERROR`, `CAPTURED`, `LBT`, `WAITING`, `RINGING`, `CONFIRMING`, `ANSWERING`, `TERMINATING` | yes | The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request and message awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), RINGING (a call for this station, waiting for `ale.accept` or `ale.reject`), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING |
+| `state` | one of `OFF`, `IDLE`, `SCANNING`, `CALLING`, `HANDSHAKE`, `LINKED`, `SOUNDING`, `ERROR`, `CAPTURED`, `LBT`, `WAITING`, `RINGING`, `CONFIRMING`, `ANSWERING`, `TERMINATING` | yes | The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request and message awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), RINGING (a call for this station, waiting for `ale.accept` or `ale.reject`), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING |
 | `self` | string |  | max length 15 |
 | `peer` | string or null |  | Called, calling or linked; max length 15 |
 | `frequency_hz` | integer (int64) |  |  |

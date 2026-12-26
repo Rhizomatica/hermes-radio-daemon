@@ -106,3 +106,64 @@ func TestALECallIdentityAndHistory(t *testing.T) {
 		request("POST", "/start", `{"mode":"listen"}`, 200)
 	}
 }
+
+// Exercise the real worker and audio queue with Hamlib dummy and null ALSA.
+// Cancelling a probe must release PTT and the entire multi-channel call.
+func TestALECancel4GScan(t *testing.T) {
+	needGoAPI(t)
+	dir := t.TempDir()
+	for file, contents := range map[string]string{
+		"addresses": "AB1CDE4 1\nXY2ZA 2\n",
+		"channels":  "7050000 LSB\n7060000 LSB\n",
+	} {
+		if err := os.WriteFile(dir+"/"+file, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := startAPIDaemon(t, "log_level = info", "capture_device = null", "playback_device = null",
+		"[ale]", "enable_ale = 1", "start = scan", "self_address = AB1CDE4", "generation = 4g",
+		"channel_file = "+dir+"/channels", "wale_address_file = "+dir+"/addresses", "lqa_file = "+dir+"/test.dat")
+	if strings.Contains(d.Log(), "built without ALE") {
+		t.Skip("daemon built without PC-ALE")
+	}
+	token := setupAPI(t, d)
+	request := func(method, path, body string) map[string]any {
+		t.Helper()
+		r := callAuth(t, method, apiBase(d)+"/ale"+path, body, token)
+		if r.status != 200 {
+			t.Fatalf("%s %s got %d %v\n%s", method, path, r.status, r.body, d.Log())
+		}
+		return r.body
+	}
+	st := request("POST", "/call", `{"to":"XY2ZA","generation":"4g","handoff":"data"}`)
+	c, _ := st["call"].(map[string]any)
+	id, _ := c["id"].(string)
+	if id == "" || st["channels"] != float64(2) {
+		t.Fatalf("scan call %v", st)
+	}
+	wait := func(state string) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
+			st = request("GET", "", "")
+			if st["state"] == state {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("wanted %s, got %v\n%s", state, st, d.Log())
+	}
+	wait("CALLING")
+	if st["transmitting"] != true {
+		t.Fatalf("not sending probe %v", st)
+	}
+	request("POST", "/terminate", `{"call_id":"`+id+`"}`)
+	wait("SCANNING")
+	if st["call"] != nil || st["transmitting"] != false || st["mode"] != "scan" {
+		t.Fatalf("after cancellation %v", st)
+	}
+	page := request("GET", "/calls", "")
+	calls, _ := page["data"].([]any)
+	if len(calls) != 1 || calls[0].(map[string]any)["id"] != id || calls[0].(map[string]any)["reason"] != "cancelled" {
+		t.Fatalf("history %v", page)
+	}
+}

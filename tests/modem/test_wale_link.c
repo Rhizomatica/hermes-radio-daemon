@@ -512,6 +512,44 @@ static void test_confirm_lost(void)
     teardown();
 }
 
+static void test_cancel_probe(void)
+{
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
+    run(WALE_T_LBT_MS + 2 * STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_CALLING, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_INT(WALE_CAPTURED, wale_link_state(sb.l));
+    sa.tx = false;  /* host dropped the remaining audio */
+    TEST_ASSERT_TRUE(wale_link_terminate(sa.l, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_UINT(1, sa.transmissions);
+    TEST_ASSERT_EQUAL_UINT(1, sa.ended);
+    TEST_ASSERT_EQUAL_INT(WALE_END_CANCELLED, sa.last_end);
+    TEST_ASSERT_EQUAL_UINT(0, sb.calls);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_VOICE, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sa.l));
+    teardown();
+}
+
+static void test_cancel_timeout_term(void)
+{
+    setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
+    sb.deaf = true;
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, NULL, WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
+    while (now < RUN_MS && wale_link_state(sa.l) != WALE_TERMINATING)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_TERMINATING, wale_link_state(sa.l));
+    TEST_ASSERT_TRUE(wale_link_terminate(sa.l, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_UINT(2, sa.transmissions);
+    TEST_ASSERT_EQUAL_UINT(1, sa.ended);
+    TEST_ASSERT_EQUAL_INT(WALE_END_CANCELLED, sa.last_end);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sa.l));
+    teardown();
+}
+
 static void test_busy_channel(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
@@ -817,6 +855,8 @@ int main(void)
     RUN_TEST(test_not_answered);
     RUN_TEST(test_nobody_there);
     RUN_TEST(test_confirm_lost);
+    RUN_TEST(test_cancel_probe);
+    RUN_TEST(test_cancel_timeout_term);
     RUN_TEST(test_busy_channel);
     RUN_TEST(test_refused_key);
     RUN_TEST(test_call_for_another);

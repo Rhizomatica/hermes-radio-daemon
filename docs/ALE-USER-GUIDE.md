@@ -118,8 +118,9 @@ every retune** to see only calls, links and messages.
 6. Press **Call**.
 
 On a 4G call, the radio checks that the channel is free (`LBT`), sends the call (`CALLING`) and waits
-for a reply (`WAITING`). You can cancel with **Terminate link** during `LBT` or `WAITING`.
-The button is disabled while the radio sends the call.
+for a reply (`WAITING`). **Terminate link** cancels the entire outgoing call, including any
+channels left to try. During the initial probe the radio stops immediately. If the other
+station may have heard the request, the radio sends a termination before it resumes scanning.
 
 Wait for **LINKED**. In our bench tests with three channels to scan, this took 6 to 9 seconds in 4G
 and 16 to 19 seconds in 2G. When you are done, press **Terminate link**.

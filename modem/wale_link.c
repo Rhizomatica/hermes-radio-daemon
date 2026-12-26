@@ -656,7 +656,15 @@ bool wale_link_terminate(wale_link *l, int64_t now_ms)
         send_term(l, WALE_REASON_NO_MORE_TRAFFIC, 0, WALE_END_BY_US, "we ended the link");
         return true;
     case WALE_LBT:
+    case WALE_CALLING:  /* host stopped the probe before the request */
         ended(l, WALE_END_CANCELLED, "cancelled");
+        return true;
+    case WALE_TERMINATING:
+        /* Finish the timeout's LSU_Term once, but suppress the retry. */
+        if (!l->we_called || l->end != WALE_END_NO_RESPONSE)
+            return false;
+        l->end = WALE_END_CANCELLED;
+        l->end_text = "cancelled";
         return true;
     case WALE_WAITING:
         send_term(l, WALE_REASON_NO_RESPONSE, wale_capture_blocks_for(l->capture_ms),

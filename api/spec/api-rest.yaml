@@ -2933,7 +2933,9 @@ paths:
       operationId: terminateAle
       summary: Cancel an outgoing call or end a link.
       description: |
-        Cancel a pending 2G attempt or a 4G attempt in LBT or WAITING.
+        Cancel an outgoing 2G or 4G call while its phase is `calling`, including
+        all remaining channels. During a 4G probe the radio stops locally.
+        If the peer may have heard the request, the radio sends a termination.
         After a link ends, ALE returns to listening or scanning. A data link
         ends once its channel has been quiet for a few seconds, so the termination cuts no
         Mercury frame.
@@ -4495,7 +4497,7 @@ components:
         mode: {type: string, enum: [monitor, listen, scan]}
         state:
           type: string
-          enum: [OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR, CAPTURED, LBT, WAITING, RINGING, CONFIRMING, ANSWERING, TERMINATING]
+          enum: ["OFF", IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR, CAPTURED, LBT, WAITING, RINGING, CONFIRMING, ANSWERING, TERMINATING]
           description: "The link layer's; OFF in monitor mode. While 4G has the channel (`generation` 4g), WALE's: IDLE, CAPTURED (a capture probe heard, its request and message awaited), LBT (listening before transmitting), CALLING, WAITING (for the confirm), RINGING (a call for this station, waiting for `ale.accept` or `ale.reject`), CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING."
         self: {type: string, maxLength: 15}
         peer: {type: [string, "null"], maxLength: 15, description: "Called, calling or linked."}
