@@ -533,6 +533,33 @@ static void test_cancel_probe(void)
     teardown();
 }
 
+/* The peer decoded the request, but the operator cancelled while the
+ * attached text was still playing. The host stops audio and reports
+ * the end of the truncated over before asking for termination. */
+static void test_cancel_after_request(void)
+{
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+    sb.rings = true;
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_MERCURY, "TEST MESSAGE",
+                                    WALE_LINK_WAVEFORM_CFG, CAPTURE_MS, now));
+    while (now < RUN_MS && sa.delivered == 0)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_UINT(1, sa.delivered);
+    TEST_ASSERT_EQUAL_INT(WALE_CALLING, wale_link_state(sa.l));
+    sa.tx = false;
+    wale_link_tx_done(sa.l, now);
+    TEST_ASSERT_TRUE(wale_link_terminate(sa.l, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_UINT(2, sa.transmissions);
+    TEST_ASSERT_EQUAL_UINT8(WALE_LSU_TERM, sa.last_sent_type);
+    TEST_ASSERT_EQUAL_INT(WALE_END_CANCELLED, sa.last_end);
+    TEST_ASSERT_EQUAL_UINT(1, sb.ended);
+    TEST_ASSERT_EQUAL_INT(WALE_END_BY_PEER, sb.last_end);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+    TEST_ASSERT_EQUAL_UINT(0, sb.linked);
+    teardown();
+}
+
 static void test_cancel_timeout_term(void)
 {
     setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
@@ -856,6 +883,7 @@ int main(void)
     RUN_TEST(test_nobody_there);
     RUN_TEST(test_confirm_lost);
     RUN_TEST(test_cancel_probe);
+    RUN_TEST(test_cancel_after_request);
     RUN_TEST(test_cancel_timeout_term);
     RUN_TEST(test_busy_channel);
     RUN_TEST(test_refused_key);
