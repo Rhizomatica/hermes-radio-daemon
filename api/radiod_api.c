@@ -752,6 +752,7 @@ int radiod_api_broadcast_get(radiod_api_broadcast *out)
 #ifdef HAVE_MERCURY
     memset(out, 0, sizeof *out);
     out->running = bcast_plane_running();
+    out->ale_hold = !radio_broadcast_allowed(s_radio);
     out->mode = bcast_link_mode(s_radio->broadcast_mode);   /* Mercury's listen mode in process */
     snprintf(out->mode_name, sizeof out->mode_name, "%s", bcast_link_mode_name(out->mode));
     snprintf(out->tx_dir, sizeof out->tx_dir, "%s", s_radio->broadcast_tx_dir);
@@ -909,6 +910,8 @@ int radiod_api_beacon_send_now(void)
 #ifdef HAVE_MERCURY
     if (!beacon_service_running())
         return RADIOD_API_EDOWN;
+    if (!s_radio || !radio_broadcast_allowed(s_radio))
+        return RADIOD_API_EBUSY;
     beacon_send_now();
     return RADIOD_API_OK;
 #else

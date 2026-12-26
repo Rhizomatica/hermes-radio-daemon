@@ -72,8 +72,7 @@ static int key(bool tx, void *user)
     /* Mercury has already waited out the frame and its tail: unkey now.  Only
      * if mercury holds PTT: it also unkeys once at shutdown, and after a
      * key(true) refused because an RTP modem was on the air. */
-    if (modem_audio_tx_keyed_by(MERCURY_LINK_PTT_ID))
-        modem_audio_tx_unkey("ended");
+    modem_audio_tx_unkey_by(MERCURY_LINK_PTT_ID, "ended");
     return 0;
 }
 
@@ -137,7 +136,7 @@ static void *tx_clock(void *arg)
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
 
         if (modem_audio_tx_keyed_by(MERCURY_LINK_PTT_ID) && !radio_modem_may_transmit(s_radio))
-            modem_audio_tx_unkey("stopped: the profile changed to a voice one");
+            modem_audio_tx_unkey_by(MERCURY_LINK_PTT_ID, "stopped: the profile changed to a voice one");
         if (modem_audio_tx_keyed_by(MERCURY_LINK_PTT_ID) &&
             now_ms() - s_last_rx_ms > RX_QUIET_MS)
             exchange(NULL, CLOCK_BLOCK);
@@ -290,7 +289,8 @@ int mercury_link_chat_send(const char *plane, const char *text)
 {
     if (!engine_get())
         return MERCURY_LINK_DOWN;
-    int rc = mercury_host_chat_send(plane, text);
+    int rc = !strcmp(plane, "bcast") && !radio_broadcast_allowed(s_radio)
+             ? MERCURY_HOST_BUSY : mercury_host_chat_send(plane, text);
     engine_put();
     return rc;
 }
@@ -555,8 +555,7 @@ void mercury_link_stop(void)
     pthread_rwlock_unlock(&s_engine_lock);
     mercury_shutdown();                          /* no-op if it never started */
 
-    if (modem_audio_tx_keyed_by(MERCURY_LINK_PTT_ID))
-        modem_audio_tx_unkey("unkeyed at shutdown");
+    modem_audio_tx_unkey_by(MERCURY_LINK_PTT_ID, "unkeyed at shutdown");
     mercury_host_set_ui(NULL);
     mercury_host_set_radio(NULL);
     pthread_mutex_lock(&s_status_lock);

@@ -197,6 +197,7 @@ const (
 // go on the air, files received appear in RxDir) and the file on the air.
 type Broadcast struct {
 	Running, Connected bool
+	ALEHold            bool
 	Mode               int
 	ModeName           string
 	TxDir, RxDir       string
@@ -522,7 +523,8 @@ type Radio interface {
 	// (ErrInvalid out of range). SetBeaconEmergency sets the code (1..30)
 	// or clears it (0), with or without the broadcast plane (without it no
 	// beacon goes on the air); BeaconSendNow sends one, ErrDown while the
-	// plane is not running. BeaconFrame is the compact beacon the station
+	// plane is not running, ErrBusy while ALE owns the radio.
+	// BeaconFrame is the compact beacon the station
 	// would send now with code (0..31), for the SOS over UUCP or NNCP:
 	// ErrNoPosition without a callsign or a position, ErrRange for a
 	// position the beacon cannot carry. BeaconStations is the stations

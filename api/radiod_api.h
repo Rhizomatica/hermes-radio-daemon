@@ -313,6 +313,7 @@ int radiod_api_gps_track_delete(const char *name);
 typedef struct {
     bool     running;            /* main:broadcast_enable, and it started */
     bool     connected;          /* to Mercury's broadcast port */
+    bool     ale_hold;           /* ALE owns the channel, including data handoffs */
     int      mode;               /* Mercury's listen mode index */
     char     mode_name[16];
     char     tx_dir[256], rx_dir[256];

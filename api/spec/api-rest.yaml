@@ -2015,10 +2015,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [running, connected, mode, data]
+                required: [running, connected, ale_hold, mode, data]
                 properties:
                   running: {type: boolean, description: "main:broadcast_enable, and the plane started."}
                   connected: {type: boolean, description: "Connected to Mercury's broadcast port."}
+                  ale_hold: {type: boolean, description: "ALE owns the radio. Outgoing broadcasts wait, including during Mercury data calls. Reception remains enabled."}
                   mode: {type: [string, "null"], description: "Mercury's listen mode, which the carousel goes out in."}
                   data:
                     type: array
@@ -2564,10 +2565,12 @@ paths:
       tags: [gps]
       operationId: sendBeacon
       summary: Send one position beacon now, on top of the schedule.
+      description: While ALE owns the radio the request is refused and no beacon is queued.
       x-hermes-role: user
       responses:
         "202": {description: Queued.}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        "409": {$ref: "#/components/responses/Conflict"}
         "503": {$ref: "#/components/responses/NotRunning"}
   /gps/beacons:
     get:

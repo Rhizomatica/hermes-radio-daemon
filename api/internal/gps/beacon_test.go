@@ -59,6 +59,11 @@ func TestBeaconSendAndSos(t *testing.T) {
 	}
 
 	running(e)
+	e.Radio.SetAle(rad.AleState{Owner: "ale_channel", Handoff: "data"})
+	if r := e.Do("POST", "/gps/beacon/send", ""); r.Status != 409 || e.Radio.BeaconSends() != 0 {
+		t.Errorf("send during ALE data call = %d, sends %d", r.Status, e.Radio.BeaconSends())
+	}
+	e.Radio.SetAle(rad.AleState{Owner: "none"})
 	if r := e.Do("POST", "/gps/beacon/send", ""); r.Status != 202 || e.Radio.BeaconSends() != 1 {
 		t.Errorf("send = %d, sends %d", r.Status, e.Radio.BeaconSends())
 	}

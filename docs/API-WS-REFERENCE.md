@@ -158,6 +158,7 @@ Start or renegotiate this socket's WebRTC audio session. The reply's `data` is
 ### modem.chat.send (user)
 
 The broadcast plane sends in the station's listen mode (`modem.config.listen_mode`).
+A broadcast returns `busy` while ALE holds the channel, including a data link.
 The `arq` plane needs an ARQ session up; without one the reply is `no_link`.
 
 | Field | Type | Required | Notes |
@@ -261,12 +262,13 @@ The station's own position and fix (`change: self`). Other stations' positions a
 
 ### `broadcasts`
 
-The broadcast plane and its queue (GET /broadcasts), the file on the air first: an event when a file joins or leaves the queue, goes on the air, or sends frames. Offered while the broadcast plane runs.
+The broadcast plane and its queue (GET /broadcasts), the file on the air first: an event when a file joins or leaves the queue, goes on the air, or sends frames. Offered while the broadcast plane runs. During an ALE hold the queue waits and the receiver stays connected.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `running` | boolean |  |  |
 | `connected` | boolean |  |  |
+| `ale_hold` | boolean |  |  |
 | `mode` | string or null |  |  |
 | `queue` | array of [BroadcastFile](API-REFERENCE.md#schema-broadcastfile) |  |  |
 

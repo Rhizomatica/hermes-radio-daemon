@@ -21,6 +21,11 @@
 static atomic_bool g_running;
 static bool g_link, g_spool, g_beacon;
 
+static bool tx_allowed(void *user)
+{
+    return radio_broadcast_allowed(user);
+}
+
 bool bcast_plane_start(radio *radio_h)
 {
     bcast_spool_config sc = {0};
@@ -44,6 +49,8 @@ bool bcast_plane_start(radio *radio_h)
     bcast_link_ops ops = {
         .on_object = bcast_spool_on_object,
         .on_station_frame = beacon_on_station_frame,
+        .tx_allowed = tx_allowed,
+        .user = radio_h,
     };
     g_link = bcast_link_start(&lc, &ops);
     if (g_link)

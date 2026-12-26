@@ -1095,6 +1095,8 @@ func (s *Stub) ChatSend(plane, text string) error {
 		return ErrInvalid
 	case plane == "arq" && !s.link:
 		return ErrNoLink
+	case plane == "broadcast" && s.aleHoldsRadio():
+		return ErrBusy
 	case plane == "broadcast" && len(text) > stubBcastMax:
 		return ErrTooLong
 	case plane != "arq" && plane != "broadcast":
@@ -1192,10 +1194,17 @@ func (s *Stub) SetBroadcast(b Broadcast, err error) {
 	s.mu.Unlock()
 }
 
+// Caller holds s.mu.
+func (s *Stub) aleHoldsRadio() bool {
+	return s.ale.Owner != "" && s.ale.Owner != "none"
+}
+
 func (s *Stub) Broadcast() (Broadcast, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.bcast, s.bcastErr
+	b := s.bcast
+	b.ALEHold = s.aleHoldsRadio()
+	return b, s.bcastErr
 }
 
 func (s *Stub) BroadcastFramesPerPass(name string, n uint64) int64 {
@@ -1287,6 +1296,9 @@ func (s *Stub) BeaconSendNow() error {
 	defer s.mu.Unlock()
 	if !s.beacon.Running {
 		return ErrDown
+	}
+	if s.aleHoldsRadio() {
+		return ErrBusy
 	}
 	s.beaconSends++
 	return nil

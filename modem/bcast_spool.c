@@ -240,7 +240,7 @@ static void *spool_thread(void *arg)
                 current[0] = '\0';   /* stopped from elsewhere: the next pick takes it again */
         }
 
-        if (!current[0] && st.state != BCAST_TX_SENDING)
+        if (!current[0] && st.state != BCAST_TX_SENDING && bcast_link_tx_allowed())
         {
             char path[1024];
             time_t mtime;

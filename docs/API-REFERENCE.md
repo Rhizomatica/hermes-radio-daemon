@@ -3482,12 +3482,15 @@ curl -sS -X PATCH "$BASE/gps/beacon" \
 - Role: **user**
 - Status: **implemented**
 
+While ALE owns the radio the request is refused and no beacon is queued.
+
 **Responses**
 
 | Status | Meaning | Body |
 | --- | --- | --- |
 | 202 | Queued. |  |
 | 401 | Not logged in, or the session ended (`code` = `unauthenticated`). | `application/problem+json` [Problem](#schema-problem) |
+| 409 | Conflicts with the current state (`code` says which). | `application/problem+json` [Problem](#schema-problem) |
 | 503 | Mercury is not running, so there is no modem to ask (`code` = `not_running`). | `application/problem+json` [Problem](#schema-problem) |
 
 **Example**

@@ -180,16 +180,25 @@ static bool wait_connected(void)
     return false;
 }
 
+static atomic_bool reserved;
+
+static bool tx_allowed(void *user)
+{
+    (void) user;
+    return !atomic_load(&reserved);
+}
+
 static void start_link(void)
 {
     bcast_link_config c = { .mode = MODE, .in_process = &g_fake };
     snprintf(c.incoming_dir, sizeof c.incoming_dir, "%s/in", g_dir);
-    bcast_link_ops ops = { .on_object = on_object, .on_station_frame = on_station };
+    bcast_link_ops ops = { .on_object = on_object, .on_station_frame = on_station, .tx_allowed = tx_allowed };
     TEST_ASSERT_TRUE(bcast_link_start(&c, &ops));
 }
 
 void setUp(void)
 {
+    atomic_store(&reserved, false);
     atomic_store(&g_up, true);
     atomic_store(&g_send_rc, 0);
     memset(&g_car, 0, sizeof g_car);
@@ -306,6 +315,26 @@ static void test_frame_limit(void)
     TEST_ASSERT_EQUAL_INT(0, bcast_link_send_object("b.bin", data, sizeof data, 0, 0, err, sizeof err));
 }
 
+static void test_channel_reservation(void)
+{
+    start_link();
+    TEST_ASSERT_TRUE(wait_connected());
+    uint8_t data[100] = { 1 }, beacon[14] = { 0xE0 };
+    char err[64] = "";
+    TEST_ASSERT_EQUAL_INT(0, bcast_link_send_object("a.bin", data, sizeof data, 0, 0, err, sizeof err));
+    atomic_store(&reserved, true);
+    TEST_ASSERT_TRUE(wait_state(BCAST_TX_STOPPED));
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&g_stops));
+    TEST_ASSERT_EQUAL_INT(EBUSY, bcast_link_send_station_frame(beacon, sizeof beacon));
+    TEST_ASSERT_EQUAL_INT(EBUSY, bcast_link_send_object("a.bin", data, sizeof data, 0, 0, err, sizeof err));
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&g_sends));
+    TEST_ASSERT_EQUAL_INT(0, atomic_load(&g_beacons));
+    g_rx_frame(beacon, sizeof beacon);
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&g_stations));
+    atomic_store(&reserved, false);
+    TEST_ASSERT_EQUAL_INT(0, bcast_link_send_object("a.bin", data, sizeof data, 0, 0, err, sizeof err));
+}
+
 static void test_stop_and_arq(void)
 {
     start_link();
@@ -360,6 +389,7 @@ int main(void)
     RUN_TEST(test_receives);
     RUN_TEST(test_frame_limit);
     RUN_TEST(test_stop_and_arq);
+    RUN_TEST(test_channel_reservation);
     RUN_TEST(test_stop_link);
     int rc = UNITY_END();
 

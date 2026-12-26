@@ -430,3 +430,54 @@ func TestGatewayPersistence(t *testing.T) {
 		})
 	}
 }
+
+// Hold new broadcast work at radiod while ALE owns the channel. The KISS
+// receiver stays connected, and only the queued file goes out on release.
+func TestALEHoldsBroadcasts(t *testing.T) {
+	needGoAPI(t)
+	m := newFakeMercury(t)
+	dir := t.TempDir()
+	d := startAPIDaemon(t, "broadcast_enable = 1", "broadcast_port = "+strconv.Itoa(m.port()),
+		"broadcast_tx_dir = "+filepath.Join(dir, "tx"), "broadcast_rx_dir = "+filepath.Join(dir, "rx"),
+		"callsign = N0CALL", "station_latitude = 51.4779", "station_longitude = -0.0015",
+		"capture_device = null", "playback_device = null", "[ale]", "enable_ale = 1", "start = listen",
+		"self_address = AB1CDE4", "lqa_file = "+filepath.Join(dir, "test.dat"))
+	if strings.Contains(d.Log(), "built without ALE") {
+		t.Skip("daemon built without PC-ALE")
+	}
+	admin, base := setupAPI(t, d), apiBase(d)
+	var conn net.Conn
+	select {
+	case conn = <-m.conn:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no Mercury connection\n%s", d.Log())
+	}
+	r := upload(t, base+"/broadcasts?name=news.txt&passes=1", admin, []byte("bulletin"))
+	if r.status != 201 {
+		t.Fatalf("upload = %d %s", r.status, r.raw)
+	}
+	wantStatus(t, d, "beacon during ALE", callAuth(t, "POST", base+"/gps/beacon/send", "", admin), 409, "busy")
+	if _, err := conn.Write(kissEncode(compactBeacon("B0AB", 4.5, -75.7, 0))); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case frame := <-m.frames:
+		t.Fatalf("broadcast while ALE owned the radio: %x", frame)
+	case <-time.After(1200 * time.Millisecond): // two spool polls and one beacon tick
+	}
+	st := callAuth(t, "GET", base+"/broadcasts", "", admin).body
+	files, _ := st["data"].([]any)
+	if st["ale_hold"] != true || st["connected"] != true || len(files) != 1 || files[0].(map[string]any)["state"] != "waiting" {
+		t.Fatalf("held queue %v", st)
+	}
+	if heard, _ := callAuth(t, "GET", base+"/gps/beacons", "", admin).body["data"].([]any); len(heard) != 1 {
+		t.Fatalf("beacon RX while held %v", heard)
+	}
+	if r := callAuth(t, "POST", base+"/ale/stop", "", admin); r.status != 200 {
+		t.Fatalf("stop ALE = %d %s", r.status, r.raw)
+	}
+	m.next(t, 0x03, 5*time.Second)
+	if st := callAuth(t, "GET", base+"/broadcasts", "", admin).body; st["ale_hold"] != false {
+		t.Fatalf("after release %v", st)
+	}
+}

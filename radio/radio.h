@@ -985,6 +985,13 @@ bool digi_tx_queue_push(digi_tx_queue *q, const char *text);
 bool digi_tx_queue_pop(digi_tx_queue *q, char *out, size_t out_len);
 bool digi_tx_queue_pending(digi_tx_queue *q);   /* true if any text is queued */
 
+/* ALE may lend Mercury the channel for a data session. The broadcast
+ * plane uses the same modem, but is never part of that session. */
+static inline bool radio_broadcast_allowed(const radio *r)
+{
+    return r->owner == RADIO_OWNER_NONE;
+}
+
 /* Whether a modem may transmit on the active profile. On the sBitx, only on
  * a data profile. A Hamlib rig's profile may have no operating_mode set,
  * which reads as voice, and a modem works on it: allowed there. */

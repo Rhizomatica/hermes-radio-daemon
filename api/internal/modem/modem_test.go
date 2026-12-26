@@ -243,6 +243,11 @@ func TestModemChat(t *testing.T) {
 		}
 	}
 	e.Radio.SetModemBusy("arq")
+	e.Radio.SetAle(rad.AleState{Owner: "ale_channel", Handoff: "data"})
+	r := e.Cmd("modem.chat.send", `{"plane":"broadcast","text":"CQ"}`)
+	if er, _ := r["error"].(map[string]any); er["code"] != "busy" {
+		t.Errorf("broadcast on a data link = %v", r)
+	}
 	if r := e.Cmd("modem.chat.send", `{"plane":"arq","text":"over"}`); r["ok"] != true {
 		t.Errorf("send on a session = %v", r)
 	}

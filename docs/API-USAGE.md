@@ -556,6 +556,7 @@ Keep these controls independent.
 | ALE signalling | `2g`, `4g`, or `auto` for a call. Omit `generation` to use the station default. Explicit 4G supports `fast` and `deep`. |
 | Service after linking | `handoff` of `voice` or `data` |
 | Voice over the air | `voice_mode` of `ssb` or `rade` (RADEv2) on an ALE voice call. D-Star is available separately on supported radios. |
+| Broadcast | Short broadcast chat, file carousels and GPS beacons share Mercury with ARQ. Check `ale_hold` in `GET /broadcasts` or the `broadcasts` topic. |
 | Push to talk | `radio.ptt` on the controlling WebSocket. Use the same connection for the browser microphone. |
 
 Changing the audio device must leave the on-air mode and PTT alone. Browser audio
@@ -600,9 +601,18 @@ can be ready before a link exists. A link can also be ready without browser audi
    `call_id` once the radio starts the call. `arq_active` reflects in-process
    Mercury sessions. External RTP Mercury relies on PTT activity. A local
    `completed` result confirms only a successful transport process exit.
+   The transport can finish closing its files while Mercury releases ARQ.
 7. Read `GET /ale/calls` for the last 32 completed attempts, including failures.
    A single ID covers channel retries. The call and transfer histories are in
    memory and reset on daemon restart.
+
+While ALE owns the radio, including listen and scan, queued broadcast files wait
+and incoming broadcasts remain enabled. An interrupted carousel can restart from
+the beginning after release. A manual `POST /gps/beacon/send` returns HTTP 409
+and broadcast `modem.chat.send` returns `busy`. Neither request is queued.
+Periodic beacons retry on their schedule. ARQ chat follows the active session.
+The hold controls what radiod submits to Mercury. It cannot recall frames already
+accepted by an external modem or control another client of that modem.
 
 ## 8. Real-time (WebSocket)
 

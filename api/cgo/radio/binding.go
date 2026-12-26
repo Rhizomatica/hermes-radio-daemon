@@ -660,7 +660,7 @@ func (binding) Broadcast() (Broadcast, error) {
 		return Broadcast{}, err
 	}
 	return Broadcast{
-		Running: bool(b.running), Connected: bool(b.connected),
+		Running: bool(b.running), Connected: bool(b.connected), ALEHold: bool(b.ale_hold),
 		Mode: int(b.mode), ModeName: cstr(b.mode_name[:]),
 		TxDir: cstr(b.tx_dir[:]), RxDir: cstr(b.rx_dir[:]),
 		State: BroadcastState(b.state), Path: cstr(b.path[:]), Name: cstr(b.name[:]),
