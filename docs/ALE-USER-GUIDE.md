@@ -90,6 +90,37 @@ open errors. If an older daemon reports Listen without starting audio, set
 
 ## 3. The ALE page
 
+### Try the demo
+
+Open [ale-demo.html](../gui_interface/web/ale-demo.html) in a browser or use
+**ALE demo** on the station home page. The simulator starts offline and
+generates all of its own events. The illustration shows the two endpoints.
+It does not measure terrain or propagation.
+
+1. Keep **B0AB** as the destination. Switch from **Fast** to **Deep**.
+   At 10.145 MHz the peer heard us at +2 dB. That clears the Deep threshold,
+   so this channel moves ahead of the unmeasured one.
+2. Select **Simulate no answer on the first channel**, choose **RADEv2 voice**
+   and press **Call B0AB**. Watch the attempt counter, setup SNR and voice
+   status. End the link and check the new channel order.
+3. Try **Simulate incoming call** to answer or decline. Use **2G** to try
+   a voice call or **Mercury data** for a data handoff. The simulator models
+   control and readiness only. It sends no audio or application data.
+
+### Connect to a station
+
+Open the station's copy over HTTPS, choose **Connect station**, and sign in
+or reuse the station session. The page clears simulated data. It subscribes to
+`ale.state` and `ale.events` and uses `ale.rank` to preview a destination.
+Hover over an SNR or an unanswered result for its timestamp. **Refresh**
+updates the preview. The scanner can move before the call starts.
+
+Live operation follows your role. Confirm each station action carefully.
+Listen and Scan can answer automatically when the station is configured to
+do so. Disconnecting closes the display only. End any call separately.
+
+### Standard controls
+
 Open `https://<station>:8080/ale.html` and log in. The top line shows the mode, the state, whether the radio is
 transmitting, and who may use the radio.
 
@@ -178,6 +209,13 @@ List them in `/etc/hermes/ale-channels.ale`, the same on every station:
 
 Start every station in **Scan**. A caller tries the channels in turn until the other station answers. Keep the
 list short: each channel makes every call longer.
+
+4G uses the lower of the recent receive SNR and the SNR reported by the peer.
+If only one is known, it uses that one. Good channels come first, then unknown,
+weak and unanswered channels. An unanswered attempt stays last until a matching
+confirmation arrives or the penalty expires. Set `lqa_max_age_h` in `[ale]`
+to change the lifetime of each observation (1 to 720 hours, default 24).
+The order stays fixed through one call. In Listen, 4G uses only the dial.
 
 The antenna has to be matched on every channel of the list. Check the SWR on each one before leaving a
 station scanning.

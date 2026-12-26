@@ -1522,14 +1522,22 @@ step or type a frequency, or **Next / Prev station** to seek: it steps through t
 seen. Stations found are listed to go back to. With `rtc.offer`, **Listen** plays the receiver
 (receive only); with `noise_reduction` in the state, a switch turns the profile's on and off.
 
-`https://<station>:8080/ale.html` is ALE 2G on this API (`gui_interface/web/ale.html`): it
+`https://<station>:8080/ale.html` operates 2G ALE and 4G WALE on this API. It
 subscribes to `ale.state` and `ale.events`, shows the mode, the link layer's state, the peer,
 the channel and who may key the radio, and logs every event (each word decoded, with its
 receiver and votes, can be hidden). **Monitor**, **Listen** and **Scan** are `ale.stop` and
 `ale.start`; a call takes an address and an optional AMD message (`ale.call`); a call for the
 station, without `ale:auto_respond`, asks **Accept** or **Reject**; **Terminate link** and
 **Sound** are `ale.terminate` and `ale.sound`. The buttons follow the session's role and the state.
-The main page links the four pages.
+
+Open [ale-demo.html](gui_interface/web/ale-demo.html) locally to try the
+[interactive walkthrough](docs/ALE-USER-GUIDE.md#3-the-ale-page) with no radio.
+The installed page at `https://<station>:8080/ale-demo.html` starts in the same
+simulator. **Connect station** switches to `hermes.v1` for live operation.
+`ale.rank` gives read-only clients the current 4G channel order and both SNRs.
+To run the optional browser test, install Playwright for Node and its Chromium,
+then run `ALE_DEMO_BROWSER=1 make integration-test`. Set `CHROMIUM` to the path
+of a system Chromium executable to use that instead.
 
 A daemon built without Go answers `/api/v2` with 503 (`not_supported`).
 Errors are RFC 9457 `application/problem+json` with a stable `code`, and every

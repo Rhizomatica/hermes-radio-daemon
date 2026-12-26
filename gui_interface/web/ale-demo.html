@@ -1,0 +1,643 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HERMES · ALE console</title>
+<style>
+:root{color-scheme:dark;--bg:#081319;--panel:#102129;--line:#263b44;--ink:#f0f7f5;--dim:#9fb5bd;--mint:#63edc7;--gold:#ffbf69;--red:#ff928d;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.45 system-ui,sans-serif}
+header{border-bottom:1px solid var(--line);background:#0d1b22}
+nav,main{max-width:1280px;margin:auto;padding:0 32px}
+nav,.row,.group,.seg{display:flex;align-items:center;gap:12px}
+nav{min-height:74px}
+nav strong{font-size:18px;letter-spacing:3px}
+nav h1{font-size:16px;font-weight:500;border-left:1px solid #395059;padding-left:18px;margin-left:4px}
+#clock{margin-left:auto;font:14px var(--mono);color:var(--dim)}
+svg.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#logo{width:34px;height:34px;color:var(--mint)}
+main{display:grid;grid-template-columns:minmax(0,1.88fr) minmax(340px,1fr);gap:20px;margin:26px auto}
+section,dialog{background:var(--panel);border:1px solid var(--line);border-radius:16px;min-width:0;overflow:hidden;padding:22px 24px;color:inherit}
+#controls{grid-area:1/2/3/3}
+#activity,#error,footer{grid-column:1/-1}
+h1,h2,p{margin:0}
+h2{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:620;letter-spacing:-.3px}
+h2 svg{color:var(--mint)}
+.row{justify-content:space-between}
+.small,small,label,footer{font-size:13px;color:var(--dim)}
+.kicker,th,.pill,#status{font:600 12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--dim)}
+.pill,#status{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;letter-spacing:.6px;padding:7px 10px;background:#1a3538;border-radius:6px;color:var(--mint)}
+#status{background:#352f25;color:var(--gold);margin-left:8px}
+#status.live{background:#1a3538;color:var(--mint)}
+#status:before,#rx:before,.quality:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%;display:inline-block}
+button,input,select{font:inherit;color:inherit;background:#0b1a21;border:1px solid #34505b;border-radius:8px;padding:10px 12px;min-width:0}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;background:#172b34;font-size:14px;font-weight:560}
+button:enabled:hover{border-color:var(--mint);filter:brightness(1.13)}
+button:disabled{opacity:.42;cursor:default}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.primary{background:var(--gold);border-color:transparent;color:#281b09;font-weight:700;font-size:16px;min-height:46px}
+.danger,.error,#error,#rx.tx{color:var(--red)}
+#error{padding:10px 16px;border:1px solid #724744;border-radius:10px}
+.seg{padding:3px;background:#09171e;border-radius:9px;gap:3px;border:1px solid var(--line)}
+.seg button{background:transparent;border:0;padding:7px 14px;flex:1;color:var(--dim);border-radius:6px}
+.seg button[aria-pressed=true]{color:var(--mint);background:#1b3c3e;opacity:1}
+#hero{position:relative;min-height:320px;background:radial-gradient(ellipse at 50% 65%,#215251,transparent 65%),linear-gradient(155deg,#102630,#0d1b26);isolation:isolate;display:flex;flex-direction:column;justify-content:space-between;padding:0}
+#hero:before{content:"";position:absolute;inset:0;background:linear-gradient(#87ffe707 1px,transparent 1px),linear-gradient(90deg,#87ffe707 1px,transparent 1px);background-size:36px 36px;z-index:-2}
+#hero>div{padding:20px 24px 0}
+#hero .readout{justify-content:flex-start;align-items:baseline;gap:14px;margin-top:8px}
+#hz{font:500 clamp(31px,3.8vw,54px)/1.1 var(--mono);letter-spacing:-2px}
+#band{font:16px var(--mono);color:var(--dim)}
+#land{width:100%;height:166px;display:block}
+#land text{font:bold 16px var(--mono);fill:#e9fff9;letter-spacing:1px;text-anchor:middle;paint-order:stroke;stroke:#122e33;stroke-width:5px}
+#path{fill:none;stroke:#8ad6cb;stroke-dasharray:6 8;opacity:.65;stroke-width:1.7}
+#land.active #path{stroke:var(--gold);opacity:1;stroke-width:3;animation:travel 1.1s linear infinite}
+@keyframes travel{to{stroke-dashoffset:-56}}
+@media(prefers-reduced-motion:reduce){#land.active #path{animation:none}}
+#hero .strip{padding:13px 22px;background:#0a1a21ab;border-top:1px solid #355059;font:14px var(--mono);flex-wrap:wrap}
+#detail{color:var(--mint)}
+#hero .seg button{padding:6px 12px;font-size:13px}
+#controls form,.stack{display:grid;gap:14px}
+#controls h2{margin-bottom:18px}
+label,.field{display:grid;gap:6px;font-weight:500}
+input,select{width:100%;font-size:15px;color:var(--ink)}
+input{font-family:var(--mono)}
+#peer{letter-spacing:2px;font-size:18px}
+input::placeholder{color:#829aa5;letter-spacing:0;font:14px system-ui}
+.group>*{flex:1;min-width:0}
+#sounds{border-top:1px solid var(--line);margin-top:18px;padding-top:18px}
+#incoming{width:100%;margin-top:12px;background:none;border:1px dashed #3f626b;color:#b1cbd2}
+#retryOption{display:flex;align-items:center;margin-top:12px;gap:8px;cursor:pointer}
+#retry{width:16px;height:16px;margin:0;accent-color:var(--mint)}
+#session{overflow-wrap:anywhere;margin-bottom:16px}
+#headline{font:23px var(--mono);color:var(--mint)}
+#session p{white-space:pre-line}
+#rankInfo{margin:6px 0 12px}
+.scroll{overflow:auto;max-height:294px}
+table{width:100%;border-spacing:0;white-space:nowrap;text-align:left;font:14px var(--mono)}
+td,th{padding:11px 6px;border-bottom:1px solid var(--line)}
+th{font-size:11px;letter-spacing:.7px}
+td:first-child{width:7%;color:var(--dim)}
+tr:last-child td{border-bottom:0}
+tr:first-child td:first-child{color:var(--mint)}
+td small{font-size:11px}
+.meter{display:inline-block;margin-right:8px;width:50px;height:10px;background:repeating-linear-gradient(90deg,transparent 0 4px,var(--panel) 4px 6px),linear-gradient(90deg,var(--tone) var(--value),#30424b var(--value))}
+.quality{display:flex;gap:7px;align-items:center;color:var(--dim);font:13px system-ui;text-transform:capitalize}
+.good{color:var(--mint)}.weak{color:var(--gold)}.unanswered{color:var(--red)}
+#events{max-height:240px;overflow:auto;list-style:none;padding:0;margin:13px 0 0}
+#events li{display:grid;grid-template-columns:84px 86px 1fr;gap:10px;padding:10px 0;align-items:center;border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+time,#events b{font:13px var(--mono);color:var(--dim)}
+#events b{color:var(--mint);text-transform:uppercase}
+.plain{background:none;border:0;padding:5px;color:var(--dim)}
+dialog{max-width:min(420px,95vw);padding:26px}
+dialog::backdrop{background:#010a10cd}
+footer{padding-bottom:10px}
+@media(max-width:1040px){
+  nav,main{padding:0 16px;gap:14px}section{padding:18px}
+  .meter,nav h1{display:none}#hero>div{padding:16px 16px 0}
+  #hero .seg button{padding:6px 9px}#hero .strip{font-size:12px}
+}
+@media(max-width:790px){
+  main{grid-template-columns:minmax(0,1fr);max-width:620px;margin:14px auto}
+  #controls{grid-area:auto}#clock{display:none}#status{margin-left:auto}
+  #land{height:auto}#hero{min-height:0}#hz{font-size:38px}
+}
+@media(max-width:510px){
+  nav,main{padding:0 10px;gap:9px}nav{min-height:62px}nav strong{font-size:14px;letter-spacing:1px}
+  #logo{width:25px}#status{font-size:10px;padding:6px}#connect{font-size:12px;padding:8px}
+  section{padding:14px}#hero>div{padding:14px 12px 0}#hero .strip{padding:12px}
+  #hero .seg button{padding:6px 8px}#hero .pill{font-size:11px}#hero .row{gap:6px}
+  #hz{font-size:32px}#band{font-size:13px}#land text{font-size:24px}
+  td,th{font-size:11px;padding:10px 3px;letter-spacing:0}.quality{font-size:11px;gap:4px}
+  td small{display:block;font-size:10px}#events li{grid-template-columns:61px 58px 1fr;gap:6px}
+  time,#events b{font-size:11px}#events li{font-size:13px}#connect svg{display:none}
+}
+@media(max-width:375px){
+  nav strong{display:none}#hero>div>.row{flex-wrap:wrap}
+}
+</style>
+</head>
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="tower" viewBox="0 0 24 24"><circle cx="12" cy="8" r="1.5"/><path d="M8 4a6 6 0 0 0 0 8M16 4a6 6 0 0 1 0 8M5 1a10 10 0 0 0 0 14M19 1a10 10 0 0 1 0 14M12 10 7 22m5-12 5 12m-8-4h6"/></symbol>
+<symbol id="waves" viewBox="0 0 24 24"><path d="M2 10v4m4-8v12m4-16v20m4-15v10m4-12v14m4-9v4"/></symbol>
+<symbol id="bars" viewBox="0 0 24 24"><path d="M3 20v-3m6 3v-8m6 8V7m6 13V2" stroke-width="3"/></symbol>
+<symbol id="log" viewBox="0 0 24 24"><path d="M2 12h5l3-9 5 18 3-9h4"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M21 5v6h-6M21 11a9 9 0 1 0-2 7"/></symbol>
+</svg>
+<header><nav>
+<svg class="icon" id="logo"><use href="#tower"/></svg><strong>HERMES</strong><h1>ALE console</h1>
+<time id="clock"></time><span id="status"></span><button id="connect">Connect station</button>
+</nav></header>
+<main>
+<p id="error" role="alert" hidden></p>
+<section id="hero" aria-label="Station">
+<div>
+  <div class="row"><span id="rx" class="pill"></span>
+    <div id="modes" class="seg" aria-label="Station mode"><button value="monitor">Monitor</button><button value="listen">Listen</button><button value="scan">Scan</button></div>
+  </div>
+  <div class="row readout"><span id="hz"></span><span id="band"></span></div>
+</div>
+<svg id="land" viewBox="0 0 760 166" preserveAspectRatio="none" aria-label="Schematic radio path">
+<defs>
+  <g id="mast" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M-12 60 0 0 12 60M-10 50 7 36-4 22 2 12M10 50-7 36 4 22-2 12M-24 56 0 17 24 56" />
+    <circle r="5" fill="currentColor"/><circle r="12" opacity=".65"/><circle r="20" opacity=".32"/>
+  </g>
+</defs>
+<g id="terrain"></g><path id="path" d="M134 72 Q380 -44 626 72"/>
+<use href="#mast" x="134" y="72" color="#69fdd0"/><use href="#mast" x="626" y="72" color="#ffc674"/>
+<text id="local" x="134" y="35"></text><text id="remote" x="626" y="35"></text>
+</svg>
+<div class="row strip"><span id="detail"></span><span id="summary"></span></div>
+</section>
+<section id="controls">
+<h2><svg class="icon"><use href="#tower"/></svg>Call control</h2>
+<div id="session" class="stack" hidden aria-live="polite">
+  <p id="headline"></p><p id="callInfo"></p><p id="message"></p>
+  <div class="group" id="answer"><button id="accept" class="primary">Answer</button><button id="reject" class="danger">Decline</button></div>
+  <button id="terminate" class="danger">End link</button>
+</div>
+<form id="callForm">
+<label>Destination<input id="peer" maxlength="15" placeholder="ALE address" autocomplete="off" spellcheck="false"></label>
+<div class="field"><span class="small">Generation</span><div class="seg" id="gen"><button type="button" value="2g">2G</button><button type="button" value="4g">4G WALE</button><button type="button" value="auto">Auto</button></div></div>
+<div class="group">
+<label>Waveform<select id="wave"><option value="fast">Fast</option><option value="deep">Deep</option></select></label>
+<label>After link<select id="service"><option value="">Station default</option><option value="voice/ssb">SSB voice</option><option value="voice/rade">RADEv2 voice</option><option value="data">Mercury data</option></select></label>
+</div>
+<label>AMD message<input id="amd" placeholder="Optional short message" maxlength="90" autocomplete="off" spellcheck="false"></label>
+<button id="call" class="primary"><svg class="icon"><use href="#waves"/></svg><span id="callLabel">Place call</span></button>
+</form>
+<div id="sounds" class="group"><button id="tis" title="Sound and listen for calls">Sound TIS</button><button id="twas" title="Sound without inviting calls">Sound TWAS</button></div>
+<button id="incoming">Simulate incoming call</button>
+<label id="retryOption"><input type="checkbox" id="retry">Simulate no answer on the first channel</label>
+</section>
+<section id="rank">
+<div class="row"><h2><svg class="icon"><use href="#bars"/></svg>Channel order</h2><button class="plain" id="refresh"><svg class="icon"><use href="#refresh"/></svg>Refresh</button></div>
+<p class="small" id="rankInfo"></p>
+<div class="scroll"><table hidden id="table"><thead><tr><th>#</th><th>MHz</th><th>RX · dB</th><th>Peer · dB</th><th>Quality</th></tr></thead><tbody id="rows"></tbody></table></div>
+</section>
+<section id="activity">
+<div class="row"><h2><svg class="icon"><use href="#log"/></svg>Activity</h2><button class="plain" id="clear">Clear log</button></div>
+<ol id="events"></ol>
+</section>
+<footer class="row"><span>Automatic link establishment</span><span>hermes.v1 · UTC</span></footer>
+</main>
+<dialog id="login">
+<form class="stack" id="loginForm">
+<h2>Connect to radiod</h2>
+<p class="small">Use your station session or sign in. Connecting reads ALE state and events. Live radio actions require confirmation.</p>
+<label>Station URL<input type="url" required id="url" placeholder="https://station:8080"></label>
+<label>Username<input id="user" autocomplete="username"></label>
+<label>Password<input type="password" id="password" autocomplete="current-password"></label>
+<p class="small">For same-origin access, open ale-demo.html on the station. Prefer HTTPS for credentials.</p>
+<p id="loginError" class="error" role="alert"></p>
+<div class="group"><button type="button" id="back">Cancel</button><button class="primary" id="loginButton">Connect</button></div>
+<button id="restart" type="button" class="plain">Return to simulator</button>
+</form>
+</dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const put = (id, value) => $(id).textContent = value;
+const utc = () => new Date().toISOString();
+const tick = () => put('clock', utc().slice(11,19) + ' UTC');
+tick();
+setInterval(tick, 1000);
+
+// A schematic, independent of propagation and receiver data.
+for (let i=0; i<35; i++) {
+  const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+  let d = 'M0 180';
+  for (let x=0; x<=760; x+=2) {
+    const t = x+i*2.7;
+    const y = 82+i*3.1+18*Math.cos(t/60+i*.07)+11*Math.cos(t/31-i*.12)
+      +7*Math.sin(t/16)+3*Math.cos(t/7)+2*Math.sin(t/3+i*.3);
+    d += 'L'+x+' '+Math.round(y);
+  }
+  path.setAttribute('d', d+'V180Z');
+  path.setAttribute('fill', i<15?'#12333b':'#0d252e');
+  path.setAttribute('stroke', 'rgba(95,223,191,'+(.11+.26*Math.sin(i/34*Math.PI))+')');
+  path.setAttribute('stroke-width', '.85');
+  $('terrain').append(path);
+}
+let demo, state, generation, commands, preview, socket, pending, lastAMD;
+let next = 0, revision = 0, refreshTimer;
+const target = () => $('peer').value.trim();
+const valid = peer => /^[A-Z0-9@?]{1,15}$/.test(peer);
+const may = cmd => state.running && (demo || commands.includes('ale.'+cmd));
+const db = n => n == null ? '—' : (n>0?'+':'') + Number(n.toFixed(1));
+const mhz = hz => (hz/1e6).toFixed(6);
+const linking = () => ['listen','scan'].includes(state.mode);
+function error(text) {
+  put('error', text);
+  $('error').hidden = !text;
+}
+function event(e) {
+  if (e.kind==='word') return;
+  if (e.call_id && e.text && ['amd','call'].includes(e.kind)) {
+    lastAMD = e;
+    if (state.call_waiting) render();
+  }
+  const li = document.createElement('li');
+  for (const [tag, value] of [
+    ['time',(e.at || utc()).slice(11,19)],
+    ['b',e.kind.replaceAll('_',' ')],
+    ['span',[e.generation?.toUpperCase(), e.peer, e.frequency_hz && mhz(e.frequency_hz)+' MHz', e.text].filter(Boolean).join(' · ')]
+  ]) {
+    const child = document.createElement(tag);
+    child.textContent = value;
+    li.append(child);
+  }
+  $('events').prepend(li);
+  if ($('events').children.length>80) $('events').lastChild.remove();
+}
+function render() {
+  const a = state, c = a.call, w = c?.wale, idle = !c && linking() && ['IDLE','SCANNING'].includes(a.state);
+  const peer = c?.peer || target();
+  put('local', a.self || '—');
+  put('remote', peer || '—');
+  for (const id of ['local','remote']) {
+    const label = $(id);
+    label.setAttribute('textLength',Math.min(214,label.textContent.length*(innerWidth<=510?16:11)));
+    label.setAttribute('lengthAdjust','spacingAndGlyphs');
+  }
+  put('hz', a.frequency_hz ? mhz(a.frequency_hz).replace(/(\d{3})$/, ' $1') : '—.——— ———');
+  put('band', 'MHz  '+(a.sideband || '').toUpperCase());
+  put('rx', !a.running ? 'Offline' : (a.transmitting?'TX':'RX')+' · '+a.state);
+  $('rx').classList.toggle('tx', !!a.transmitting);
+  $('land').classList.toggle('active', !!c || !!a.transmitting);
+  put('detail', c ? [c.generation.toUpperCase(),c.phase,c.service,c.voice_mode].filter(Boolean).join(' · ') :
+      !a.running ? 'No station data' : a.mode==='scan' ? 'Scanning '+a.channels+' channels' :
+      a.mode==='listen' ? 'Listening on dial' : 'Passive monitor');
+  put('summary', !a.running ? '' : a.rade_sync ? 'RADEv2 sync · '+db(a.rade_snr_db)+' dB' :
+      a.voice_ready ? 'Voice ready' : a.arq_active ? 'ARQ active' :
+      w?.attempt ? 'Attempt '+w.attempt+' / '+w.channels : 'Auto-answer '+(a.auto_respond?'on':'off'));
+  for (const b of $('modes').children) {
+    b.setAttribute('aria-pressed', b.value===a.mode);
+    b.disabled = !!pending || !!c || b.value===a.mode || (b.value==='scan' && !a.channels) ||
+      !may(b.value==='monitor'?'stop':'start');
+  }
+  $('callForm').hidden = !!c;
+  $('session').hidden = !c;
+  if (c) {
+    put('headline', (a.call_waiting?'Incoming':c.phase.toUpperCase())+' · '+peer);
+    put('callInfo', [
+      [c.direction,c.generation.toUpperCase(),w?.waveform,c.service,c.voice_mode].filter(Boolean).join(' · '),
+      w && 'Setup SNR · RX '+db(w.rx_snr_db)+' / peer '+db(w.peer_snr_db)+' dB',
+      'Call #'+c.id
+    ].filter(Boolean).join('\n'));
+    put('message',lastAMD?.call_id===c.id ? lastAMD.text : '');
+    $('answer').hidden = !a.call_waiting;
+    for (const cmd of ['accept','reject']) $(cmd).disabled = !!pending || !may(cmd);
+    const calling = c.direction==='outgoing' && c.phase==='calling';
+    $('terminate').hidden = !!a.call_waiting;
+    $('terminate').disabled = !!pending || !may('terminate') || !(calling || (a.state==='LINKED' && c.phase!=='ending'));
+    put('terminate', calling?'Cancel call':'End link');
+  }
+  for (const b of $('gen').children) b.setAttribute('aria-pressed', b.value===generation);
+  $('wave').disabled = generation!=='4g';
+  $('wave').parentElement.hidden = generation!=='4g';
+  const unmapped = generation==='4g' && preview?.mapped===false;
+  $('call').disabled = !!pending || !idle || !may('call') || !valid(peer) || unmapped;
+  put('callLabel', valid(peer)?'Call '+peer:'Place call');
+  $('sounds').hidden = !!c;
+  $('tis').disabled = $('twas').disabled = !!pending || !idle || !may('sound');
+  $('incoming').hidden = !demo || !!c;
+  $('incoming').disabled = !idle;
+  $('retryOption').hidden = !demo || !!c || a.mode!=='scan' || generation==='2g' || peer!=='B0AB';
+  $('refresh').disabled = !linking() || !may('rank') || !valid(peer) || generation==='2g' || !!c;
+}
+function showPlan(plan, reason) {
+  preview = plan;
+  render();
+  $('table').hidden = !plan;
+  $('rows').replaceChildren();
+  if (!plan) return put('rankInfo', reason);
+  put('rankInfo', plan.to+' · '+plan.waveform.toUpperCase()+' WALE · '+
+      (!plan.mapped?'No remote 4G mapping':state.mode==='listen'?'Current dial only':'Best first by weaker SNR'));
+  for (const [i,q] of plan.channels.entries()) {
+    const tr = $('rows').insertRow();
+    tr.insertCell().textContent = String(i+1).padStart(2,'0');
+    const dial = tr.insertCell();
+    dial.textContent = mhz(q.frequency_hz)+' ';
+    const side = document.createElement('small');
+    side.textContent = q.sideband;
+    dial.append(side);
+    for (const dir of ['rx','peer']) {
+      const td = tr.insertCell(), n = q[dir+'_snr_db'];
+      const meter = document.createElement('span');
+      meter.className = 'meter';
+      meter.style.setProperty('--value', (n==null?0:Math.min(100,Math.max(8, (n+10)*4)))+'%');
+      meter.style.setProperty('--tone', n>=(plan.waveform==='fast'?5:-5)?'var(--mint)':'var(--gold)');
+      td.append(meter, db(n));
+      td.title = q[dir+'_at'] || 'No recent sample';
+    }
+    const label = document.createElement('span');
+    label.className = 'quality '+q.quality;
+    label.textContent = q.quality;
+    label.title = q.unanswered_at || '';
+    tr.insertCell().append(label);
+  }
+}
+function refresh(delay=0) {
+  const version = ++revision;
+  clearTimeout(refreshTimer);
+  const to = target();
+  const reason = !state.running ? 'Waiting for station data' :
+    !linking() ? 'Choose Listen or Scan to preview WALE channels.' :
+    generation==='2g' ? '2G uses PC-ALE channel selection. Choose 4G to preview WALE.' :
+    !valid(to) ? 'Enter a destination using A–Z, 0–9, @ or ?.' :
+    !may('rank') ? 'This station does not advertise ale.rank.' : '';
+  if (reason) return showPlan(null,reason);
+  const args = {to};
+  if (generation==='4g') args.waveform = $('wave').value;
+  if (demo) return showPlan(simPlan(args));
+  showPlan(null,'Reading channel history…');
+  refreshTimer = setTimeout(()=>{
+    send('rank',args, reply=>{
+      if (revision===version) showPlan(reply.ok?reply.data:null,reply.error?.message || 'Channel history unavailable');
+    });
+  },delay);
+}
+function applyState(data, snapshot=false) {
+  const old = state;
+  state = Object.assign({},snapshot?{}:old,data);
+  render();
+  if (state.call && !old.call) {
+    ++revision;
+    clearTimeout(refreshTimer);
+    if (preview?.to!==state.call.peer || state.call.direction==='incoming' || state.call.generation!=='4g')
+      showPlan(null,'Channel preview resumes after this call.');
+  } else if (snapshot || old.mode!==state.mode || old.running!==state.running || old.channels!==state.channels ||
+      (old.call && !state.call) || (state.mode==='listen' && old.frequency_hz!==state.frequency_hz)) refresh();
+}
+
+// The simulator has no socket. Its timers and history are discarded before live login.
+const jobs = new Set();
+function later(ms,fn) {
+  const id = setTimeout(()=>{ jobs.delete(id); if (demo) fn(); },ms);
+  jobs.add(id);
+}
+function stopJobs() {
+  for (const id of jobs) clearTimeout(id);
+  jobs.clear();
+}
+const initialChannels = [
+  [7050000,'LSB',14,11], [10145000,'USB',9,2], [14109000,'USB',null,null], [5357000,'USB',-6,-8,true]
+];
+let examples;
+function simPlan({to,waveform='fast'}) {
+  const channels = examples.filter(([hz])=>state.mode==='scan' || state.frequency_hz===hz)
+    .map(([hz,side,rx,peer,miss])=>{
+      if (to!=='B0AB') rx=peer=miss=null;
+      const score = Math.min(rx,peer);
+      return {frequency_hz:hz,sideband:side,rx_snr_db:rx,peer_snr_db:peer,score,
+        quality:miss?'unanswered':rx==null?'unknown':score>=(waveform==='fast'?5:-5)?'good':'weak'};
+    });
+  const order=['good','unknown','weak','unanswered'];
+  channels.sort((a,b)=>order.indexOf(a.quality)-order.indexOf(b.quality) || b.score-a.score);
+  return {channels,to,waveform,mapped:['B0AB','B0AC'].includes(to)};
+}
+function simIdle(mode=state.mode) {
+  stopJobs();
+  applyState({call:null,call_waiting:false,transmitting:false,voice_ready:false,arq_active:false,
+    rade_sync:false,mode,state:mode==='scan'?'SCANNING':mode==='listen'?'IDLE':'OFF'});
+  event({kind:'mode',text:mode==='scan'?'Scanning resumed':mode});
+  function scan() {
+    const idx = examples.findIndex(([hz])=>state.frequency_hz===hz);
+    const [frequency_hz,sideband] = examples[(idx+1)%examples.length];
+    applyState({frequency_hz,sideband});
+    later(4200,scan);
+  }
+  if (mode==='scan') later(4200,scan);
+}
+function simLink(c) {
+  const rade = c.voice_mode==='rade';
+  applyState({state:'LINKED',call_waiting:false,transmitting:false,
+    call:{...c,phase:'active'},voice_ready:c.service==='voice',
+    arq_active:c.service==='data',rade_sync:rade,rade_snr_db:rade?12:null});
+  event({kind:'linked',peer:c.peer,generation:c.generation,text:c.voice_mode || c.service});
+}
+function simulate(cmd,args) {
+  stopJobs();
+  if (cmd==='start' || cmd==='stop') return simIdle(args.mode || 'monitor');
+  if (cmd==='terminate' || cmd==='reject') {
+    event({kind:'ended',peer:state.call.peer,text:cmd==='reject'?'Declined':'Operator ended call'});
+    return simIdle();
+  }
+  if (cmd==='accept') return simLink(state.call);
+  if (cmd==='sound') {
+    applyState({state:'SOUNDING',transmitting:true});
+    event({kind:'sound',generation:args.generation || '4g',text:args.twas?'TWAS':'TIS',frequency_hz:state.frequency_hz});
+    return later(1800,()=>simIdle());
+  }
+  const incoming = cmd==='incoming', peer = args.to || 'B0AC';
+  const plan = simPlan({to:peer,waveform:args.waveform});
+  const gen = args.generation==='auto' ? (plan.mapped?'4g':'2g') : args.generation || '4g';
+  const c = {id:String(++next),peer,generation:gen,phase:incoming?'ringing':'calling',
+    direction:incoming?'incoming':'outgoing',service:args.handoff || 'voice',
+    voice_mode:args.handoff ? args.voice_mode : 'ssb'};
+  if (gen==='4g') c.wale = {waveform:plan.waveform,channels:plan.channels.length,attempt:incoming?0:1};
+  const channel = incoming || gen==='2g' ? state : plan.channels[0];
+  applyState({call:c,state:incoming?'RINGING':'CALLING',call_waiting:incoming,transmitting:!incoming,
+    frequency_hz:channel.frequency_hz,sideband:channel.sideband});
+  event({kind:'call',peer,call_id:c.id,generation:gen,text:incoming?'READY FOR VOICE':args.amd || 'Link request'});
+  if (incoming) return;
+  const retry = c.wale && peer==='B0AB' && plan.channels.length>1 && $('retry').checked;
+  if (retry) later(2100,()=>{
+    examples.find(row=>row[0]===channel.frequency_hz)[4] = true;
+    event({kind:'timeout',peer,frequency_hz:channel.frequency_hz,text:'No answer · trying next channel'});
+    const second = plan.channels[1];
+    c.wale.attempt = 2;
+    applyState({call:c,frequency_hz:second.frequency_hz,sideband:second.sideband});
+  });
+  later(retry?4200:1900,()=>{
+    if (c.wale) {
+      const rx = retry?12:14, peerDB = retry?9:11;
+      Object.assign(c.wale,{rx_snr_db:rx,peer_snr_db:peerDB});
+      if (peer==='B0AB') {
+        const row = examples.find(r=>r[0]===state.frequency_hz);
+        row[2]=row[2]==null?rx:(row[2]+rx)/2;
+        row[3]=row[3]==null?peerDB:(row[3]+peerDB)/2;
+        row[4]=false;
+      }
+    }
+    simLink(c);
+  });
+}
+
+// No automatic reconnect or command replay. Only a fresh hello enables controls.
+const replies = new Map();
+function reset(sim) {
+  stopJobs();
+  clearTimeout(refreshTimer);
+  ++revision;
+  if (socket) socket.close();
+  socket = pending = preview = lastAMD = null;
+  replies.clear();
+  demo = sim;
+  state = {};
+  commands = [];
+  generation = '4g';
+  $('events').replaceChildren();
+  $('peer').value = sim?'B0AB':'';
+  $('wave').value = 'fast';
+  $('retry').checked = false;
+  $('service').value = $('amd').value = '';
+  $('status').classList.remove('live');
+  put('status',sim?'Simulator · no RF':'Offline');
+  put('connect','Connect station');
+  error('');
+  if (sim) {
+    examples = initialChannels.map(row=>row.slice());
+    applyState({running:true,mode:'scan',state:'SCANNING',self:'B0AA',frequency_hz:7050000,sideband:'LSB',channels:4},true);
+    event({kind:'ready',text:'Simulator started · no radio connected'});
+    event({kind:'sounding',peer:'B0AB',generation:'4g',frequency_hz:7050000,text:'Received at +14 dB'});
+    simIdle('scan');
+  } else refresh();
+}
+function send(cmd,args,done) {
+  if (socket?.readyState!==WebSocket.OPEN)
+    return done({ok:false,error:{message:'Connection lost. Check the station before retrying.'}});
+  const id = String(++next);
+  replies.set(id,done);
+  socket.send(JSON.stringify({type:'cmd',id,cmd:'ale.'+cmd,args}));
+  setTimeout(()=>{
+    if (replies.delete(id)) done({ok:false,error:{message:'No reply. Check station state before retrying.'}});
+  },10000);
+}
+function connect(origin,token) {
+  reset(false);
+  const ws = new WebSocket(origin.replace(/^http/,'ws')+'/api/v2/ws',
+    token?['hermes.v1','hermes.token.'+token]:['hermes.v1']);
+  socket = ws;
+  put('status','Connecting');
+  put('connect','Disconnect');
+  ws.onmessage = ({data})=>{
+    if (ws!==socket) return;
+    const m = JSON.parse(data);
+    if (m.type==='hello') {
+      commands = m.commands || [];
+      put('status','Live · '+m.role);
+      $('status').classList.add('live');
+      if (!m.topics?.includes('ale.state')) return error('This station has no ALE support.');
+      ws.send(JSON.stringify({type:'subscribe',id:'sub',topics:['ale.state','ale.events']}));
+    } else if (m.type==='event' && m.topic==='ale.state') {
+      applyState(m.data,m.snapshot);
+    } else if (m.type==='event' && m.topic==='ale.events') {
+      event(m.data);
+    } else if (m.type==='reply') {
+      if (m.id==='sub' && !m.ok) error(m.error?.message || 'ALE unavailable');
+      const done = replies.get(m.id);
+      replies.delete(m.id);
+      if (done) done(m);
+    }
+  };
+  ws.onclose = ()=>{
+    if (ws!==socket) return;
+    reset(false);
+    error('Disconnected. Check the station address, session and ALE availability. No commands were replayed.');
+  };
+}
+$('connect').onclick = ()=>{
+  if (socket) {
+    if (confirm('Disconnect this display? Any station activity will continue.')) reset(true);
+    return;
+  }
+  $('url').value ||= location.host ? location.origin : '';
+  $('restart').hidden = demo;
+  put('loginError','');
+  $('login').showModal();
+};
+$('back').onclick = ()=>$('login').close();
+$('restart').onclick = ()=>{ $('login').close(); reset(true); };
+$('login').onclose = ()=>{ $('password').value=''; };
+$('loginForm').onsubmit = async ev=>{
+  ev.preventDefault();
+  const button = $('loginButton');
+  button.disabled = true;
+  try {
+    const url = new URL($('url').value);
+    if (!['http:','https:'].includes(url.protocol) || url.username || url.password)
+      throw Error('Use an HTTP or HTTPS station URL.');
+    const username=$('user').value, password=$('password').value;
+    let token;
+    if (username || password) {
+      if (url.protocol==='http:' && !['127.0.0.1','localhost','[::1]'].includes(url.hostname) &&
+          !confirm('Send credentials in clear text to '+url.origin+'?')) return;
+      const r = await fetch(url.origin+'/api/v2/session',{method:'POST',redirect:'error',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password}),signal:AbortSignal.timeout(10000)});
+      const body = await r.json();
+      if (r.status!==201 || !body.token) throw Error(body.detail || 'Login failed');
+      token = body.token;
+    } else if (url.origin===location.origin) {
+      try {
+        if (sessionStorage.getItem('hermes.station')===url.host) token=sessionStorage.getItem('hermes.token');
+      } catch {}
+    }
+    if (!$('login').open) return;
+    connect(url.origin,token);
+    $('login').close();
+  } catch(e) { put('loginError',e.message); }
+  finally {button.disabled=false;}
+};
+function act(cmd,args={}) {
+  if (pending) return;
+  error('');
+  if (demo) return simulate(cmd,args);
+  if (!may(cmd)) return;
+  const action = [cmd,args.to || state.call?.peer,args.mode,args.generation,args.waveform,
+    args.handoff,args.voice_mode,cmd==='sound'?(args.twas?'TWAS':'TIS'):'',args.amd].filter(Boolean).join(' · ');
+  if (!confirm('Live station '+state.self+' at '+new URL(socket.url).host+'\n'+action+
+    '\nThis may change the station or transmit RF. Continue?')) return;
+  pending = cmd;
+  render();
+  send(cmd,args,reply=>{
+    pending = null;
+    if (!reply.ok) error(reply.error?.message || reply.error?.code || 'Command failed');
+    render();
+  });
+}
+for (const b of $('modes').children) b.onclick = ()=>b.value==='monitor'?act('stop'):act('start',{mode:b.value});
+for (const b of $('gen').children) b.onclick = ()=>{generation=b.value;refresh();};
+for (const cmd of ['terminate','accept','reject']) $(cmd).onclick = ()=>{
+  if (state.call?.id) act(cmd,{call_id:state.call.id});
+};
+function options(sound=false) {
+  if (generation==='auto' && sound) return {};
+  const args = {generation};
+  if (generation==='4g') args.waveform=$('wave').value;
+  return args;
+}
+$('tis').onclick = ()=>act('sound',options(true));
+$('twas').onclick = ()=>act('sound',{...options(true),twas:true});
+$('incoming').onclick = ()=>{if(demo) simulate('incoming',{handoff:'voice',voice_mode:'ssb'});};
+$('wave').onchange = ()=>refresh();
+$('refresh').onclick = ()=>refresh();
+$('clear').onclick = ()=>$('events').replaceChildren();
+for (const id of ['peer','amd']) $(id).oninput = function(){
+  const pos=this.selectionStart;
+  this.value=this.value.toUpperCase();
+  this.setSelectionRange(pos,pos);
+  if (id==='peer') refresh(280);
+};
+$('callForm').onsubmit = ev=>{
+  ev.preventDefault();
+  if ($('call').disabled) return;
+  const args={...options(),to:target()};
+  const [service,mode]=$('service').value.split('/');
+  if (service) args.handoff=service;
+  if (mode) args.voice_mode=mode;
+  const amd=$('amd').value.trim(), budget=90-(mode?4+mode.length:service?3:0);
+  if (amd && (!/^[\x20-\x5f]+$/.test(amd) || amd.length>budget || /(^| )\^(V:|D( |$))/.test(amd)))
+    return error('Use up to '+budget+' uppercase AMD characters (space to underscore). Choose any handoff in After link.');
+  if (amd) args.amd=amd;
+  act('call',args);
+};
+reset(true);
+</script>
+</body>
+</html>
