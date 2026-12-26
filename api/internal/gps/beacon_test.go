@@ -111,3 +111,45 @@ func TestBeaconsAndStations(t *testing.T) {
 		t.Errorf("station never heard = %v", b)
 	}
 }
+
+func TestGateways(t *testing.T) {
+	e := testapi.New(t)
+	if j := e.Do("GET", "/gps/gateways", "").JSON(t); len(j["data"].([]any)) != 0 {
+		t.Fatalf("no gateway heard: GET /gps/gateways = %v", j)
+	}
+	e.Radio.SetBeaconGateways([]rad.BeaconGateway{
+		{Callsign: "K6ORJ", FrequencyHz: 7102500, Grid: "CM87", BandwidthHz: 2300, Services: []int{5, 6, 9, 40},
+			HeardAt: "2026-12-10T12:00:00Z"},
+		{Callsign: "AB1", HeardAt: "2026-12-10T11:00:00Z"},
+	})
+	r := e.Do("GET", "/gps/gateways", "")
+	if r.Status != 200 {
+		t.Fatalf("GET /gps/gateways = %d %s", r.Status, r.Body)
+	}
+	data := r.JSON(t)["data"].([]any)
+	if len(data) != 2 {
+		t.Fatalf("GET /gps/gateways = %s", r.Body)
+	}
+	a, b := data[0].(map[string]any), data[1].(map[string]any)
+	if a["callsign"] != "K6ORJ" || a["frequency_hz"].(float64) != 7102500 || a["grid"] != "CM87" ||
+		a["bandwidth_hz"].(float64) != 2300 || a["heard_at"] != "2026-12-10T12:00:00Z" {
+		t.Errorf("gateway = %v", a)
+	}
+	svc := a["services"].([]any)
+	if len(svc) != 4 {
+		t.Fatalf("services = %v", svc)
+	}
+	rms, p2p, dtn, free := svc[0].(map[string]any), svc[1].(map[string]any), svc[2].(map[string]any), svc[3].(map[string]any)
+	if rms["code"].(float64) != 5 || rms["name"] != "rms" || p2p["name"] != "p2p" ||
+		dtn["code"].(float64) != 9 || dtn["name"] != "dtn" ||
+		free["code"].(float64) != 40 || free["name"] != nil {
+		t.Errorf("services = %v", svc)
+	}
+	// Nothing known: nulls, and no services rather than null.
+	if b["frequency_hz"] != nil || b["grid"] != nil || b["bandwidth_hz"] != nil {
+		t.Errorf("unknown fields = %v", b)
+	}
+	if s, ok := b["services"].([]any); !ok || len(s) != 0 {
+		t.Errorf("no service = %v", b["services"])
+	}
+}

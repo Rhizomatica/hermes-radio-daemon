@@ -493,6 +493,73 @@ static void test_vfo_poll_during_mode_change(void)
     TEST_ASSERT_EQUAL_UINT32(7100000, r.profiles[0].freq);
 }
 
+/* What user.ini would get for a key, "" when nothing was recorded. */
+static const char *saved(const char *key)
+{
+    return iniparser_getstring(r.cfg_user, key, "");
+}
+
+static void rig_reads(uint32_t hz, bool usb)
+{
+    FW(fw.freq = hz; fw.usb = usb);
+    hamlib_poll_vfo_state(&r);
+}
+
+/* The rig's own knob and mode keys are saved, as a client's change is. */
+static void test_rig_changes_are_saved(void)
+{
+    dictionary *before = r.cfg_user;
+    r.cfg_user = dictionary_new(0);
+    cfg_set(&r, r.cfg_user, "profile0", "");
+    vfo_poll_suppress = 1;
+    hamlib_poll_vfo_state(&r);          /* forget earlier readings */
+    vfo_poll_suppress = 0;
+    r.profiles[0].freq = 7050000;
+    r.profiles[0].mode = MODE_LSB;
+
+    /* the rig stands elsewhere, as after a setting it refused: followed,
+     * not saved over the one asked for */
+    rig_reads(7060000, false);
+    rig_reads(7060000, false);
+    TEST_ASSERT_EQUAL_UINT32(7060000, r.profiles[0].freq);
+    TEST_ASSERT_EQUAL_STRING("", saved("profile0:freq"));
+
+    r.cfg_user_dirty = false;
+    rig_reads(7061500, true);           /* knob and mode key */
+    TEST_ASSERT_EQUAL_STRING("7061500", saved("profile0:freq"));
+    TEST_ASSERT_EQUAL_STRING("USB", saved("profile0:mode"));
+    TEST_ASSERT_TRUE(r.cfg_user_dirty);
+
+    r.cfg_user_dirty = false;
+    rig_reads(7061500, true);           /* nothing moved: nothing written */
+    TEST_ASSERT_FALSE(r.cfg_user_dirty);
+
+    /* ALE scanning, and the first readings after it */
+    r.owner = RADIO_OWNER_ALE_FULL;
+    rig_reads(6980000, false);
+    rig_reads(6982000, false);
+    r.owner = RADIO_OWNER_NONE;
+    rig_reads(7061500, true);
+    TEST_ASSERT_EQUAL_STRING("7061500", saved("profile0:freq"));
+    TEST_ASSERT_EQUAL_STRING("USB", saved("profile0:mode"));
+    TEST_ASSERT_FALSE(r.cfg_user_dirty);
+
+    /* a rigctl client's mode and width */
+    TEST_ASSERT_EQUAL_INT(RADIO_CTRL_OK, radio_backend_set_mode_name(&r, "LSB", 2400));
+    TEST_ASSERT_EQUAL_STRING("LSB", saved("profile0:mode"));
+    TEST_ASSERT_EQUAL_STRING("2400", saved("profile0:filter_width"));
+
+    /* D-STAR keeps its name */
+    save_profile_mode(&r, 0, MODE_DSTAR);
+    TEST_ASSERT_EQUAL_STRING("DSTAR", saved("profile0:mode"));
+    TEST_ASSERT_EQUAL_UINT16(MODE_DSTAR, hamlib_to_mode(RIG_MODE_DSTAR));
+
+    vfo_poll_suppress = 0;
+    r.profiles[0].filter_width = 0;
+    iniparser_freedict(r.cfg_user);
+    r.cfg_user = before;
+}
+
 static void test_backend_ptt_and_meters(void)
 {
     radio_backend_set_txrx_state(&r, IN_TX);
@@ -645,6 +712,7 @@ int main(void)
     RUN_TEST(test_backend_start);
     RUN_TEST(test_backend_frequency_and_mode);
     RUN_TEST(test_vfo_poll_during_mode_change);
+    RUN_TEST(test_rig_changes_are_saved);
     RUN_TEST(test_backend_ptt_and_meters);
     RUN_TEST(test_backend_firmware_trip_and_reset);
     RUN_TEST(test_backend_refused_key_sets_the_flag);

@@ -39,6 +39,28 @@ void tearDown(void) {}
 #define FAST_SNR_DB     4.0
 #define POOR_DEEP_SNR_DB 6.0
 #define POOR_FAST_SNR_DB 12.0
+/* The weak Fast test: at this SNR the equaliser decodes nearly all of these
+ * (simulation: 97 %), but under half if it trusts every tap alike. */
+#define WEAK_FAST_SNR_DB (-2.0)
+#define WEAK_FAST_SENT  40
+#define WEAK_FAST_MIN   32
+/* The weak paths test: the signal again, delayed by 0.73 and 1.46 ms, at -6
+ * and -9 dB, as a radio's filters leave it. Dropping the weak taps, or
+ * trusting every tap alike, decodes too few. */
+#define WEAK_PATHS_SNR_DB (-2.0)
+#define WEAK_PATH1_DELAY 7      /* 9600 Hz samples */
+#define WEAK_PATH1_GAIN 0.5
+#define WEAK_PATH2_DELAY 14
+#define WEAK_PATH2_GAIN 0.35
+#define WEAK_PATHS_SENT 40
+#define WEAK_PATHS_MIN  35
+/* The noisy preamble test: this much more noise over a Fast preamble than
+ * over the data after it. Not every such call is detected, but those that
+ * are must decode. */
+#define BURST_SNR_DB    5.0
+#define BURST_DB        12.0
+#define BURST_SENT      40
+#define BURST_FOUND_MIN 10
 #define GAP_S           0.3
 #define OFFSET_HZ       40.0
 #define NOISE_S         20
@@ -52,6 +74,10 @@ void tearDown(void) {}
 #define HANDOVER_FROM   0.3
 #define HANDOVER_TO     0.5
 #define HANDOVER_SNR_DB 20.0
+/* and the same after the preamble, at a lower SNR */
+#define LATE_HANDOVER_FROM   0.5
+#define LATE_HANDOVER_TO     0.75
+#define LATE_HANDOVER_SNR_DB 8.0
 #define RETUNE_S        0.5
 /* the damaged-header tests: an SNR where a whole header decodes every time */
 #define HEADER_SNR_DB   10.0
@@ -202,6 +228,9 @@ static void damage_header(uint8_t *sym, size_t ns, int waveform, bool more)
     TEST_FAIL_MESSAGE("preamble not found");
 }
 
+/* when the path handover starts and ends, as shares of the transmission */
+static double handover_from = HANDOVER_FROM, handover_to = HANDOVER_TO;
+
 /* One transmission of n PDUs after a capture probe of `blocks`, through
  * channel chan (NULL: the path handover) with a carrier offset, appended
  * at 9600 Hz. */
@@ -250,7 +279,7 @@ static void audio_probe_transmission(audio *a, int waveform, const uint8_t (*pdu
     if (!chan)
         for (size_t i = nb; i-- > 0;)
         {
-            double f = ((double) i / (double) nb - HANDOVER_FROM) / (HANDOVER_TO - HANDOVER_FROM);
+            double f = ((double) i / (double) nb - handover_from) / (handover_to - handover_from);
             f = f < 0.0 ? 0.0 : f > 1.0 ? 1.0 : f;
             bb[i] = f * bb[i] + (1.0 - f) * (i >= HANDOVER_DELAY ? bb[i - HANDOVER_DELAY] : 0);
         }
@@ -345,11 +374,89 @@ static void one_waveform(int waveform, const char *chan, double snr_db, double o
     TEST_ASSERT_FLOAT_WITHIN(1.0f, (float) offset, (float) e.ev[0].freq_hz);
 }
 
+/* Fast near its limit, where the noise in the equaliser's taps counts. */
+static void test_fast_weak(void)
+{
+    int good = 0;
+    srand(SEED);
+    for (int i = 0; i < WEAK_FAST_SENT; i++)
+    {
+        uint8_t pdu[1][WALE_PDU_OCTETS];
+        audio a = {0};
+        events e;
+        test_pdu(pdu[0]);
+        audio_silence(&a, GAP_S);
+        audio_transmission(&a, WALE_WAVEFORM_FAST, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, "awgn", 0.0);
+        audio_silence(&a, GAP_S);
+        audio_noise(&a, TX_POWER, WEAK_FAST_SNR_DB);
+        receive(&a, &e);
+        free(a.x);
+        good += e.n > 0 && e.ev[0].crc_ok && !memcmp(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(WEAK_FAST_MIN, good);
+}
+
+static void test_fast_weak_paths(void)
+{
+    int good = 0;
+    srand(SEED);
+    for (int i = 0; i < WEAK_PATHS_SENT; i++)
+    {
+        uint8_t pdu[1][WALE_PDU_OCTETS];
+        audio a = {0};
+        events e;
+        test_pdu(pdu[0]);
+        audio_silence(&a, GAP_S);
+        audio_transmission(&a, WALE_WAVEFORM_FAST, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, "awgn", 0.0);
+        audio_silence(&a, GAP_S);
+        /* from the end back: each sample adds earlier ones, not yet changed */
+        for (size_t n = a.n; n-- > WEAK_PATH2_DELAY;)
+            a.x[n] += (float) (WEAK_PATH1_GAIN * a.x[n - WEAK_PATH1_DELAY] + WEAK_PATH2_GAIN * a.x[n - WEAK_PATH2_DELAY]);
+        audio_noise(&a, TX_POWER, WEAK_PATHS_SNR_DB);
+        receive(&a, &e);
+        free(a.x);
+        good += e.n > 0 && e.ev[0].crc_ok && !memcmp(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(WEAK_PATHS_MIN, good);
+}
+
+/* A burst of noise over the preamble makes the receiver's noise estimate far
+ * too high for the data; the equaliser must not lose the path to it. */
+static void test_fast_noisy_preamble(void)
+{
+    int found = 0, good = 0;
+    srand(SEED);
+    for (int i = 0; i < BURST_SENT; i++)
+    {
+        uint8_t pdu[1][WALE_PDU_OCTETS];
+        audio a = {0};
+        events e;
+        test_pdu(pdu[0]);
+        audio_silence(&a, GAP_S);
+        size_t start = a.n;
+        audio_probe_transmission(&a, WALE_WAVEFORM_FAST, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu,
+                                 1, "awgn", 0.0, 0);
+        audio_silence(&a, GAP_S);
+        audio_noise(&a, TX_POWER, BURST_SNR_DB);
+        audio preamble = { .x = a.x + start,
+                           .n = (size_t) WALE_FAST_PREAMBLE_SYMBOLS * WALE_RX_RATE / WALE_SYMBOL_RATE };
+        audio_noise(&preamble, TX_POWER, BURST_SNR_DB - BURST_DB);
+        receive(&a, &e);
+        free(a.x);
+        found += e.n > 0;
+        good += e.n > 0 && e.ev[0].crc_ok && !memcmp(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(BURST_FOUND_MIN, found);
+    TEST_ASSERT_EQUAL_INT(found, good);
+}
+
 /* The receiver times itself on the strongest path in the preamble, here
  * the later one; when that one fades and the earlier one takes over, the
  * data must still decode, and nothing else be reported. */
-static void handover(int waveform)
+static void handover(int waveform, double from, double to, double snr_db)
 {
+    handover_from = from;
+    handover_to = to;
     uint8_t pdu[1][WALE_PDU_OCTETS];
     audio a = {0};
     events e;
@@ -358,7 +465,7 @@ static void handover(int waveform)
     audio_silence(&a, GAP_S);
     audio_probe_transmission(&a, waveform, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, NULL, 0.0, 0);
     audio_silence(&a, GAP_S);
-    audio_noise(&a, TX_POWER, HANDOVER_SNR_DB);
+    audio_noise(&a, TX_POWER, snr_db);
     receive(&a, &e);
     free(a.x);
     TEST_ASSERT_EQUAL_INT(1, e.n);
@@ -397,8 +504,12 @@ static void test_header_waveform_damaged(void) { damaged_header(0, WALE_WAVEFORM
 /* M reads 3, a value it never has */
 static void test_header_more_damaged(void) { damaged_header(1, 3); }
 
-static void test_deep_handover(void) { handover(WALE_WAVEFORM_DEEP); }
-static void test_fast_handover(void) { handover(WALE_WAVEFORM_FAST); }
+static void test_deep_handover(void) { handover(WALE_WAVEFORM_DEEP, HANDOVER_FROM, HANDOVER_TO, HANDOVER_SNR_DB); }
+static void test_fast_handover(void) { handover(WALE_WAVEFORM_FAST, HANDOVER_FROM, HANDOVER_TO, HANDOVER_SNR_DB); }
+static void test_fast_late_handover(void)
+{
+    handover(WALE_WAVEFORM_FAST, LATE_HANDOVER_FROM, LATE_HANDOVER_TO, LATE_HANDOVER_SNR_DB);
+}
 
 static void test_deep_awgn(void)   { one_waveform(WALE_WAVEFORM_DEEP, "awgn", DEEP_SNR_DB, 0.0); }
 static void test_fast_awgn(void)   { one_waveform(WALE_WAVEFORM_FAST, "awgn", FAST_SNR_DB, 0.0); }
@@ -635,8 +746,12 @@ int main(void)
     RUN_TEST(test_fast_offset);
     RUN_TEST(test_deep_poor);
     RUN_TEST(test_fast_poor);
+    RUN_TEST(test_fast_weak);
+    RUN_TEST(test_fast_weak_paths);
+    RUN_TEST(test_fast_noisy_preamble);
     RUN_TEST(test_deep_handover);
     RUN_TEST(test_fast_handover);
+    RUN_TEST(test_fast_late_handover);
     RUN_TEST(test_header_waveform_damaged);
     RUN_TEST(test_header_more_damaged);
     RUN_TEST(test_sequence);
