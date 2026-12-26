@@ -260,7 +260,7 @@ func (l *Layer) callOverAle(dest string, via Kind) ([]Kind, []string, error) {
 				continue
 			}
 			phase, id := l.callOne(ctx, t)
-			if ctx.Err() != nil {
+			if ctx.Err() != nil && phase != "completed" {
 				phase = "cancelled"
 			}
 			progress(phase, id, true)
@@ -392,7 +392,8 @@ func (l *Layer) callOne(ctx context.Context, t aleTarget) (string, uint64) {
 	Log.Info("ALE link up: calling", "station", t.addr, "ale", t.ale, "transport", t.kind)
 	name, args := l.backend(t.kind).callCmd(t.addr)
 	start := time.Now()
-	// Stop the transport if the radio leaves this particular data link.
+	// Mercury can release ARQ while the transport is still closing its
+	// files. Keep the process until it exits or this particular link goes.
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -404,7 +405,7 @@ func (l *Layer) callOne(ctx context.Context, t aleTarget) (string, uint64) {
 			case <-runCtx.Done():
 				return
 			case <-tick.C:
-				if !dataLink(l.ale.AleState(), id, t.ale) {
+				if !sameDataLink(l.ale.AleState(), id, t.ale) {
 					cancel()
 					return
 				}
@@ -412,14 +413,15 @@ func (l *Layer) callOne(ctx context.Context, t aleTarget) (string, uint64) {
 		}
 	}()
 	err = l.run.Call(runCtx, name, args...)
-	interrupted := runCtx.Err() != nil
+	// A successful exit can race the last poll observing a released link.
+	interrupted := err != nil && runCtx.Err() != nil
 	cancel()
 	<-done
 	Log.Info("call over ALE ended", "station", t.addr, "seconds", int(time.Since(start).Seconds()),
 		"error", err)
 	// a data link ends once its channel is quiet (radiod's ale_link.c); one
 	// the station called already ended needs nothing
-	if dataLink(l.ale.AleState(), id, t.ale) {
+	if st := l.ale.AleState(); !st.Ending && sameDataLink(st, id, t.ale) {
 		if err := l.ale.AleTerminate(id); err != nil {
 			Log.Error("could not end the ALE link", "ale", t.ale, "error", err)
 		}
@@ -433,8 +435,8 @@ func (l *Layer) callOne(ctx context.Context, t aleTarget) (string, uint64) {
 	return "completed", id
 }
 
-func dataLink(st rad.AleState, id uint64, addr string) bool {
-	return id != 0 && st.Call.ID == id && st.State == "LINKED" && st.Handoff == "data" && !st.Ending && aleSame(st.Peer, addr)
+func sameDataLink(st rad.AleState, id uint64, addr string) bool {
+	return id != 0 && st.Call.ID == id && st.State == "LINKED" && st.Handoff == "data" && aleSame(st.Peer, addr)
 }
 
 // aleLink waits for the data handoff, which can follow LINKED by an over.
@@ -449,7 +451,9 @@ func (l *Layer) aleLink(ctx context.Context, addr string, id uint64) error {
 	for {
 		select {
 		case <-ctx.Done():
-			_ = l.ale.AleTerminate(id)
+			if err := l.ale.AleTerminate(id); err != nil {
+				Log.Warn("could not cancel pending ALE call", "ale", addr, "call_id", id, "error", err)
+			}
 			return ctx.Err()
 		case <-tick.C:
 		}
@@ -457,7 +461,7 @@ func (l *Layer) aleLink(ctx context.Context, addr string, id uint64) error {
 		if st.Call.ID != id || st.Ending || st.State == "OFF" || st.State == "ERROR" || st.State == "SCANNING" || st.State == "IDLE" {
 			return errors.New("ALE call ended or replaced")
 		}
-		if dataLink(st, id, addr) {
+		if sameDataLink(st, id, addr) {
 			return nil
 		}
 		if st.State == "LINKED" && (!aleSame(st.Peer, addr) || st.Handoff == "voice") {
