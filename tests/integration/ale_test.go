@@ -122,6 +122,7 @@ func TestALECancel4GScan(t *testing.T) {
 	}
 	d := startAPIDaemon(t, "log_level = info", "capture_device = null", "playback_device = null",
 		"[ale]", "enable_ale = 1", "start = scan", "self_address = AB1CDE4", "generation = 4g",
+		"scan_dwell_ms = 300", "wale_response_ms = 1000",
 		"channel_file = "+dir+"/channels", "wale_address_file = "+dir+"/addresses", "lqa_file = "+dir+"/test.dat")
 	if strings.Contains(d.Log(), "built without ALE") {
 		t.Skip("daemon built without PC-ALE")
@@ -135,15 +136,16 @@ func TestALECancel4GScan(t *testing.T) {
 		}
 		return r.body
 	}
-	st := request("POST", "/call", `{"to":"XY2ZA","generation":"4g","handoff":"data"}`)
+	st := request("POST", "/call", `{"to":"XY2ZA","generation":"4g","waveform":"fast","handoff":"data"}`)
 	c, _ := st["call"].(map[string]any)
 	id, _ := c["id"].(string)
-	if id == "" || st["channels"] != float64(2) {
+	w, _ := c["wale"].(map[string]any)
+	if id == "" || st["channels"] != float64(2) || w["waveform"] != "fast" || w["attempt"] != 1.0 || w["channels"] != 2.0 {
 		t.Fatalf("scan call %v", st)
 	}
 	wait := func(state string) {
 		t.Helper()
-		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
+		for end := time.Now().Add(8 * time.Second); time.Now().Before(end); {
 			st = request("GET", "", "")
 			if st["state"] == state {
 				return
@@ -165,5 +167,30 @@ func TestALECancel4GScan(t *testing.T) {
 	calls, _ := page["data"].([]any)
 	if len(calls) != 1 || calls[0].(map[string]any)["id"] != id || calls[0].(map[string]any)["reason"] != "cancelled" {
 		t.Fatalf("history %v", page)
+	}
+	w, _ = calls[0].(map[string]any)["wale"].(map[string]any)
+	if w["waveform"] != "fast" || w["attempt"] != 1.0 || w["rx_snr_db"] != nil || w["peer_snr_db"] != nil {
+		t.Fatalf("setup history %v", w)
+	}
+
+	// With no peer, the first attempt times out. Its termination must
+	// leave the call cancellable, with one ID across both frequencies.
+	request("POST", "/call", `{"to":"XY2ZA","generation":"4g","waveform":"fast","handoff":"data"}`)
+	wait("TERMINATING")
+	first := st["call"].(map[string]any)
+	if first["phase"] != "calling" || first["id"] == id {
+		t.Fatalf("first timeout %v", st)
+	}
+	wait("CALLING")
+	second := st["call"].(map[string]any)
+	w = second["wale"].(map[string]any)
+	if first["id"] != second["id"] || first["frequency_hz"] == second["frequency_hz"] || w["attempt"] != 2.0 {
+		t.Fatalf("channel retry %v -> %v", first, second)
+	}
+	request("POST", "/terminate", `{"call_id":"`+second["id"].(string)+`"}`)
+	wait("SCANNING")
+	calls = request("GET", "/calls", "")["data"].([]any)
+	if len(calls) != 2 || calls[0].(map[string]any)["reason"] != "cancelled" {
+		t.Fatalf("history after retry %v", calls)
 	}
 }

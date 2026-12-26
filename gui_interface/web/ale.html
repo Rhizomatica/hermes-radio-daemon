@@ -92,6 +92,9 @@
     <div class="fact"><span>Linked for</span><b id="linkfor">–</b></div>
     <div class="fact"><span>Last word</span><b id="votes">–</b></div>
     <div class="fact"><span>Scan list</span><b id="channels">–</b></div>
+    <div class="fact" id="waleSetup" hidden><span>WALE setup</span><b id="waleAttempt"></b></div>
+    <div class="fact" id="waleLocal" hidden><span>Setup SNR here</span><b id="waleRX"></b></div>
+    <div class="fact" id="waleRemote" hidden><span>Setup SNR at peer</span><b id="walePeer"></b></div>
   </div>
 
   <div id="incoming" hidden>
@@ -306,6 +309,15 @@ function showState() {
   $('linkfor').textContent = live && a.state === 'LINKED' ? duration(a.link_seconds || 0) : '–';
   $('votes').textContent = live && a.votes ? a.votes + '/' + VOTES_MAX + ' votes' : '–';
   $('channels').textContent = live ? (a.channels || 0) + ' channels' : '–';
+  var w = live && a.call && a.call.wale;
+  $('waleSetup').hidden = !w;
+  $('waleLocal').hidden = !w || w.rx_snr_db == null;
+  $('waleRemote').hidden = !w || w.peer_snr_db == null;
+  if (w) {
+    $('waleAttempt').textContent = w.waveform + (w.attempt ? ' · ' + w.attempt + '/' + w.channels : '');
+    if (w.rx_snr_db != null) $('waleRX').textContent = w.rx_snr_db.toFixed(1) + ' dB';
+    if (w.peer_snr_db != null) $('walePeer').textContent = w.peer_snr_db + ' dB';
+  }
 
   var may = function (c) { return live && allowed.indexOf(c) >= 0; };
   var linking = a.mode === 'listen' || a.mode === 'scan';

@@ -16,6 +16,13 @@ typedef struct
     uint8_t generation;
     uint8_t service;        /* ALE_HANDOFF_* requested, then actual */
     bool incoming, rade;
+    /* WALE setup only. Local RX is the request (incoming) or confirm
+     * (outgoing). The caller also receives the peer's request SNR. */
+    bool wale_fast;
+    uint8_t wale_attempt, wale_channels; /* one-based for outgoing, 0 incoming */
+    bool wale_rx_valid, wale_peer_valid;
+    float wale_rx_db;
+    int8_t wale_peer_db;
     char reason[96];        /* only a final result, never a channel retry */
 } station_call;
 

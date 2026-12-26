@@ -4484,6 +4484,17 @@ components:
         linked_at: {type: [string, "null"], format: date-time}
         ended_at: {type: [string, "null"], format: date-time}
         reason: {type: [string, "null"], description: "Final reason when available. Render as plain text."}
+        wale: {$ref: "#/components/schemas/WaleSetup"}
+    WaleSetup:
+      type: object
+      description: Setup measurements for a 4G call, retained in call history. These do not track voice or data after the handshake.
+      required: [waveform, rx_snr_db, peer_snr_db]
+      properties:
+        waveform: {type: string, enum: [fast, deep]}
+        attempt: {type: integer, minimum: 1, description: "Outgoing only. Position in the ranked channel list, starting at 1."}
+        channels: {type: integer, minimum: 1, description: "Outgoing only. Number of channels selected for this call, 1 in listen mode."}
+        rx_snr_db: {type: [number, "null"], description: "Local SNR in 3 kHz of the request received or the confirm received. Null until measured."}
+        peer_snr_db: {type: [integer, "null"], description: "How the peer heard our request, reported by its confirm. Null without a report."}
     AleState:
       type: object
       required: [running, mode, state]

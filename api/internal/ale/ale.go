@@ -83,18 +83,29 @@ func str(s string) *string {
 // Call stays the same across channel attempts. Phase describes the
 // application workflow, while State.State retains the engine detail.
 type Call struct {
-	ID          string  `json:"id"`
-	Phase       string  `json:"phase"`
-	Direction   string  `json:"direction"`
-	Peer        string  `json:"peer"`
-	Generation  string  `json:"generation"`
-	FrequencyHz uint32  `json:"frequency_hz"`
-	Service     string  `json:"service"`
-	VoiceMode   *string `json:"voice_mode"`
-	StartedAt   string  `json:"started_at"`
-	LinkedAt    *string `json:"linked_at"`
-	EndedAt     *string `json:"ended_at"`
-	Reason      *string `json:"reason"`
+	ID          string     `json:"id"`
+	Phase       string     `json:"phase"`
+	Direction   string     `json:"direction"`
+	Peer        string     `json:"peer"`
+	Generation  string     `json:"generation"`
+	FrequencyHz uint32     `json:"frequency_hz"`
+	Service     string     `json:"service"`
+	VoiceMode   *string    `json:"voice_mode"`
+	StartedAt   string     `json:"started_at"`
+	LinkedAt    *string    `json:"linked_at"`
+	EndedAt     *string    `json:"ended_at"`
+	Reason      *string    `json:"reason"`
+	Wale        *WaleSetup `json:"wale,omitempty"`
+}
+
+// WaleSetup describes the handshake. The two SNRs are measured at
+// different receivers and remain snapshots through a voice or data call.
+type WaleSetup struct {
+	Waveform  string   `json:"waveform"`
+	Attempt   uint8    `json:"attempt,omitzero"`
+	Channels  uint8    `json:"channels,omitzero"`
+	RXSNRDB   *float32 `json:"rx_snr_db"`
+	PeerSNRDB *int     `json:"peer_snr_db"`
 }
 
 func callOf(c rad.AleSession) *Call {
@@ -107,6 +118,19 @@ func callOf(c rad.AleSession) *Call {
 	if c.Incoming {
 		out.Direction = "incoming"
 		out.Phase = "answering"
+	}
+	if c.Generation == "4g" && c.WaleWaveform != "" {
+		w := &WaleSetup{Waveform: c.WaleWaveform}
+		if !c.Incoming {
+			w.Attempt, w.Channels = c.WaleAttempt, c.WaleChannels
+			if c.WalePeerValid {
+				w.PeerSNRDB = &c.WalePeerDB
+			}
+		}
+		if c.WaleRXValid && !math.IsNaN(float64(c.WaleRXDB)) && !math.IsInf(float64(c.WaleRXDB), 0) {
+			w.RXSNRDB = &c.WaleRXDB
+		}
+		out.Wale = w
 	}
 	if c.LinkedMs != 0 {
 		out.LinkedAt = str(stamp(c.LinkedMs))

@@ -591,6 +591,15 @@ can be ready before a link exists. A link can also be ready without browser audi
    The outer ID matches the reply. The inner ID identifies the incoming call.
    A stale ID returns `busy`. Refresh the state and let the operator decide.
    The same arguments work with the corresponding REST actions.
+   Offer cancellation throughout the outgoing `calling` phase. A 4G channel
+   timeout can briefly show `state: TERMINATING` before the next attempt.
+   An accepted cancellation stops all remaining attempts.
+
+   For 4G, show `call.wale.waveform` and, on outgoing calls, `attempt` of
+   `channels` from that same object. The first attempt is 1. The setup SNR
+   here (`rx_snr_db`) and at the peer (`peer_snr_db`) are in dB. A zero is
+   a measurement. A null means there was no measurement or report. These
+   values stay with the call in history and do not measure subsequent audio.
 5. On a voice link, wait for `voice_ready` before offering PTT and check that
    `radio.ptt` succeeds. Display `rade_sync` and `rade_snr_db` independently.
    Silence between overs can clear receiver sync. The SNR is null when unavailable.

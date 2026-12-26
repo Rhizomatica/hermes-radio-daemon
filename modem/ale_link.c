@@ -1286,10 +1286,16 @@ static void on_wale_event(const wale_event *ev, void *user)
         break;
     case WALE_EV_CALL:
         if (ev->answered || ev->ringing || !s_call.id)
+        {
             start_call(peer, ALE_GENERATION_4G, true,
                        ev->traffic == WALE_TRAFFIC_MERCURY ? ALE_HANDOFF_DATA :
                        ev->traffic == WALE_TRAFFIC_VOICE || ev->traffic == WALE_TRAFFIC_RADE ?
                        ALE_HANDOFF_VOICE : ALE_HANDOFF_NONE, ev->traffic == WALE_TRAFFIC_RADE);
+            s_call.hz = r.hz;
+            s_call.wale_fast = ev->waveform == WALE_WAVEFORM_FAST;
+            s_call.wale_rx_valid = true;
+            s_call.wale_rx_db = ev->snr_db;
+        }
         HLOGI(LOG_C, "4G call from %s for %s (%s WALE, %.0f dB)%s%s: %s", peer, traffic_name(ev->traffic),
               waveform_name(ev->waveform), ev->snr_db, ev->text[0] ? " with AMD: " : "", ev->text,
               ev->answered ? "answering it" : ev->ringing ? "ale.accept answers it"
@@ -1361,6 +1367,11 @@ static void on_wale_event(const wale_event *ev, void *user)
         s_we_called = ev->we_called;
         begin_handoff(ALE_GENERATION_4G, handoff, rade, peer, r.hz,
                       ev->we_called ? "we called" : "they called");
+        s_call.wale_fast = ev->waveform == WALE_WAVEFORM_FAST;
+        s_call.wale_rx_valid = true;
+        s_call.wale_rx_db = ev->snr_db;
+        s_call.wale_peer_valid = ev->peer_snr_valid;
+        s_call.wale_peer_db = ev->peer_snr_db;
         break;
     }
     case WALE_EV_ENDED:
@@ -1554,7 +1565,10 @@ static void wale_follow(void)
         if (ale_engine_tune(s_engine, hz, s_wchan[idx].mode)
             && wale_link_call(s_wale, s_wcall.to, s_wcall.traffic, s_wcall.text, s_wcall.waveform,
                               s_wcall.capture_ms, now))
+        {
+            s_call.wale_attempt = s_wcall.attempt + 1;
             HLOGI(LOG_C, "4G: calling %s again, on %u Hz", to, hz);
+        }
         else
         {
             s_wcall.active = false;
@@ -1634,6 +1648,9 @@ static int call_4g(const char *to, const char *amd, int waveform)
     s_wcall.capture_ms = capture;
     s_wcall.attempt = 0;
     s_wcall.left = s_mode == ALE_START_SCAN && s_wchan_n ? s_wchan_n - 1 : 0;
+    s_call.wale_attempt = 1;
+    s_call.wale_channels = s_wcall.left + 1;
+    s_call.wale_fast = wf == WALE_WAVEFORM_FAST;
     s_we_called = true;
     s_call_data = traffic == WALE_TRAFFIC_MERCURY;
     s_call_voice = ale_amd_voice(amd);

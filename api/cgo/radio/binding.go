@@ -103,6 +103,15 @@ func session(c C.station_call) AleSession {
 	a := AleSession{ID: uint64(c.id), StartedMs: int64(c.started_ms), LinkedMs: int64(c.linked_ms), EndedMs: int64(c.ended_ms),
 		Peer: cstr(c.peer[:]), Generation: AleGenerations[int(c.generation)], Service: AleHandoffs[int(c.service)],
 		Reason: cstr(c.reason[:]), FrequencyHz: uint32(c.hz), Incoming: bool(c.incoming)}
+	if a.Generation == "4g" {
+		a.WaleWaveform = "deep"
+		if bool(c.wale_fast) {
+			a.WaleWaveform = "fast"
+		}
+		a.WaleAttempt, a.WaleChannels = uint8(c.wale_attempt), uint8(c.wale_channels)
+		a.WaleRXValid, a.WaleRXDB = bool(c.wale_rx_valid), float32(c.wale_rx_db)
+		a.WalePeerValid, a.WalePeerDB = bool(c.wale_peer_valid), int(c.wale_peer_db)
+	}
 	if a.Service == "voice" {
 		a.VoiceMode = "ssb"
 		if bool(c.rade) {

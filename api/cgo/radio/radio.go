@@ -293,15 +293,18 @@ const (
 	LogError  LogLevel = 4
 )
 
-// Radio is what the API layer may do with the daemon. Every method is safe
-// from any goroutine.
-// AleSession follows one attempt across channels until it ends.
+// AleSession follows one call across channels until it ends.
 type AleSession struct {
 	ID                                           uint64
 	StartedMs, LinkedMs, EndedMs                 int64
 	Peer, Generation, Service, VoiceMode, Reason string
 	FrequencyHz                                  uint32
 	Incoming                                     bool
+	WaleWaveform                                 string
+	WaleAttempt, WaleChannels                    uint8
+	WaleRXValid, WalePeerValid                   bool
+	WaleRXDB                                     float32
+	WalePeerDB                                   int
 }
 
 // AleState is ALE's state (radiod_api_ale_state).
@@ -370,6 +373,8 @@ var AleOwners = []string{"none", "ale", "ale_channel"}
 // AleHandoffs are what a link goes to, by number (ALE_HANDOFF_*).
 var AleHandoffs = []string{"none", "voice", "data"}
 
+// Radio is the daemon interface used by the API. Its methods are safe
+// to call from concurrent goroutines.
 type Radio interface {
 	State() State
 	ProfileCount() int

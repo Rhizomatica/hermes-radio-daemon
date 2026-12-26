@@ -1,6 +1,7 @@
 package ale_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -54,8 +55,11 @@ func TestStartCallStop(t *testing.T) {
 	if r := e.Cmd("ale.call", `{"to":"SAM"}`); errCode(r) != "busy" {
 		t.Fatalf("second call = %v, want busy", r)
 	}
+	if r := e.Do("POST", "/ale/terminate", ""); r.Status != 200 || r.JSON(t)["state"] != "SCANNING" {
+		t.Fatalf("cancel outgoing call = %d %s", r.Status, r.Body)
+	}
 	if r := e.Do("POST", "/ale/terminate", ""); r.Status != 409 {
-		t.Fatalf("terminate while calling = %d, want 409", r.Status)
+		t.Fatalf("terminate while idle = %d, want 409", r.Status)
 	}
 	r = e.Do("POST", "/ale/stop", "")
 	if r.Status != 200 || r.JSON(t)["mode"] != "monitor" || r.JSON(t)["owner"] != "none" {
@@ -352,6 +356,45 @@ func TestSessionGuardsAndReadiness(t *testing.T) {
 	}
 	if r := e.Do("POST", "/ale/terminate", `{"call_id":"91"}`); r.Status != 200 {
 		t.Fatalf("hangup %d %s", r.Status, r.Body)
+	}
+}
+
+func TestWaleSetup(t *testing.T) {
+	e := testapi.New(t)
+	st := rad.AleState{Running: true, Mode: "scan", State: "TERMINATING", Generation: "4g",
+		Call: rad.AleSession{ID: 67, Generation: "4g", Peer: "SAM", WaleWaveform: "deep", WaleAttempt: 2, WaleChannels: 3}}
+	read := func() map[string]any {
+		t.Helper()
+		e.Radio.SetAle(st)
+		return e.Do("GET", "/ale", "").JSON(t)["call"].(map[string]any)
+	}
+	// A timeout termination ends only this attempt. A cancellation
+	// ends the entire call and disables the operator's cancel control.
+	c := read()
+	w := c["wale"].(map[string]any)
+	if c["phase"] != "calling" || w["attempt"] != 2.0 || w["channels"] != 3.0 || w["rx_snr_db"] != nil || w["peer_snr_db"] != nil {
+		t.Fatalf("retry %v", c)
+	}
+	st.Ending = true
+	if c := read(); c["phase"] != "ending" {
+		t.Fatalf("cancel %v", c)
+	}
+	st.Ending, st.State, st.Call.LinkedMs = false, "LINKED", 1000
+	st.Call.WaleRXValid, st.Call.WaleRXDB = true, -2.5
+	st.Call.WalePeerValid, st.Call.WalePeerDB = true, 0
+	w = read()["wale"].(map[string]any)
+	if w["rx_snr_db"] != -2.5 || w["peer_snr_db"] != 0.0 {
+		t.Fatalf("setup SNR %v", w)
+	}
+	st.Call.Incoming = true
+	st.Call.WaleRXDB = float32(math.NaN())
+	w = read()["wale"].(map[string]any)
+	if w["attempt"] != nil || w["channels"] != nil || w["rx_snr_db"] != nil || w["peer_snr_db"] != nil {
+		t.Fatalf("incoming %v", w)
+	}
+	st.Call.Generation = "2g"
+	if c := read(); c["wale"] != nil {
+		t.Fatalf("2G %v", c)
 	}
 }
 

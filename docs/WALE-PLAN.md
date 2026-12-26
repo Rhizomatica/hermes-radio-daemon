@@ -703,6 +703,9 @@ channels as it can.
   station database. A decoded PDU counts as one successful word. In scan mode the caller
   uses the same station ranking as 2G and keeps that order through retries. Equal scores
   retain scan order starting on the current channel. Listen mode stays on the dial.
+  The current call and its history expose the waveform, outgoing attempt number
+  and both setup SNRs when available under `call.wale`. The peer's measurement
+  comes from a matching confirm. It stays separate from the local receive history.
   The two-direction scoring, failure penalties and age policy below remain planned.
 - **Noise:** the receivers see the noise on every channel they dwell on, and on a Hamlib radio
   radiod already reads the S-meter over CAT (`RIG_LEVEL_STRENGTH`, `s_meter_db`). Nothing records

@@ -4101,6 +4101,7 @@ Type: one of `2g`, `4g`
 | `linked_at` | string or null (date-time) |  |  |
 | `ended_at` | string or null (date-time) |  |  |
 | `reason` | string or null |  | Final reason when available. Render as plain text |
+| `wale` | [WaleSetup](#schema-walesetup) |  | Setup measurements for a 4G call, retained in call history |
 
 <a id="schema-alesoundargs"></a>
 ### AleSoundArgs
@@ -5175,6 +5176,19 @@ Only admins may change `role`, `locale` or `disabled`; `root` must stay an admin
 A station's UUCP system name.
 
 Type: string
+
+<a id="schema-walesetup"></a>
+### WaleSetup
+
+Setup measurements for a 4G call, retained in call history. These do not track voice or data after the handshake.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `waveform` | one of `fast`, `deep` | yes |  |
+| `attempt` | integer |  | Outgoing only. Position in the ranked channel list, starting at 1; min 1 |
+| `channels` | integer |  | Outgoing only. Number of channels selected for this call, 1 in listen mode; min 1 |
+| `rx_snr_db` | number or null | yes | Local SNR in 3 kHz of the request received or the confirm received. Null until measured |
+| `peer_snr_db` | integer or null | yes | How the peer heard our request, reported by its confirm. Null without a report |
 
 <a id="schema-wifi"></a>
 ### Wifi

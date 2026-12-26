@@ -575,6 +575,16 @@ func (s *Stub) AleCall(to, amd, generation, waveform string) (uint64, error) {
 		if generation == "2g" || generation == "4g" {
 			a.Call.Generation = generation
 		}
+		if a.Call.Generation == "4g" {
+			a.Call.WaleWaveform = waveform
+			if waveform == "" {
+				a.Call.WaleWaveform = "deep"
+			}
+			a.Call.WaleAttempt, a.Call.WaleChannels = 1, 1
+			if a.Mode == "scan" && a.Channels > 0 {
+				a.Call.WaleChannels = uint8(a.Channels)
+			}
+		}
 		s.aleLastAmd, s.aleLastGen, s.aleLastWaveform = amd, generation, waveform
 		return nil
 	})
@@ -609,11 +619,25 @@ func (s *Stub) aleFrom(id uint64, want, to string) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
 		}
-		if a.State != want || (id != 0 && a.Call.ID != id) {
+		allowed := a.State == want
+		if want == "HANDSHAKE" && a.State == "RINGING" {
+			allowed = true
+		}
+		if want == "LINKED" && a.Call.ID != 0 && !a.Call.Incoming && !a.Ending {
+			switch a.State {
+			case "LBT", "CALLING", "HANDSHAKE", "WAITING", "TERMINATING":
+				allowed = true
+			}
+		}
+		if !allowed || (id != 0 && a.Call.ID != id) {
 			return ErrBusy
 		}
 		a.State, a.CallWaiting = to, false
 		if to != "LINKED" {
+			if a.Mode == "scan" {
+				a.State = "SCANNING"
+			}
+			a.Transmitting, a.Ending = false, false
 			a.Call = AleSession{}
 			a.Peer = ""
 		}
