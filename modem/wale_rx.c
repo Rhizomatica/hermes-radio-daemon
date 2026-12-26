@@ -127,6 +127,12 @@
  * neighbouring ones (memory 5, 32 states). */
 #define K_PRE          8
 #define FAST_MEM       5
+/* the preamble symbols start_transmission measures a tap on: it needs
+ * RAKE_PRE known ones before the first */
+#define FAST_RAKE_SYMS (WALE_FAST_PREAMBLE_SYMBOLS - RAKE_PRE)                       /* 280 */
+/* a tap's power in the K blocks, times what noise alone gives there, from
+ * which it counts as a path that came up after the preamble */
+#define FAST_NEW_PATH  8.0
 #define FAST_STATES    (1 << FAST_MEM)
 #define FAST_U         WALE_FAST_DATA_BLOCK                                          /* 96 */
 #define FAST_K         WALE_FAST_K_SYMBOLS                                           /* 32 */
@@ -670,19 +676,24 @@ static void fast_block(const wale_rx *rx, long u0, const float complex *ha, cons
     }
     int dlo = lo - K_PRE;
     /* A K block measures a tap on 16 symbols, noise and all; the preamble
-     * measured it on 288. Each tap is weighted by the share of its power that
-     * is signal, going by the preamble's: a delay with no path adds only
-     * noise, but weak taps carry signal too (a radio's filters spread the
-     * symbols over several). */
+     * measured it on FAST_RAKE_SYMS. Each tap is weighted by the share of its
+     * power that is signal, going by the preamble's: a delay with no path adds
+     * only noise, but weak taps carry signal too (a radio's filters spread the
+     * symbols over several). A path can come up after the preamble, so the K
+     * blocks' own power counts too, once it is well over what noise gives. */
+    const double k_noise = rx->noise / WALE_FAST_PROBE_LEN;
     float weight[FAST_MEM + 1], sum = 0.0f;
     for (int i = 0; i <= FAST_MEM; i++)
     {
-        float complex h = rx->rake[dlo + i + RAKE_PRE];
-        double path = crealf(h * conjf(h)) - rx->noise / WALE_FAST_PREAMBLE_SYMBOLS;
-        weight[i] = path > 0.0 ? (float) (path / (path + rx->noise / WALE_FAST_PROBE_LEN)) : 0.0f;
+        float complex h = rx->rake[dlo + i + RAKE_PRE], a = ha[lo + i], b = hb[lo + i];
+        double path = crealf(h * conjf(h)) - rx->noise / FAST_RAKE_SYMS;
+        double now = (crealf(a * conjf(a)) + crealf(b * conjf(b))) / 2.0 - FAST_NEW_PATH * k_noise;
+        if (now > path)
+            path = now;
+        weight[i] = path > 0.0 ? (float) (path / (path + k_noise)) : 0.0f;
         sum += weight[i];
     }
-    /* none stood out in the preamble: the taps as they are */
+    /* none stands out: the taps as they are */
     float complex ta[FAST_MEM + 1], tb[FAST_MEM + 1];
     for (int i = 0; i <= FAST_MEM; i++)
     {

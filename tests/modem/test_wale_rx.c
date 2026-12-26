@@ -74,6 +74,10 @@ void tearDown(void) {}
 #define HANDOVER_FROM   0.3
 #define HANDOVER_TO     0.5
 #define HANDOVER_SNR_DB 20.0
+/* and the same after the preamble, at a lower SNR */
+#define LATE_HANDOVER_FROM   0.5
+#define LATE_HANDOVER_TO     0.75
+#define LATE_HANDOVER_SNR_DB 8.0
 #define RETUNE_S        0.5
 /* the damaged-header tests: an SNR where a whole header decodes every time */
 #define HEADER_SNR_DB   10.0
@@ -224,6 +228,9 @@ static void damage_header(uint8_t *sym, size_t ns, int waveform, bool more)
     TEST_FAIL_MESSAGE("preamble not found");
 }
 
+/* when the path handover starts and ends, as shares of the transmission */
+static double handover_from = HANDOVER_FROM, handover_to = HANDOVER_TO;
+
 /* One transmission of n PDUs after a capture probe of `blocks`, through
  * channel chan (NULL: the path handover) with a carrier offset, appended
  * at 9600 Hz. */
@@ -272,7 +279,7 @@ static void audio_probe_transmission(audio *a, int waveform, const uint8_t (*pdu
     if (!chan)
         for (size_t i = nb; i-- > 0;)
         {
-            double f = ((double) i / (double) nb - HANDOVER_FROM) / (HANDOVER_TO - HANDOVER_FROM);
+            double f = ((double) i / (double) nb - handover_from) / (handover_to - handover_from);
             f = f < 0.0 ? 0.0 : f > 1.0 ? 1.0 : f;
             bb[i] = f * bb[i] + (1.0 - f) * (i >= HANDOVER_DELAY ? bb[i - HANDOVER_DELAY] : 0);
         }
@@ -446,8 +453,10 @@ static void test_fast_noisy_preamble(void)
 /* The receiver times itself on the strongest path in the preamble, here
  * the later one; when that one fades and the earlier one takes over, the
  * data must still decode, and nothing else be reported. */
-static void handover(int waveform)
+static void handover(int waveform, double from, double to, double snr_db)
 {
+    handover_from = from;
+    handover_to = to;
     uint8_t pdu[1][WALE_PDU_OCTETS];
     audio a = {0};
     events e;
@@ -456,7 +465,7 @@ static void handover(int waveform)
     audio_silence(&a, GAP_S);
     audio_probe_transmission(&a, waveform, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, NULL, 0.0, 0);
     audio_silence(&a, GAP_S);
-    audio_noise(&a, TX_POWER, HANDOVER_SNR_DB);
+    audio_noise(&a, TX_POWER, snr_db);
     receive(&a, &e);
     free(a.x);
     TEST_ASSERT_EQUAL_INT(1, e.n);
@@ -495,8 +504,12 @@ static void test_header_waveform_damaged(void) { damaged_header(0, WALE_WAVEFORM
 /* M reads 3, a value it never has */
 static void test_header_more_damaged(void) { damaged_header(1, 3); }
 
-static void test_deep_handover(void) { handover(WALE_WAVEFORM_DEEP); }
-static void test_fast_handover(void) { handover(WALE_WAVEFORM_FAST); }
+static void test_deep_handover(void) { handover(WALE_WAVEFORM_DEEP, HANDOVER_FROM, HANDOVER_TO, HANDOVER_SNR_DB); }
+static void test_fast_handover(void) { handover(WALE_WAVEFORM_FAST, HANDOVER_FROM, HANDOVER_TO, HANDOVER_SNR_DB); }
+static void test_fast_late_handover(void)
+{
+    handover(WALE_WAVEFORM_FAST, LATE_HANDOVER_FROM, LATE_HANDOVER_TO, LATE_HANDOVER_SNR_DB);
+}
 
 static void test_deep_awgn(void)   { one_waveform(WALE_WAVEFORM_DEEP, "awgn", DEEP_SNR_DB, 0.0); }
 static void test_fast_awgn(void)   { one_waveform(WALE_WAVEFORM_FAST, "awgn", FAST_SNR_DB, 0.0); }
@@ -738,6 +751,7 @@ int main(void)
     RUN_TEST(test_fast_noisy_preamble);
     RUN_TEST(test_deep_handover);
     RUN_TEST(test_fast_handover);
+    RUN_TEST(test_fast_late_handover);
     RUN_TEST(test_header_waveform_damaged);
     RUN_TEST(test_header_more_damaged);
     RUN_TEST(test_sequence);
