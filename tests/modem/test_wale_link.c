@@ -411,6 +411,103 @@ static void run(int64_t ms)
     }
 }
 
+static void exchange(int waveform)
+{
+    setup(waveform, WALE_WAVEFORM_DEEP);
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_LQA, NULL, waveform, CAPTURE_MS, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_UINT(2, sa.transmissions);
+    TEST_ASSERT_EQUAL_UINT(1, sb.transmissions);
+    TEST_ASSERT_EQUAL_UINT8(WALE_TRAFFIC_LQA, sb.last_linked.traffic);
+    TEST_ASSERT_EQUAL_FLOAT(SNR_HEARD_DB, sb.last_linked.snr_db);
+    TEST_ASSERT_TRUE(sa.last_linked.peer_snr_valid);
+    TEST_ASSERT_EQUAL_INT((int) SNR_HEARD_DB, sa.last_linked.peer_snr_db);
+    TEST_ASSERT_EQUAL_FLOAT(SNR_HEARD_DB, sa.last_linked.snr_db);
+    TEST_ASSERT_EQUAL_INT(waveform, sb.opts.waveform);
+    wale_lsu term;
+    TEST_ASSERT_TRUE(wale_lsu_parse(sa.pdus[0], &term));
+    TEST_ASSERT_EQUAL_UINT8(WALE_LSU_TERM, term.type);
+    TEST_ASSERT_EQUAL_UINT8(WALE_REASON_NO_MORE_TRAFFIC, term.code);
+    TEST_ASSERT_EQUAL_INT(WALE_END_LQA, sa.last_end);
+    TEST_ASSERT_EQUAL_INT(WALE_END_BY_PEER, sb.last_end);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sa.l));
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+    teardown();
+}
+
+static void test_lqa_both_waveforms(void)
+{
+    exchange(WALE_WAVEFORM_FAST);
+    exchange(WALE_WAVEFORM_DEEP);
+}
+
+static void test_lqa_missing_term_and_cancel(void)
+{
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_DEEP);
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_LQA, NULL, WALE_WAVEFORM_FAST, CAPTURE_MS, now));
+    while (now < RUN_MS && wale_link_state(sa.l) != WALE_TERMINATING)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_TERMINATING, wale_link_state(sa.l));
+    sb.deaf = true;
+    TEST_ASSERT_TRUE(wale_link_terminate(sa.l, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_END_CANCELLED, sa.last_end);
+    TEST_ASSERT_EQUAL_INT(WALE_END_LQA_TIMEOUT, sb.last_end);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+    TEST_ASSERT_EQUAL_UINT(1, sb.transmissions);
+    teardown();
+}
+
+static void test_lqa_busy_before_response(void)
+{
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_LQA, NULL, WALE_WAVEFORM_FAST, CAPTURE_MS, now));
+    while (now < RUN_MS && wale_link_state(sb.l) != WALE_CONFIRMING)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_CONFIRMING, wale_link_state(sb.l));
+    wale_link_heard(sb.l, now);
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_END_BUSY, sb.last_end);
+    TEST_ASSERT_EQUAL_UINT(0, sb.transmissions);
+    TEST_ASSERT_EQUAL_INT(WALE_END_NO_RESPONSE, sa.last_end);
+    teardown();
+}
+
+static void test_lqa_cancel_during_turnaround(void)
+{
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_LQA, NULL, WALE_WAVEFORM_FAST, CAPTURE_MS, now));
+    while (now < RUN_MS && wale_link_state(sa.l) != WALE_LINKED)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sa.l));
+    TEST_ASSERT_TRUE(wale_link_terminate(sa.l, now));
+    TEST_ASSERT_EQUAL_UINT(1, sa.transmissions);
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_UINT(2, sa.transmissions);
+    TEST_ASSERT_EQUAL_INT(WALE_END_CANCELLED, sa.last_end);
+    TEST_ASSERT_EQUAL_INT(WALE_END_BY_PEER, sb.last_end);
+    teardown();
+}
+
+static void test_lqa_cannot_key_term(void)
+{
+    for (int drop = 0; drop <= 1; ++drop)
+    {
+        setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+        sb.deaf = drop;
+        TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_LQA, NULL, WALE_WAVEFORM_FAST, CAPTURE_MS, now));
+        while (now < RUN_MS && wale_link_state(sa.l) != WALE_WAITING)
+            run(STEP_MS);
+        TEST_ASSERT_EQUAL_INT(WALE_WAITING, wale_link_state(sa.l));
+        sa.can_key = false;
+        run(RUN_MS);
+        TEST_ASSERT_EQUAL_UINT(1, sa.transmissions);
+        TEST_ASSERT_EQUAL_INT(WALE_END_NO_KEY, sa.last_end);
+        TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+        teardown();
+    }
+}
+
 static void link_and_end(int waveform)
 {
     setup(waveform, waveform == WALE_WAVEFORM_DEEP ? WALE_WAVEFORM_FAST : WALE_WAVEFORM_DEEP);
@@ -888,6 +985,11 @@ int main(void)
     RUN_TEST(test_busy_channel);
     RUN_TEST(test_refused_key);
     RUN_TEST(test_call_for_another);
+    RUN_TEST(test_lqa_both_waveforms);
+    RUN_TEST(test_lqa_missing_term_and_cancel);
+    RUN_TEST(test_lqa_busy_before_response);
+    RUN_TEST(test_lqa_cancel_during_turnaround);
+    RUN_TEST(test_lqa_cannot_key_term);
     RUN_TEST(test_probe_alone);
     RUN_TEST(test_sounding);
     RUN_TEST(test_waveform_per_call);

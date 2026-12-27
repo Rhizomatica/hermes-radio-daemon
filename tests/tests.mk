@@ -292,8 +292,8 @@ tests/modem/test_wale_rx: tests/modem/test_wale_rx.c modem/wale_rx.c modem/wale_
 tests/modem/test_wale_link: tests/modem/test_wale_link.c modem/wale_link.c modem/wale_link.h modem/wale_pdu.c modem/wale_pdu.h modem/wale_tx.c modem/wale_tx.h modem/wale_rx.h modem/wale_tables.c modem/wale_tables.h
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/wale_link.c modem/wale_pdu.c modem/wale_tx.c modem/wale_tables.c $(UNITY_SRC) -lm -o $@
 
-tests/modem/test_wale_audio: tests/modem/test_wale_audio.c modem/wale_audio.c modem/wale_audio.h modem/wale_rx.c modem/wale_rx.h modem/wale_pdu.c modem/wale_pdu.h modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
-	$(CC) $(TEST_CFLAGS) -Imodem $< modem/wale_audio.c modem/wale_rx.c modem/wale_pdu.c modem/wale_tx.c modem/wale_tables.c $(UNITY_SRC) -lm -o $@
+tests/modem/test_wale_audio: tests/modem/test_wale_audio.c radio/radio.h modem/wale_link.c modem/wale_link.h modem/wale_audio.c modem/wale_audio.h modem/wale_rx.c modem/wale_rx.h modem/wale_pdu.c modem/wale_pdu.h modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
+	$(CC) $(TEST_CFLAGS) -Imodem $< modem/wale_link.c modem/wale_audio.c modem/wale_rx.c modem/wale_pdu.c modem/wale_tx.c modem/wale_tables.c $(UNITY_SRC) -lm -o $@
 
 tests/utils/test_hf_channel: tests/utils/test_hf_channel.c utils/hf_channel.c utils/hf_channel.h
 	$(CC) $(TEST_CFLAGS) -Iutils $< utils/hf_channel.c $(UNITY_SRC) -o $@ -lm
