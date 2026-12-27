@@ -804,7 +804,7 @@ The scanner discards this history when ALE relinquishes the radio.
 
 The two-station audio tests in `test_wale_audio` exercise Fast and Deep
 with both sBitx and Hamlib transmit tails. They stream 8 kHz samples between
-independent receivers and link controllers. Physical validation is still pending.
+independent receivers and link controllers. See §17.6 for the first bench results.
 
 - **Unit tests:** measurements in, the order out: the three groups, the worse direction ruling,
   aged entries and floors ignored, a high-noise channel moved down but kept, the list never
@@ -818,6 +818,32 @@ independent receivers and link controllers. Physical validation is still pending
 **Sources added:** ITU-R Handbook *A tutorial on frequency adaptive communication systems in the
 HF bands* (HDB-64, 2022), §1.2.1 and §2.1.2; Recommendations ITU-R F.1110 and F.1778; 141D
 G.4.1.5, G.4.2.1, G.4.2.3, G.5.4.1, G.5.5.2 and G.5.5.10.
+
+### 17.6 Two-way LQA bench, 27 December 2026 UTC
+
+The IC-7100 (10% power setting) and sBitx (5%) ran the code in `6dd68a6`
+on dummy loads at 6.978 MHz. Each operator request selected one frequency.
+Auto chose Deep for all six attempts. The sBitx used D-Star as its configured
+voice codec and RADE as the default ALE voice mode. It refused explicit and
+default RADE calls in both generations before keying, while allowing LQA.
+
+| Caller | Scan, LSB | Listen, USB | Requests decoded by peer |
+| --- | ---: | ---: | ---: |
+| IC-7100 | 0/1 complete | 1/2 complete | 1/3 |
+| sBitx | 0/1 complete | 0/2 complete | 3/3 |
+
+At 00:37:24 the IC-7100 initiated the successful exchange. It measured
+−0.4 dB on the confirm. The sBitx reported −6 dB for the request and decoded
+NO_MORE_TRAFFIC. In the other direction the IC-7100 confirmed all three
+requests, but the sBitx decoded none of the confirms. In both USB failures
+the IC-7100 logged its termination timeout about 0.6 seconds before decoding
+the caller's NO_RESPONSE with its capture probe.
+
+This small sample demonstrates the exchange and exposes a weak return path.
+It cannot separate scan timing from sideband effects, establish a success
+rate for field use or validate Fast selection on hardware. Repeat with
+controlled coupling, holding sideband constant across modes, and check
+the responder's timeout against the duration of a probed termination.
 
 ## 18. Upstream review, 26 December 2026
 
