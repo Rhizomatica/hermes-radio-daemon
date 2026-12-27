@@ -1290,7 +1290,7 @@ static int ale_generation_of(const char *g)
     return -1;
 }
 
-/* "deep", "fast", or none (ale:wale_waveform): ALE_WALE_*; *ok false if
+/* "deep", "fast", "auto" or none (ale:wale_waveform): ALE_WALE_*; *ok false if
  * not one of them */
 static int ale_waveform_of(const char *w, bool *ok)
 {
@@ -1301,10 +1301,24 @@ static int ale_waveform_of(const char *w, bool *ok)
         return ALE_WALE_DEEP;
     if (!strcasecmp(w, "fast"))
         return ALE_WALE_FAST;
+    if (!strcasecmp(w, "auto"))
+        return ALE_WALE_AUTO;
     *ok = false;
     return ALE_WALE_CONFIGURED;
 }
 #endif
+
+int radiod_api_ale_lqa(const char *to, const char *waveform, const wale_selection *channels, uint64_t *id)
+{
+#ifdef HAVE_ALE
+    bool ok;
+    int w = ale_waveform_of(waveform, &ok);
+    return ok ? ale_rc(ale_link_lqa(to, w, channels, id)) : RADIOD_API_EINVAL;
+#else
+    (void) to; (void) waveform; (void) channels; (void) id;
+    return RADIOD_API_ENOTSUP;
+#endif
+}
 
 int radiod_api_ale_rank(const char *to, const char *waveform, wale_plan *out)
 {

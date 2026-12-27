@@ -150,8 +150,8 @@ Each phase is measured before the next.
 | 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5). **Done** 2026-12-12: §11 |
 | 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it. **Done** 2026-12-12: §12 (and the IC-7100 over Hamlib) |
 | 4 | **A peer.** A WALE-capable radio (Falcon III, Collins) to call and be called by, or recordings of real WALE calls to decode. | linked with a radio we didn't write |
-| 5 | **Link quality and the channels' noise:** 4G measurements into the 2G store, best-first calling for both generations, a noise floor per channel, the two-way LQA exchange, `GET /ale/lqa` (§17). | the tests of §17.5, and on air the call going first to the channel that worked |
-| 6 | Later, as needed: `wale_waveform = auto` and re-linking on a fading link (both from phase 5), synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
+| 5 | **Link quality and channel noise** (§17) covers shared measurements, best-first calling, local noise, two-way LQA exchange and `wale_waveform = auto`. The REST report is pending. | the tests of §17.5, and on air the call going first to the channel that worked |
+| 6 | Re-linking on a fading link, synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
 
 Phases 0–2 need no radio and settle whether our reading of the standard is right; phase 4 is
 the only real proof of interoperability.
@@ -745,8 +745,12 @@ G-IV). The caller and `ale.rank` use the following order.
 5. **Unanswered** channels come last even with a strong earlier measurement.
 
 Ties keep the scan list order starting at the current channel. With no
-history, the station still tries every channel. Explicit LQA exchange and
-the REST report in §17.4 remain planned.
+history, the station still tries every channel. With `wale_waveform = auto`
+the ranking uses the Deep threshold. Each good channel with fresh measurements
+of at least +10 dB in both directions gets Fast. All others get Deep.
+The caller freezes both order and waveform choices before listening for a
+clear channel. The top-level `ale.rank` waveform is the policy and each row
+contains the waveform the station would actually use.
 
 ### 17.3 The noise floor of each channel
 
@@ -780,18 +784,27 @@ The scanner discards this history when ALE relinquishes the radio.
 
 - **Soundings:** a 4G sounding (LSU_Status) received is recorded like any PDU (G.5.5.10.1), and
   `ale:auto_sounding` covers 4G channels as well as 2G ones.
-- **The two-way LQA exchange (G.5.5.10.2):** a call with Traffic Type = LQA Exchange, which the
-  called station answers with the SNR it measured, and which the caller ends at once
-  (LSU_Term, NO_MORE_TRAFFIC). Both stations record both directions. Through the API:
-  `POST /ale/lqa-exchange` with the station and, optionally, the channels (default all, one call a
-  channel; this transmits, like `/ale/call`).
-- **`GET /ale/lqa`:** for each station and channel, the SNR each way, the score, when it was last
+- **Two-way LQA exchange (G.5.5.10.2)** uses LSU_Req with traffic type 62.
+  The responder listens before replying and reports the measured request SNR
+  in LSU_Conf. The caller measures the confirm, records both directions and
+  sends LSU_Term (NO_MORE_TRAFFIC) after the configured turnaround
+  (`wale_tune_ms` plus 100 ms). The responder has only its local measurement.
+  A lost termination releases the responder on timeout. No service takes over.
+  Operators can request a sweep using `ale.lqa_exchange` or
+  `POST /api/v2/ale/lqa-exchange`. One call ID covers all selected channels.
+  The live demo sends an explicit list. Omitting it selects the full plan.
+  Cancelling stops further attempts. A refusal to key the final packet
+  also stops the sweep, even after an unanswered request.
+- **Planned REST report** (`GET /ale/lqa`) for each station and channel, the SNR each way, the score, when it was last
   measured and the number of measurements; and for each channel its noise floor, its occupancy and
-  their time. An `lqa` event on `ale.events` reports each new measurement.
-- **What it allows next:** `wale_waveform = auto` (Fast WALE where both directions are at or above
-  its 95 % point, Deep otherwise), and a link that fades re-linking on the next channel in the order.
+  their time. Dedicated measurement events and automatic re-linking on a
+  fading link remain future work.
 
 ### 17.5 Done when
+
+The two-station audio tests in `test_wale_audio` exercise Fast and Deep
+with both sBitx and Hamlib transmit tails. They stream 8 kHz samples between
+independent receivers and link controllers. Physical validation is still pending.
 
 - **Unit tests:** measurements in, the order out: the three groups, the worse direction ruling,
   aged entries and floors ignored, a high-noise channel moved down but kept, the list never

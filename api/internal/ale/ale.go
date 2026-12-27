@@ -239,6 +239,7 @@ func Register(rt *api.Router) {
 	rt.Op("startAle", h.rest(h.start))
 	rt.Op("stopAle", h.rest(func(jsontext.Value) error { return h.r.AleStop() }))
 	rt.Op("callAle", h.rest(h.call))
+	rt.Op("exchangeAleLQA", h.rest(h.exchange))
 	rt.Op("acceptAle", h.rest(guarded(h.r.AleAccept)))
 	rt.Op("rejectAle", h.rest(guarded(h.r.AleReject)))
 	rt.Op("terminateAle", h.rest(guarded(h.r.AleTerminate)))
@@ -248,6 +249,7 @@ func Register(rt *api.Router) {
 	rt.Command("ale.start", spec.RoleOperator, h.cmd(h.start))
 	rt.Command("ale.stop", spec.RoleOperator, h.cmd(func(jsontext.Value) error { return h.r.AleStop() }))
 	rt.Command("ale.call", spec.RoleOperator, h.cmd(h.call))
+	rt.Command("ale.lqa_exchange", spec.RoleOperator, h.cmd(h.exchange))
 	rt.Command("ale.accept", spec.RoleOperator, h.cmd(guarded(h.r.AleAccept)))
 	rt.Command("ale.reject", spec.RoleOperator, h.cmd(guarded(h.r.AleReject)))
 	rt.Command("ale.terminate", spec.RoleOperator, h.cmd(guarded(h.r.AleTerminate)))
@@ -327,6 +329,7 @@ func (h handlers) rank(_ context.Context, _ *api.Conn, args jsontext.Value) (any
 		return nil, api.Errf(api.CodeInternal, "%v", err)
 	}
 	type channel struct {
+		Waveform   string     `json:"waveform"`
 		Hz         uint32     `json:"frequency_hz"`
 		Sideband   string     `json:"sideband"`
 		Quality    string     `json:"quality"`
@@ -352,6 +355,7 @@ func (h handlers) rank(_ context.Context, _ *api.Conn, args jsontext.Value) (any
 	rows := make([]channel, 0, len(plan.Channels))
 	for _, q := range plan.Channels {
 		r := channel{Hz: q.Hz, Sideband: "LSB", Quality: q.Quality, RXAt: stamp(q.RXMs), PeerAt: stamp(q.PeerMs), Missed: stamp(q.MissedMs)}
+		r.Waveform = q.Waveform
 		if q.USB {
 			r.Sideband = "USB"
 		}
@@ -391,6 +395,46 @@ func (h handlers) start(args jsontext.Value) error {
 		return fieldError{"mode", "listen or scan"}
 	}
 	return h.r.AleStart(*a.Mode)
+}
+
+func (h handlers) exchange(args jsontext.Value) error {
+	var a struct {
+		To       string         `json:"to"`
+		Waveform *string        `json:"waveform"`
+		Channels jsontext.Value `json:"channels"`
+	}
+	if err := decode(args, &a); err != nil {
+		return err
+	}
+	if a.To == "" {
+		return fieldError{"to", "required"}
+	}
+	if !addressRe.MatchString(a.To) {
+		return fieldError{"to", "invalid ALE address"}
+	}
+	wf, err := h.waveformOf(a.Waveform, "4g")
+	if err != nil {
+		return err
+	}
+	var selected []uint32
+	// Only omission means all. Null and empty lists must never widen a TX request.
+	if len(a.Channels) > 0 {
+		if api.DecodeArgs(a.Channels, &selected) != nil || len(selected) == 0 || len(selected) > 64 {
+			return fieldError{"channels", "expected 1 to 64 frequencies in Hz"}
+		}
+		seen := map[uint32]bool{}
+		for _, hz := range selected {
+			if hz == 0 || seen[hz] {
+				return fieldError{"channels", "expected unique positive frequencies in Hz"}
+			}
+			seen[hz] = true
+		}
+	}
+	id, err := h.r.AleLQA(a.To, wf, selected)
+	if err == nil && h.r.AleState().Call.ID != id {
+		return rad.ErrBusy
+	}
+	return err
 }
 
 func (h handlers) call(args jsontext.Value) error {
@@ -471,15 +515,15 @@ func generationOf(g *string, allowAuto bool) (string, error) {
 	return *g, nil
 }
 
-// waveformOf is a 4G call's or sounding's waveform: "deep", "fast", or ""
+// waveformOf is a 4G call's or sounding's waveform: "deep", "fast", "auto" or ""
 // (none given) for the station's ale:wale_waveform. Only a 4G one has one:
 // gen's, or without it ale:generation's.
 func (h handlers) waveformOf(w *string, gen string) (string, error) {
 	if w == nil {
 		return "", nil
 	}
-	if *w != "deep" && *w != "fast" {
-		return "", fieldError{"waveform", "deep or fast"}
+	if *w != "deep" && *w != "fast" && *w != "auto" {
+		return "", fieldError{"waveform", "deep, fast or auto"}
 	}
 	if gen == "" {
 		gen = h.r.AleState().CallsGeneration

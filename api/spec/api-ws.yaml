@@ -625,6 +625,7 @@ components:
         - rtc.close
         - modem.chat.send
         - ale.rank
+        - ale.lqa_exchange
         - ale.start
         - ale.stop
         - ale.call
@@ -653,6 +654,7 @@ components:
             - $ref: "#/components/schemas/RtcOfferArgs"
             - $ref: "#/components/schemas/ChatSendArgs"
             - $ref: "#/components/schemas/AleRankArgs"
+            - $ref: "#/components/schemas/AleExchangeArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleStartArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleCallArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleActionArgs"
@@ -664,12 +666,20 @@ components:
                 reply is `RigControls`), and `ale.stop`, `ale.accept`, `ale.reject`,
                 `ale.terminate` (operator, the last three also take `AleActionArgs`, replying with
                 ALE's state). `ale.sound` takes this too, or `AleSoundArgs`.
+    AleExchangeArgs:
+      title: ale.lqa_exchange (operator)
+      description: |
+        Transmits a two-way 4G measurement exchange. Takes AleExchangeArgs as in
+        POST /ale/lqa-exchange. Omit channels for the whole plan, or give unique
+        frequencies in Hz. Returns AleState with one cancellable call ID.
+      $ref: "api-rest.yaml#/components/schemas/AleExchangeArgs"
     AleRankArgs:
       type: object
       title: ale.rank (readonly)
       description: |
         Preview a 4G call while listening or scanning. No tuning or transmission.
-        Returns `to`, `mapped`, `waveform` and `channels` in call order. Each channel
+        Returns `to`, `mapped`, `waveform` and `channels` in call order. The top-level
+        waveform is the policy. Each channel has a resolved `waveform` (fast or deep) and
         includes `frequency_hz`, `sideband`, `quality` (good, unknown, weak, noisy or unanswered),
         `rx_snr_db` and `peer_snr_db` in 3 kHz, with UTC timestamps `rx_at`, `peer_at`
         and `unanswered_at`. Missing or expired measurements and dates are null.
@@ -682,7 +692,7 @@ components:
       required: [to]
       properties:
         to: {type: string, pattern: '^[A-Z0-9@?]{1,15}$'}
-        waveform: {type: string, enum: [deep, fast]}
+        waveform: {type: string, enum: [deep, fast, auto]}
     RadioSetArgs:
       type: object
       title: radio.set (operator)

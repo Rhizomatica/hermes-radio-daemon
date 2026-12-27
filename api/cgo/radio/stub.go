@@ -547,7 +547,7 @@ func (s *Stub) AleStop() error {
 // aleArgsValid: a generation and a waveform the radio takes.
 func aleArgsValid(generation, waveform string) bool {
 	return (generation == "" || generation == "2g" || generation == "4g") &&
-		(waveform == "" || waveform == "deep" || waveform == "fast")
+		(waveform == "" || waveform == "deep" || waveform == "fast" || waveform == "auto")
 }
 
 func (s *Stub) AleWaleMapped(string) bool { return false }
@@ -561,12 +561,24 @@ func (s *Stub) AleRank(peer, waveform string) (WalePlan, error) {
 	if waveform == "" {
 		waveform = "deep"
 	}
+	actual := waveform
+	if actual == "auto" {
+		actual = "deep"
+	}
 	return WalePlan{Mapped: s.AleWaleMapped(peer), Waveform: waveform, Channels: []WaleChannel{
-		{Hz: st.FrequencyHz, USB: st.USB, Quality: "unknown"},
+		{Hz: st.FrequencyHz, USB: st.USB, Quality: "unknown", Waveform: actual},
 	}}, nil
 }
 
 func (s *Stub) AleCall(to, amd, generation, waveform string) (uint64, error) {
+	return s.placeALE(to, amd, generation, waveform, false, nil)
+}
+
+func (s *Stub) AleLQA(to, waveform string, channels []uint32) (uint64, error) {
+	return s.placeALE(to, "", "4g", waveform, true, channels)
+}
+
+func (s *Stub) placeALE(to, amd, generation, waveform string, lqa bool, channels []uint32) (uint64, error) {
 	if !aleArgsValid(generation, waveform) && generation != "auto" {
 		return 0, ErrInvalid
 	}
@@ -577,6 +589,9 @@ func (s *Stub) AleCall(to, amd, generation, waveform string) (uint64, error) {
 		}
 		if a.State != "IDLE" && a.State != "SCANNING" {
 			return ErrBusy
+		}
+		if lqa && a.Mode == "listen" && len(channels) > 0 && (len(channels) != 1 || channels[0] != a.FrequencyHz) {
+			return ErrInvalid
 		}
 		a.State, a.Peer, a.Transmitting = "CALLING", to, true
 		s.aleNextID++
@@ -590,12 +605,18 @@ func (s *Stub) AleCall(to, amd, generation, waveform string) (uint64, error) {
 		}
 		if a.Call.Generation == "4g" {
 			a.Call.WaleWaveform = waveform
-			if waveform == "" {
+			if waveform == "" || waveform == "auto" {
 				a.Call.WaleWaveform = "deep"
 			}
 			a.Call.WaleAttempt, a.Call.WaleChannels = 1, 1
 			if a.Mode == "scan" && a.Channels > 0 {
 				a.Call.WaleChannels = uint8(a.Channels)
+			}
+			if lqa {
+				a.Call.Service = "lqa"
+				if len(channels) > 0 {
+					a.Call.WaleChannels = uint8(len(channels))
+				}
 			}
 		}
 		s.aleLastAmd, s.aleLastGen, s.aleLastWaveform = amd, generation, waveform

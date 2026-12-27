@@ -104,6 +104,9 @@ func session(c C.station_call) AleSession {
 		Peer: cstr(c.peer[:]), Generation: AleGenerations[int(c.generation)], Service: AleHandoffs[int(c.service)],
 		Reason: cstr(c.reason[:]), FrequencyHz: uint32(c.hz), Incoming: bool(c.incoming)}
 	if a.Generation == "4g" {
+		if bool(c.lqa) {
+			a.Service = "lqa"
+		}
 		a.WaleWaveform = "deep"
 		if bool(c.wale_fast) {
 			a.WaleWaveform = "fast"
@@ -242,13 +245,20 @@ func (binding) AleRank(peer, waveform string) (WalePlan, error) {
 		return WalePlan{}, err
 	}
 	out := WalePlan{Mapped: bool(p.mapped), Waveform: "deep"}
-	if bool(p.fast) {
+	if bool(p.auto_waveform) {
+		out.Waveform = "auto"
+	} else if bool(p.fast) {
 		out.Waveform = "fast"
 	}
 	labels := [...]string{C.WALE_GOOD: "good", C.WALE_UNKNOWN: "unknown", C.WALE_WEAK: "weak", C.WALE_MISSED: "unanswered", C.WALE_NOISY: "noisy"}
 	for _, q := range p.channels[:p.count] {
+		wf := "deep"
+		if bool(q.fast) {
+			wf = "fast"
+		}
 		out.Channels = append(out.Channels, WaleChannel{
-			Hz: uint32(q.hz), USB: bool(q.usb), Quality: labels[q.quality],
+			Waveform: wf,
+			Hz:       uint32(q.hz), USB: bool(q.usb), Quality: labels[q.quality],
 			RXDB: float32(q.rx_db), PeerDB: float32(q.peer_db),
 			RXMs: int64(q.rx_ms), PeerMs: int64(q.peer_ms), MissedMs: int64(q.missed_ms),
 			NoiseDB: float32(q.survey.noise_db), NoiseDBFS: bool(p.noise_dbfs), NoiseMS: int64(q.survey.noise_ms),
@@ -256,6 +266,24 @@ func (binding) AleRank(peer, waveform string) (WalePlan, error) {
 		})
 	}
 	return out, nil
+}
+
+func (binding) AleLQA(to, waveform string, channels []uint32) (uint64, error) {
+	var selected C.wale_selection
+	if len(channels) > len(selected.hz) {
+		return 0, ErrInvalid
+	}
+	selected.count = C.uint(len(channels))
+	for i, hz := range channels {
+		selected.hz[i] = C.uint32_t(hz)
+	}
+	ct := C.CString(to)
+	defer C.free(unsafe.Pointer(ct))
+	cw := C.CString(waveform)
+	defer C.free(unsafe.Pointer(cw))
+	var id C.uint64_t
+	err := codeErr(int(C.radiod_api_ale_lqa(ct, cw, &selected, &id)))
+	return uint64(id), err
 }
 
 func (binding) AleCall(to, amd, generation, waveform string) (uint64, error) {

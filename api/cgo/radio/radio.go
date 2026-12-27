@@ -301,6 +301,7 @@ type WalePlan struct {
 }
 
 type WaleChannel struct {
+	Waveform               string
 	Hz                     uint32
 	USB                    bool
 	Quality                string
@@ -444,6 +445,8 @@ type Radio interface {
 	AleState() AleState
 	AleHistory() []AleSession
 	AleRank(peer, waveform string) (WalePlan, error)
+	// AleLQA transmits a 4G measurement call on each selected frequency.
+	AleLQA(peer, waveform string, channels []uint32) (uint64, error)
 	AleWaleMapped(peer string) bool
 	// AleEvents returns up to max events after seq `after`, oldest first,
 	// and the newest seq: ErrNotSupported without ALE.

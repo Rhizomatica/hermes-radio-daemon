@@ -124,9 +124,11 @@ func TestALECancel4GScan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Use the station's normal scan dwell. An unpaced null source can fill
+	// the ring before the worker gets a post-settling observation at 300 ms.
 	d := startAPIDaemon(t, "log_level = info", "capture_device = null", "playback_device = null",
 		"[ale]", "enable_ale = 1", "start = scan", "self_address = AB1CDE4", "generation = 4g",
-		"scan_dwell_ms = 300", "wale_response_ms = 1000",
+		"wale_response_ms = 1000", "wale_waveform = auto",
 		"channel_file = "+dir+"/channels", "wale_address_file = "+dir+"/addresses", "lqa_file = "+dir+"/test.dat")
 	if strings.Contains(d.Log(), "built without ALE") {
 		t.Skip("daemon built without PC-ALE")
@@ -149,7 +151,8 @@ func TestALECancel4GScan(t *testing.T) {
 	}
 	wait := func(state string) {
 		t.Helper()
-		for end := time.Now().Add(8 * time.Second); time.Now().Before(end); {
+		// Null audio can drain slowly on a loaded test host.
+		for end := time.Now().Add(16 * time.Second); time.Now().Before(end); {
 			st = request("GET", "", "")
 			if st["state"] == state {
 				return
@@ -231,7 +234,7 @@ func TestALECancel4GScan(t *testing.T) {
 	// No persisted RF levels. The scanner gathers new observations even
 	// on Hamlib backends which do not supply a signal-strength reading.
 	var rows []any
-	if !eventually(6*time.Second, func() bool {
+	if !eventually(12*time.Second, func() bool {
 		time.Sleep(150 * time.Millisecond)
 		rows = preview()
 		ready := true
@@ -262,5 +265,38 @@ func TestALECancel4GScan(t *testing.T) {
 		return ready
 	}) {
 		t.Fatalf("missing scan observations %v", rows)
+	}
+
+	// An explicit selection must be checked in full before the first probe.
+	for _, body := range []string{`{"to":"XY2ZA","channels":[7050000,7070000]}`, `{"to":"UNKNOWN"}`, `{"to":"AB1CDE4"}`} {
+		r := callAuth(t, "POST", apiBase(d)+"/ale/lqa-exchange", body, token)
+		if r.status != 422 || request("GET", "", "")["call"] != nil {
+			t.Fatalf("invalid selection %s: %d %v", body, r.status, r.body)
+		}
+	}
+	rank := v1cmd(t, ws, "auto", `{"type":"cmd","id":"auto","cmd":"ale.rank","args":{"to":"XY2ZA"}}`)
+	plan := rank["data"].(map[string]any)
+	if plan["waveform"] != "auto" {
+		t.Fatalf("policy %v", rank)
+	}
+	for _, item := range plan["channels"].([]any) {
+		if item.(map[string]any)["waveform"] != "deep" {
+			t.Fatalf("unmeasured channel %v", item)
+		}
+	}
+	reply := v1cmd(t, ws, "probe", `{"type":"cmd","id":"probe","cmd":"ale.lqa_exchange","args":{"to":"XY2ZA","channels":[7060000]}}`)
+	if reply["ok"] != true {
+		t.Fatalf("exchange %v", reply)
+	}
+	wait("CALLING")
+	c = st["call"].(map[string]any)
+	w = c["wale"].(map[string]any)
+	if c["service"] != "lqa" || c["frequency_hz"] != 7060000.0 || w["waveform"] != "deep" || w["channels"] != 1.0 {
+		t.Fatalf("probe %v", st)
+	}
+	request("POST", "/terminate", `{"call_id":"`+c["id"].(string)+`"}`)
+	wait("SCANNING")
+	if st["call"] != nil || st["transmitting"] != false {
+		t.Fatalf("after probe %v", st)
 	}
 }

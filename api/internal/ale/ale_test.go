@@ -274,6 +274,7 @@ func TestWaveform(t *testing.T) {
 	for _, c := range []struct{ body, wf string }{
 		{`{"to":"SAM","generation":"4g","waveform":"fast"}`, "fast"},
 		{`{"to":"SAM","generation":"4g","waveform":"deep"}`, "deep"},
+		{`{"to":"SAM","generation":"4g","waveform":"auto"}`, "auto"},
 		{`{"to":"SAM","generation":"4g"}`, ""},
 	} {
 		if r := e.Do("POST", "/ale/start", `{"mode":"listen"}`); r.Status != 200 {
@@ -422,5 +423,39 @@ func TestWebRTCIsNotAVoiceMode(t *testing.T) {
 	running(e)
 	if r := e.Do("POST", "/ale/call", `{"to":"SAM","handoff":"voice","voice_mode":"webrtc"}`); r.Status != 422 {
 		t.Fatalf("unexpected result %d %s", r.Status, r.Body)
+	}
+}
+
+func TestLQAExchange(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	e.Cmd("ale.start", `{"mode":"listen"}`)
+	for _, body := range []string{
+		`{}`,
+		`{"to":"bad"}`,
+		`{"to":"SAM","waveform":"slow"}`,
+		`{"to":"SAM","amd":"HI"}`,
+		`{"to":"SAM","handoff":"data"}`,
+		`{"to":"SAM","channels":[]}`,
+		`{"to":"SAM","channels":null}`,
+		`{"to":"SAM","channels":[7050000,7050000]}`,
+		`{"to":"SAM","channels":[0]}`,
+		`{"to":"SAM","channels":[-1]}`,
+		`{"to":"SAM","channels":[4294967296]}`,
+		`{"to":"SAM","channels":[7050000,7060000]}`,
+	} {
+		if r := e.Cmd("ale.lqa_exchange", body); r["ok"] != false || e.Radio.AleState().Call.ID != 0 {
+			t.Fatalf("invalid request %s: %v", body, r)
+		}
+	}
+	r := e.Cmd("ale.lqa_exchange", `{"to":"SAM","waveform":"auto","channels":[7050000]}`)
+	c := e.Radio.AleState().Call
+	if r["ok"] != true || c.Service != "lqa" || c.WaleWaveform != "deep" || e.Radio.AleLastWaveform() != "auto" {
+		t.Fatalf("exchange %v", r)
+	}
+	e.Cmd("ale.stop", `{}`)
+	e.Cmd("ale.start", `{"mode":"listen"}`)
+	if r := e.Do("POST", "/ale/lqa-exchange", `{"to":"SAM"}`); r.Status != 200 {
+		t.Fatalf("REST %d %s", r.Status, r.Body)
 	}
 }
