@@ -306,6 +306,7 @@ void modem_audio_push_rx(const int16_t *samples, size_t nsamples, uint32_t rate)
  * the keying state changes and feeding serialise on s_key_mutex, and
  * s_interp is only touched under it.  PTT itself is switched outside it. */
 static pthread_mutex_t s_key_mutex = PTHREAD_MUTEX_INITIALIZER;
+static bool            s_ptt_pending; /* backend claim or release in flight, under s_key_mutex */
 static interpolator    s_interp;
 
 static pthread_mutex_t s_tx_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -430,7 +431,9 @@ bool modem_audio_tx_begin(long id)
     if (!radio_backend_ptt_free(s_radio, PTT_SRC_MODEM, id))
         return false;                   /* ALE owns the radio */
     pthread_mutex_lock(&s_key_mutex);
-    if (s_tx_keyed)
+    if (s_ptt_pending)
+        ok = false;  /* even a new over with the same id must wait */
+    else if (s_tx_keyed)
         ok = s_tx_id == id;
     else if (tx_rate() != s_interp.rate && !interp_setup(&s_interp, tx_rate()))
         HLOGI(LOG_C, "TX rate %u Hz is not a multiple of %d Hz",
@@ -453,23 +456,31 @@ bool modem_audio_tx_begin(long id)
          * microphone audio. Only the modem feeds speech once it keys. */
         if (!tx_to_sbitx() && s_radio->profiles[s_radio->profile_active_idx].digital_voice)
             media_clear_queue(&s_radio->tx_audio_ring);
-        ok = keyed_now = true;
+        s_ptt_pending = keyed_now = true;
     }
     pthread_mutex_unlock(&s_key_mutex);
     /* Outside the lock: a CAT round trip must not stall the audio thread
      * in modem_audio_tx_feed. */
-    if (keyed_now && radio_backend_claim_ptt(s_radio, PTT_SRC_MODEM, id) != 0)
+    if (keyed_now)
     {
-        /* Another holder may have keyed or ALE taken the channel since
-         * the preflight check. Do not feed samples into their transmission. */
+        const bool claimed = radio_backend_claim_ptt(s_radio, PTT_SRC_MODEM, id) == 0;
         pthread_mutex_lock(&s_key_mutex);
-        if (s_tx_id == id)
+        if (!claimed)
         {
             s_tx_keyed = false;
             tx_ring_clear();
         }
+        ok = claimed && s_tx_keyed && s_tx_id == id;
+        if (claimed && !ok)
+        {
+            /* An unkey during the CAT round trip cancelled this over.
+             * Finish that release before allowing another claim. */
+            pthread_mutex_unlock(&s_key_mutex);
+            radio_backend_end_ptt(s_radio, PTT_SRC_MODEM, id);
+            pthread_mutex_lock(&s_key_mutex);
+        }
+        s_ptt_pending = false;
         pthread_mutex_unlock(&s_key_mutex);
-        return false;
     }
     return ok;
 }
@@ -547,10 +558,12 @@ static void unkey(const char *why, bool scoped, long owner)
 
     pthread_mutex_lock(&s_key_mutex);
     was_keyed = s_tx_keyed && (!scoped || s_tx_id == owner);
+    const bool release = was_keyed && !s_ptt_pending;
     id = s_tx_id;
     underruns = s_tx_underruns;
     if (was_keyed)
     {
+        s_ptt_pending = true;
         s_tx_keyed = false;
         reset_rade_tail();
         s_tx_ending = false;
@@ -558,12 +571,14 @@ static void unkey(const char *why, bool scoped, long owner)
         tx_ring_clear();
     }
     pthread_mutex_unlock(&s_key_mutex);
-    if (!was_keyed)
+    if (!release)
         return;
 
-    /* Outside the lock, as in begin.  If another modem keyed in between,
-     * the backend's owner check makes this a no-op for it. */
+    /* Outside the audio lock, as in begin. */
     radio_backend_end_ptt(s_radio, PTT_SRC_MODEM, id);
+    pthread_mutex_lock(&s_key_mutex);
+    s_ptt_pending = false;
+    pthread_mutex_unlock(&s_key_mutex);
     if (underruns)
         HLOGI(LOG_C, "TX from modem %ld %s (%u underruns)", id, why, underruns);
     else

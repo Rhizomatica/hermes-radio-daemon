@@ -118,6 +118,25 @@ static void test_feed_from_another_thread(void)
     TEST_ASSERT_EQUAL_size_t(50 * MODEM_AUDIO_FRAME * 6, npushed);
 }
 
+static int cancel_before_claim_returns(radio *r, ptt_source src, long id)
+{
+    (void) r;
+    (void) src;
+    modem_audio_tx_unkey_by(id, "cancel while keying");
+    return 0;
+}
+
+static void test_unkey_while_claiming(void)
+{
+    radio_backend_claim_ptt_fake.custom_fake = cancel_before_claim_returns;
+    TEST_ASSERT_FALSE(modem_audio_tx_begin(42));
+    TEST_ASSERT_FALSE(modem_audio_tx_keyed_by(42));
+    TEST_ASSERT_EQUAL_INT(1, radio_backend_end_ptt_fake.call_count);
+    TEST_ASSERT_EQUAL_INT64(42, radio_backend_end_ptt_fake.arg2_val);
+    radio_backend_claim_ptt_fake.custom_fake = NULL;
+    TEST_ASSERT_TRUE(modem_audio_tx_begin(42));
+}
+
 /* Immediate unkey (a linked modem's key(false)): no drain wait, and what
  * comes after it is dropped. */
 static void test_immediate_unkey(void)
@@ -319,6 +338,7 @@ int main(void)
     RUN_TEST(test_one_modem_at_a_time);
     RUN_TEST(test_feed_from_another_thread);
     RUN_TEST(test_immediate_unkey);
+    RUN_TEST(test_unkey_while_claiming);
     RUN_TEST(test_shutdown_unkeys);
     RUN_TEST(test_end_within_drains_then_cuts);
     RUN_TEST(test_end_waits_for_the_encoded_voice);
