@@ -952,7 +952,8 @@ group energy, it runs Viterbi once more. Each above-average group gets
 its four soft bits scaled by mean energy divided by group energy. This
 reduces the influence of a short loud burst without boosting fades or
 changing the RAKE, scrambler or Fast path. The retry must pass CRC and
-parse as a known LSU with M clear. The 6.978 LSB confirmation had a
+parse as a known LSU with M clear. A call carrying AMD (M set) receives
+no second decode. The 6.978 LSB confirmation had a
 damaged preamble M bit. The protected LSU M bit correctly ended it.
 
 We replayed both continuous bench captures on the sBitx Pi against
@@ -989,6 +990,36 @@ a noise burst. Both read the same two of 100 reserved-protocol packets.
 No incorrect payloads were observed in these trials. The extra CRC trial
 still carries some false-accept risk. The burst and damaged header
 regression cases are in `tests/modem/test_wale_rx.c`.
+
+### 17.10 Live Deep LQA on the local dummy loads, 27 December 2026, 22:33–22:36 UTC
+
+We ran `d2dfea4` on temporary builds with 8 kHz recording taps, an
+additional 7 W sBitx cutoff and a single scan channel at 6.978 MHz.
+Both radios returned to stock after the test. The IC-7100 at 10% peaked
+at 8.9 W and the sBitx at 5% at 0.5 W on the sampled meters. The highest
+observed SWR was 1:1 on both.
+
+| Caller | Sideband | Completed / keyed | Result at the other station |
+| --- | --- | ---: | --- |
+| IC-7100 | LSB | 0/1 | sBitx missed the request |
+| sBitx | LSB | 0/1 | IC-7100 answered, sBitx missed the confirmation |
+| IC-7100 | USB | 0/1 | sBitx missed the request |
+| sBitx | USB | 1/2 | IC-7100 answered both, sBitx missed the second confirmation |
+
+On the completed call the sBitx measured −4.3 dB and the IC-7100
+reported +1 dB. The IC-7100 decoded all six sBitx packets. The sBitx
+logged two of seven packets live and no failed data CRCs. The matched
+audio signal-to-residual estimates for the two USB confirmations were
+−5.3 dB and −10.2 dB respectively. The sBitx logged one TX underrun per
+transmission, including the successful call.
+
+Continuous replay of the same audio with both `faba9b6` and `d2dfea4`
+gave six of six at the IC-7100 and three of seven at the sBitx. All
+decoded bytes matched the transmit files. Replay recovered one additional
+LSB termination that the live scanner missed. This sample demonstrates
+a two-way exchange but provides no evidence of a gain from the retry.
+Investigate capture and receiver resets during scan before changing
+the data decoder again.
 
 ## 18. Upstream review, 26 December 2026
 
