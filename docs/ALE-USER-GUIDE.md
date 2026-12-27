@@ -137,7 +137,7 @@ transmitting, and who may use the radio.
 | **Scan** | The same, going round the channel list. |
 | **Sound** | Transmits the station's address once, so that others can see they hear it. |
 | **Sound TWAS** | The same, saying that the station is not taking calls. |
-| **Terminate link** | Ends the link, on both stations. |
+| **Terminate link** | Release voice PTT first. If the radio is still keyed the command returns busy. Retry after releasing PTT so the peer hears the termination. |
 
 Choosing a mode here lasts until radiod restarts; `start` in `core.ini` is the mode it starts in.
 
@@ -153,6 +153,15 @@ every retune** to see only calls, links and messages.
 4. Choose **2G** or **4G**, or leave `ale:generation`, the station's own setting.
 5. Add a short message if you like. It appears on the other station's screen.
 6. Press **Call**.
+
+Both stations need RADEv2 selected as the digital voice codec for a RADE
+call. A station configured for D-Star declines RADE requests without
+transmitting, even with auto-answer enabled. This also applies when RADE
+is the default voice handoff. Explicit SSB, data and LQA remain available.
+
+When Mercury leaves an ARQ session, ALE releases the link after the
+settling period. This also applies to failed connections. Start a new ALE
+call before a UUCP redial.
 
 On a 4G call, the radio checks that the channel is free (`LBT`), sends the call (`CALLING`) and waits
 for a reply (`WAITING`). **Terminate link** cancels the entire outgoing call, including any

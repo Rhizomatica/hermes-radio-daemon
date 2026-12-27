@@ -399,6 +399,17 @@ bool radio_backend_claim_ale(radio *radio_h)
     return free;
 }
 
+bool radio_backend_reclaim_ale_voice(radio *radio_h)
+{
+    pthread_mutex_lock(&ptt_lock);
+    const bool idle = (radio_h->owner == RADIO_OWNER_ALE_CHANNEL || radio_h->owner == RADIO_OWNER_ALE_FULL)
+                      && ptt_owner_src == PTT_SRC_NONE && radio_h->txrx_state == IN_RX;
+    if (idle)
+        radio_h->owner = RADIO_OWNER_ALE_FULL;
+    pthread_mutex_unlock(&ptt_lock);
+    return idle;
+}
+
 bool radio_backend_unkey_ptt(radio *radio_h, ptt_source src, long id)
 {
     bool unkeyed = false;

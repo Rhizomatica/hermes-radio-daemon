@@ -5,6 +5,19 @@
  */
 
 #include "ale_handoff.h"
+#include "wale_pdu.h"
+
+bool ale_requires_rade(uint8_t traffic, bool default_rade)
+{
+    switch (traffic)
+    {
+    case WALE_TRAFFIC_RADE: return true;
+    case WALE_TRAFFIC_VOICE:
+    case WALE_TRAFFIC_MERCURY:
+    case WALE_TRAFFIC_LQA: return false;
+    default: return default_rade;
+    }
+}
 
 #include <ctype.h>
 #include <stdlib.h>

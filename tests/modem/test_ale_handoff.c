@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "ale_handoff.h"
+#include "wale_pdu.h"
 #include "unity.h"
 
 #define START_MS   120000
@@ -127,6 +128,16 @@ static void test_handoff_is_data(void)
     TEST_ASSERT_TRUE(ale_handoff_is_data(false, true, false));
     TEST_ASSERT_TRUE(ale_handoff_is_data(false, false, true));
     TEST_ASSERT_FALSE(ale_handoff_is_data(false, false, false));
+}
+
+static void test_rade_required_only_for_rade_voice(void)
+{
+    TEST_ASSERT_TRUE(ale_requires_rade(WALE_TRAFFIC_RADE, false));
+    TEST_ASSERT_TRUE(ale_requires_rade(WALE_TRAFFIC_NONE, true));
+    TEST_ASSERT_FALSE(ale_requires_rade(WALE_TRAFFIC_NONE, false));
+    TEST_ASSERT_FALSE(ale_requires_rade(WALE_TRAFFIC_VOICE, true));
+    TEST_ASSERT_FALSE(ale_requires_rade(WALE_TRAFFIC_MERCURY, true));
+    TEST_ASSERT_FALSE(ale_requires_rade(WALE_TRAFFIC_LQA, true));
 }
 
 static void test_voice_token(void)
@@ -252,6 +263,7 @@ int main(void)
     RUN_TEST(test_keying_before_the_link_is_not_the_session);
     RUN_TEST(test_handoff_is_data);
     RUN_TEST(test_voice_token);
+    RUN_TEST(test_rade_required_only_for_rade_voice);
     RUN_TEST(test_rx_activity);
     RUN_TEST(test_rx_activity_pieces);
     RUN_TEST(test_rx_activity_agc);

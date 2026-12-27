@@ -617,6 +617,26 @@ static void test_manual_accept_waits_then_links(void)
     TEST_ASSERT_TRUE_MESSAGE(run_until_both("LINKED", CALL_SECONDS * 1000), "no link after accept");
 }
 
+static void test_decline_unsupported_voice_silently(void)
+{
+    start(&sam, "SAM", false);
+    start(&bob, "BOB", true);
+    run(1000);
+    TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", "^V:RADE"));
+    for (unsigned t = 0; t < CALL_SECONDS * 1000 && !find(&bob, ALE_EV_CALL); t += 100)
+        run(100);
+    TEST_ASSERT_TRUE(waiting(&bob));
+    const ale_link_event *amd = find(&bob, ALE_EV_AMD);
+    TEST_ASSERT_NOT_NULL(amd);
+    TEST_ASSERT_TRUE(amd < find(&bob, ALE_EV_CALL));
+    TEST_ASSERT_EQUAL_STRING("^V:RADE", amd->text);
+    TEST_ASSERT_TRUE(ale_engine_cancel(bob.e, false));
+    run(1000);
+    TEST_ASSERT_FALSE(waiting(&bob));
+    TEST_ASSERT_EQUAL_UINT64(0, bob.txq_max);
+    TEST_ASSERT_NULL(find(&bob, ALE_EV_LINKED));
+}
+
 static void test_reject_gives_no_link(void)
 {
     start(&sam, "SAM", false);
@@ -688,6 +708,7 @@ int main(void)
     RUN_TEST(test_link_held_while_handed_over);
     RUN_TEST(test_manual_accept_waits_then_links);
     RUN_TEST(test_reject_gives_no_link);
+    RUN_TEST(test_decline_unsupported_voice_silently);
     RUN_TEST(test_a_call_answered_by_itself_does_not_wait);
     return UNITY_END();
 }

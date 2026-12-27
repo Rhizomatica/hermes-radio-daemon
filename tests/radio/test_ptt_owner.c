@@ -153,6 +153,20 @@ static void test_ale_channel_owner_frees_ptt_only(void)
     TEST_ASSERT_EQUAL_INT(1, freq_sets);
 }
 
+static void test_voice_hangup_waits_for_ptt(void)
+{
+    radio_h.owner = RADIO_OWNER_ALE_CHANNEL;
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    TEST_ASSERT_FALSE(radio_backend_reclaim_ale_voice(&radio_h));
+    TEST_ASSERT_EQUAL_INT(RADIO_OWNER_ALE_CHANNEL, radio_h.owner);
+    TEST_ASSERT_EQUAL_INT(IN_TX, radio_h.txrx_state);
+    radio_backend_end_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7);
+    TEST_ASSERT_TRUE(radio_backend_reclaim_ale_voice(&radio_h));
+    TEST_ASSERT_EQUAL_INT(-1, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_MODEM, ALE_LINK_PTT_ID));
+    radio_backend_end_ptt(&radio_h, PTT_SRC_MODEM, ALE_LINK_PTT_ID);
+}
+
 static void test_handoff_limits_ptt_to_its_service(void)
 {
     TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
@@ -357,6 +371,7 @@ int main(void)
     RUN_TEST(test_late_ptt_off_does_not_stop_ale);
     RUN_TEST(test_ale_channel_owner_frees_ptt_only);
     RUN_TEST(test_handoff_limits_ptt_to_its_service);
+    RUN_TEST(test_voice_hangup_waits_for_ptt);
     RUN_TEST(test_keying_by_others_is_recorded);
     RUN_TEST(test_tx_timeout_cuts_a_long_transmission);
     RUN_TEST(test_tx_timeout_zero_is_none);

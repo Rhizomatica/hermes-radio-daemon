@@ -173,7 +173,7 @@ static int64_t          s_data_from_ms;
 static ale_data_session s_data;
 static bool             s_data_ending;       /* ALE's terminate is on its way */
 static int64_t          s_data_end_tried_ms; /* when a refused terminate was tried */
-static bool             s_answer_pending;    /* a call from ale:answer, to accept */
+static bool             s_answer_pending, s_reject_pending; /* PC-ALE decisions after the tick */
 static ale_sounding_rx  s_soundings;         /* other stations' soundings, from the words */
 static char             s_answer_peer[ALE_ADDRESS_MAX + 1];
 /* The link up now (s_link_up): which ALE, with whom, where. */
@@ -462,6 +462,32 @@ static void on_word(const ale_word_event *ev, void *user)
               ale_preamble_name(ev->preamble), ev->text, ev->unanimous, ev->fec_errors);
 }
 
+static bool can_serve(uint8_t traffic)
+{
+    const bool default_rade = s_radio->ale_handoff == ALE_HANDOFF_VOICE &&
+                              s_radio->ale_voice_mode == ALE_VOICE_RADE;
+    return s_radio->digital_voice_codec == DV_CODEC_RADEV2 || !ale_requires_rade(traffic, default_rade);
+}
+
+/* PC-ALE emits a call's AMD immediately before the alert. Use the same
+ * service priority here and at handoff, including listed data callers. */
+static uint8_t traffic_2g(const char *peer, bool outgoing)
+{
+    const int64_t now = mono_ms64();
+    const bool they_asked = s_data_from[0] && ale_address_same(s_data_from, peer)
+                            && now - s_data_from_ms < ALE_DATA_ASK_FRESH_MS;
+    const int they_voice = s_voice_from[0] && ale_address_same(s_voice_from, peer)
+                           && now - s_voice_from_ms < ALE_DATA_ASK_FRESH_MS ? s_voice_from_mode
+                                                                             : ALE_AMD_VOICE_NONE;
+    const int voice = outgoing ? s_call_voice : they_voice;
+    const bool listed = !outgoing && voice == ALE_AMD_VOICE_NONE && ale_address_in_list(s_radio->ale_answer, peer);
+    if (ale_handoff_is_data(outgoing && s_call_data, they_asked, listed))
+        return WALE_TRAFFIC_MERCURY;
+    if (voice == ALE_AMD_VOICE_RADE)
+        return WALE_TRAFFIC_RADE;
+    return voice == ALE_AMD_VOICE_SSB ? WALE_TRAFFIC_VOICE : WALE_TRAFFIC_NONE;
+}
+
 static void on_link_event(const ale_link_event *ev, void *user)
 {
     (void) user;
@@ -486,10 +512,16 @@ static void on_link_event(const ale_link_event *ev, void *user)
     {
         s_we_called = s_call_data = false;  /* a call to us: ours, if any, is over */
         s_call_voice = ALE_AMD_VOICE_NONE;
+        if (!can_serve(traffic_2g(ev->peer, false)))
+        {
+            s_reject_pending = true;
+            HLOGI(LOG_C, "declining %s: RADEv2 unavailable", ev->peer);
+            break;
+        }
         bool listed = !s_radio->ale_auto_respond && ale_address_in_list(s_radio->ale_answer, ev->peer);
         HLOGI(LOG_C, "call from %s%s", ev->peer, s_radio->ale_auto_respond ? ""
               : listed ? " (in ale:answer: answering it)" : " (ale.accept answers it)");
-        if (listed)
+        if (listed || (s_radio->ale_auto_respond && s_radio->digital_voice_codec != DV_CODEC_RADEV2))
         {
             s_answer_pending = true;        /* accepted after the tick */
             snprintf(s_answer_peer, sizeof(s_answer_peer), "%s", ev->peer);
@@ -744,7 +776,8 @@ static int take_radio(uint8_t mode)
     cfg.lqa_file = s_radio->ale_lqa_file;
     cfg.lqa_max_age_h = s_radio->ale_lqa_max_age_h;
     cfg.scan_dwell_ms = s_radio->ale_scan_dwell_ms;
-    cfg.manual_accept = !s_radio->ale_auto_respond;
+    /* With a different codec the host must inspect AMD before auto-answer. */
+    cfg.manual_accept = !s_radio->ale_auto_respond || s_radio->digital_voice_codec != DV_CODEC_RADEV2;
     cfg.accept_timeout_ms = s_radio->ale_accept_timeout_s * MS_PER_S;
     cfg.auto_sounding = s_radio->ale_auto_sounding;
     cfg.auto_sounding_twas = s_radio->ale_sounding_twas;
@@ -795,7 +828,7 @@ static void release_radio(const char *why)
     if (s_saved_dv && radio_backend_borrow_digital_voice(s_radio, true, s_radio->profile_active_idx))
         s_dv_by_ale = false;        /* the operator's, not ours to switch off */
     ale_engine_set_stock(s_engine, s_radio->ale_stock_receiver);
-    s_link_up = s_we_called = s_call_data = s_data_ending = s_answer_pending = false;
+    s_link_up = s_we_called = s_call_data = s_data_ending = s_answer_pending = s_reject_pending = false;
     s_link_gen = 0;
     s_link_peer[0] = '\0';
     s_call_voice = ALE_AMD_VOICE_NONE;
@@ -826,6 +859,10 @@ static void keep_listening(void)
 /* End the link up now: PC-ALE's or WALE's. */
 static bool end_link(void)
 {
+    /* A voice hang-up needs the channel for the termination packet.
+     * Leave the call up if the operator is still speaking. */
+    if (s_voice_link && !radio_backend_reclaim_ale_voice(s_radio))
+        return false;
     if (s_link_gen == ALE_GENERATION_4G)
         return s_wale && wale_link_terminate(s_wale, mono_ms64());
     return ale_engine_terminate(s_engine);
@@ -878,27 +915,12 @@ static void begin_handoff(uint8_t generation, uint8_t handoff, bool rade, const 
 /* A PC-ALE link just up. */
 static void hand_over(const ale_link_state *ls)
 {
-    const int64_t now = mono_ms64();
-    const bool they_asked = s_data_from[0] && ale_address_same(s_data_from, ls->peer)
-                            && now - s_data_from_ms < ALE_DATA_ASK_FRESH_MS;
-    const int they_voice = s_voice_from[0] && ale_address_same(s_voice_from, ls->peer)
-                           && now - s_voice_from_ms < ALE_DATA_ASK_FRESH_MS ? s_voice_from_mode
-                                                                              : ALE_AMD_VOICE_NONE;
-    const int voice = s_we_called ? s_call_voice : they_voice;
-    /* ale:answer says whom we answer: it says nothing of the calls we place,
-     * and a caller that asked for voice gets voice */
-    const bool listed = !s_we_called && voice == ALE_AMD_VOICE_NONE
-                        && ale_address_in_list(s_radio->ale_answer, ls->peer);
-    const bool data = ale_handoff_is_data(s_call_data, they_asked, listed);
-    const uint8_t handoff = data ? ALE_HANDOFF_DATA
-                          : voice != ALE_AMD_VOICE_NONE ? ALE_HANDOFF_VOICE : s_radio->ale_handoff;
-    /* the mode the call asked for, else ale:voice_mode */
-    const bool rade = voice == ALE_AMD_VOICE_RADE
-                      || (voice == ALE_AMD_VOICE_NONE && s_radio->ale_voice_mode == ALE_VOICE_RADE);
-    const char *why = data ? (s_call_data ? "we called" : they_asked ? "they called, asking for data"
-                              : "they called, from ale:answer")
-                    : voice != ALE_AMD_VOICE_NONE ? "as the call asked" : "ale:handoff";
-    begin_handoff(ALE_GENERATION_2G, handoff, rade, ls->peer, ls->hz, why);
+    const uint8_t traffic = traffic_2g(ls->peer, s_we_called);
+    const uint8_t handoff = traffic == WALE_TRAFFIC_MERCURY ? ALE_HANDOFF_DATA
+                          : traffic == WALE_TRAFFIC_NONE ? s_radio->ale_handoff : ALE_HANDOFF_VOICE;
+    const bool rade = ale_requires_rade(traffic, s_radio->ale_voice_mode == ALE_VOICE_RADE);
+    begin_handoff(ALE_GENERATION_2G, handoff, rade, ls->peer, ls->hz,
+                  traffic == WALE_TRAFFIC_NONE ? "ale:handoff" : s_we_called ? "we called" : "they called");
 }
 
 /* A voice link: ended when nobody has keyed here and nothing was heard for
@@ -1022,14 +1044,23 @@ static void follow_handoff(void)
         take_back();
 }
 
-/* A call from ale:answer: accepted once the tick that alerted it is over. */
-static void answer_listed(void)
+/* Resolve the alert after PC-ALE has finished the tick that delivered AMD. */
+static void decide_2g_call(void)
 {
+    if (s_reject_pending)
+    {
+        s_reject_pending = s_answer_pending = false;
+        s_data_from[0] = s_voice_from[0] = '\0';
+        /* reject sends TWAS. An unsupported request gets no automatic TX. */
+        if (ale_engine_cancel(s_engine, s_mode == ALE_START_SCAN))
+            finish_call("RADEv2 unavailable");
+        return;
+    }
     if (!s_answer_pending)
         return;
     s_answer_pending = false;
     if (ale_engine_accept(s_engine))
-        HLOGI(LOG_C, "answered %s (ale:answer)", s_answer_peer);
+        HLOGI(LOG_C, "answered %s automatically", s_answer_peer);
     else
         HLOGW(LOG_C, "could not answer %s: the call is gone", s_answer_peer);
 }
@@ -1307,8 +1338,12 @@ static bool wale_transmit(const wale_tx_opts *o, const uint8_t (*pdus)[WALE_PDU_
  * only while PC-ALE is in no call of its own (it is held from here). */
 static wale_answer wale_accept(uint16_t caller, uint8_t traffic, void *user)
 {
-    (void) traffic;
     (void) user;
+    if (!can_serve(traffic))
+    {
+        HLOGI(LOG_C, "4G: declining %u: RADEv2 unavailable", caller);
+        return WALE_ANSWER_NO;
+    }
     if (s_link_up || !ale_engine_hold(s_engine, true))
         return WALE_ANSWER_NO;
     const char *name = wale_name_of(&s_wtab, caller);
@@ -1860,8 +1895,7 @@ static int run_command(void)
         plan_4g(s_cmd.to, waveform_of(s_cmd.waveform), &s_cmd.preview);
         return ALE_LINK_OK;
     }
-    if (s_cmd.op == CMD_CALL && ale_amd_voice(s_cmd.amd) == ALE_AMD_VOICE_RADE &&
-        s_radio->digital_voice_codec != DV_CODEC_RADEV2)
+    if (s_cmd.op == CMD_CALL && !can_serve(traffic_of_amd(s_cmd.amd)))
         return ALE_LINK_EINVAL;
     if (s_cmd.op == CMD_LQA)
         return call_4g(s_cmd.to, "", s_cmd.waveform, &s_cmd.selection);
@@ -1896,6 +1930,8 @@ static int run_command(void)
         /* a data link ends once its channel is quiet (watch_data) */
         if (s_link_up && s_handoff == ALE_HANDOFF_DATA)
             ok = s_data.end_asked = true;
+        else if (s_voice_link)
+            ok = !s_data_ending && end_link();
         else if (wale_busy())
             ok = wale_terminate();
         else
@@ -2118,7 +2154,7 @@ static void *worker(void *arg)
         uint32_t now = mono_ms();
         wale_follow();
         ale_engine_tick(s_engine, now);
-        answer_listed();
+        decide_2g_call();
         if (modem_audio_tx_keyed_by(ALE_LINK_PTT_ID))
         {
             modem_audio_tx_poll();      /* unkeys once an ended over has drained */

@@ -39,6 +39,9 @@
 #define ALE_AMD_VOICE_RADE 2
 int ale_amd_voice(const char *amd);
 
+/* Resolve the codec requirement before accepting or placing a call. */
+bool ale_requires_rade(uint8_t traffic, bool default_rade);
+
 /* Whether the AMD text holds token as one of its words (space separated). */
 bool ale_amd_has_token(const char *amd, const char *token);
 
