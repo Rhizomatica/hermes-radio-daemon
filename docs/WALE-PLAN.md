@@ -888,6 +888,58 @@ reproduced four timeouts on `461d150`. With `30f6a3c` all four ended with
 failure. The underlying exchange still failed. The patched daemon has
 only been tested offline in this comparison.
 
+### 17.8 Locating the receive loss, 27 December 2026, 01:22–01:25 UTC
+
+The two radios ran `01ecc62` with temporary recording taps on the local
+dummy loads. The IC-7100 stayed at 10% and the sBitx at 5%. Each test used
+Deep WALE with one explicit scan channel. We checked the dial and sideband
+at both ends before each exchange. The sequence was 7.050 LSB, 7.050 USB,
+6.978 USB, 6.978 LSB and then 7.050 LSB again.
+
+| MHz | Sideband | Completed / keyed calls | IC-7100 packets decoded by sBitx | Idle noise, dBFS | Received signal, dBFS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 7.050 | LSB | 4/4 | 6/6 | −98.8 | −103.2 |
+| 7.050 | USB | 2/2 | 3/3 | −98.1 | −101.3 |
+| 6.978 | USB | 0/1 | 0/2 | −90.8 | −102.2 |
+| 6.978 | LSB | 0/2 | 0/3 | −96.4 | −103.9 |
+
+Two additional sBitx attempts on 6.978 USB stopped before keying because
+the channel was busy. On 6.978 LSB at 01:24:49 UTC the IC-7100 heard the
+probed NO_RESPONSE and reported the correct end reason. This verifies
+the timeout change on hardware.
+
+Levels are medians relative to the sBitx ADC, measured over 300–3300 Hz
+on the selected side of its 24 kHz IF. Idle estimates use 320 ms windows
+with neither radio keyed and Hann-windowed spectra. The signal estimate
+uses the recorded transmit reference and the fit in §17.7. Comparing the
+two frequencies on each sideband, the received signal changed by less
+than 1 dB. Idle noise rose by 7.3 dB on USB and 2.4 dB on LSB. On 6.978
+USB the 10th and 90th percentiles were −94.5 and −86.4 dBFS.
+
+An independent quadrature demodulator on the 96 kHz ADC recording and
+radiod's 8 kHz output gave the same decode result for all 14 IC-7100
+packets. Their signal-to-residual estimates differed by at most 0.21 dB.
+The excess noise is present before radiod's audio processing. Its physical
+source remains unknown.
+
+**Noise replay.** One identical Deep confirmation, at −103 dBFS with a
+19 Hz shift and 435 ppm time stretch, decoded in 12/12 idle segments on
+7.050 LSB, 3/3 on 7.050 USB, 3/4 on 6.978 LSB and 0/9 on 6.978 USB.
+Raising only the synthetic signal by 6 dB recovered 8/9 on 6.978 USB.
+These are short, non-overlapping samples of the bench conditions.
+Use 7.050 MHz as the reference for this bench and keep 6.978 MHz as a
+noise stress case when conditions permit.
+
+**Receiver experiment, offline only.** Scaling the input by the reciprocal
+of its trailing 5 ms RMS before resampling recovered 13/14 packets instead
+of 9/14 on continuous sBitx replay. Both paths scored 0/12 in §17.7.
+The IC-7100 replays stayed at 11/11 and 8/8. In paired white-noise trials
+with alternating ±19 Hz and ±435 ppm offsets the same change reduced
+Deep at −10 dB from 21/50 to 14/50, left Deep at −8 dB at 49/50 and
+reduced Fast at 0 dB from 50/50 to 49/50. Keep the existing receiver.
+If pursuing this approach, evaluate a bounded second decode after a CRC
+failure, measuring false accepts and worst-case latency on the Pi.
+
 ## 18. Upstream review, 26 December 2026
 
 The daemon pins [Rhizomatica/PC-ALE at 0d66d44d](https://github.com/Rhizomatica/PC-ALE/commit/0d66d44dad76ef913e1fabffc404da0af393771a).
