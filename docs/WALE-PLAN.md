@@ -1018,8 +1018,22 @@ gave six of six at the IC-7100 and three of seven at the sBitx. All
 decoded bytes matched the transmit files. Replay recovered one additional
 LSB termination that the live scanner missed. This sample demonstrates
 a two-way exchange but provides no evidence of a gain from the retry.
-Investigate capture and receiver resets during scan before changing
-the data decoder again.
+
+**One-channel scanning.** The sBitx heard no capture probe ahead of
+the missed LSB termination. PC-ALE calls the tuning callback every dwell
+even with one channel. Resetting the receiver each time interrupts a
+1.52 s Deep packet. To isolate this, we replayed the first 44 seconds of
+the recording for receiver history, then the next 11 seconds with
+784 ms dwells and 100 ms settling. All 16 starting offsets spaced 49 ms
+apart missed the termination with periodic resets. Continuous reception
+recovered it byte for byte. The original timing of the scanner was not
+recorded, so this reproduces a failure mechanism without establishing the
+exact live sequence.
+
+The worker now starts a new survey interval without retuning an already
+settled, unchanged one-channel scan. Entry to scan, a different dial or
+sideband, and returning from transmission still require settling. This
+change was tested offline after the live run.
 
 ## 18. Upstream review, 26 December 2026
 

@@ -3,6 +3,18 @@
 #include "modem/ale_link.c"
 #include "unity.h"
 
+static unsigned tunes, resets;
+bool radio_backend_retune(radio *r, uint32_t hz, uint16_t mode)
+{
+    tunes++;
+    r->profiles[r->profile_active_idx].freq = hz;
+    r->profiles[r->profile_active_idx].mode = mode;
+    return true;
+}
+
+double wale_resampler_delay(const wale_resampler *r) { (void) r; return 0; }
+void wale_rx_retune(wale_rx *rx, uint64_t from) { (void) rx; (void) from; resets++; }
+
 void setUp(void)
 {
     s_call = (station_call) {0};
@@ -15,6 +27,33 @@ static void request(bool ringing)
     wale_event ev = { .kind = WALE_EV_CALL, .ringing = ringing, .traffic = WALE_TRAFFIC_VOICE };
     ale_link_event_rec r = { .generation = ALE_GENERATION_4G, .peer = "BOB", .hz = 7100000 };
     record_wale_call(&ev, &r);
+}
+
+static void test_single_channel_scan_keeps_receiver_timing(void)
+{
+    static radio rig;
+    s_radio = &rig;
+    s_wrx = (wale_rx *) &rig; /* opaque to the retune spy */
+    s_mode = ALE_START_SCAN;
+    s_wchan_n = 1;
+    s_wchan[0].hz = 6978000;
+    s_wchan[0].mode = ALE_MODE_LSB;
+    tunes = resets = 0;
+    TEST_ASSERT_TRUE(op_retune(6978000, ALE_MODE_LSB, NULL));
+    s_dwell.ready_ms = 0;
+    observe_dwell();
+    TEST_ASSERT_TRUE(s_dwell.armed);
+    TEST_ASSERT_TRUE(op_retune(6978000, ALE_MODE_LSB, NULL));
+    TEST_ASSERT_EQUAL_UINT(1, tunes);
+    TEST_ASSERT_EQUAL_UINT(1, resets);
+    observe_dwell();
+    TEST_ASSERT_TRUE(s_dwell.armed);
+    TEST_ASSERT_TRUE(op_retune(6978000, ALE_MODE_USB, NULL));
+    TEST_ASSERT_EQUAL_UINT(2, tunes);
+    TEST_ASSERT_EQUAL_UINT(2, resets);
+    end_dwell(false);
+    s_wrx = NULL;
+    s_radio = NULL;
 }
 
 static void test_event_sequence_across_wrap(void)
@@ -91,6 +130,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_event_sequence_across_wrap);
+    RUN_TEST(test_single_channel_scan_keeps_receiver_timing);
     RUN_TEST(test_declined_wale_does_not_close_ringing_2g);
     RUN_TEST(test_declined_wale_alone_records_busy);
     RUN_TEST(test_sweep_keeps_contact_after_two_misses);

@@ -604,7 +604,21 @@ static void observe_dwell(void)
 static bool op_retune(uint32_t hz, uint8_t mode, void *user)
 {
     (void) user;
+    /* PC-ALE hops even on a one-channel list. A Deep PDU spans more
+     * than one default dwell. Keep the receiver's timing when only the
+     * survey interval changed, including when a weak probe was missed. */
+    const radio_profile *p = &s_radio->profiles[s_radio->profile_active_idx];
+    bool same = s_mode == ALE_START_SCAN && s_dwell.armed && !own_tx() &&
+                !s_call.id && !s_link_up && !s_wcall.active && s_wchan_n == 1 &&
+                s_dwell.channel == &s_wchan[0].survey && s_wchan[0].hz == hz &&
+                s_wchan[0].mode == mode && p->freq == hz && p->mode == mode;
     end_dwell(s_mode == ALE_START_SCAN);
+    if (same)
+    {
+        s_dwell.channel = &s_wchan[0].survey;
+        s_dwell.ready_ms = mono_ms64();
+        return true;
+    }
     uint32_t t0 = mono_ms();
     bool ok = radio_backend_retune(s_radio, hz, mode == ALE_MODE_LSB ? MODE_LSB : MODE_USB);
     rx_restart();
