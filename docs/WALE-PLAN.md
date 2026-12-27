@@ -848,6 +848,46 @@ rate for field use or validate Fast selection on hardware. Repeat with
 controlled coupling, holding sideband constant across modes, and check
 the responder's timeout against the duration of a probed termination.
 
+### 17.7 Recorded LQA exchanges, 27 December 2026, 01:03–01:06 UTC
+
+The same radios on dummy loads ran `461d150` with temporary 8 kHz PCM
+recording at the WALE input and output. Both used 6.978 MHz USB throughout,
+with the same 10% and 5% settings. Auto chose Deep every time. Each mode
+had two calls per direction, alternating callers. None of the eight
+exchanges completed.
+
+| Receiver | Requests decoded | Confirms decoded | NO_RESPONSE decoded live |
+| --- | ---: | ---: | ---: |
+| IC-7100 | 4/4 | none sent by peer | 2/4, both after timeout |
+| sBitx | 0/4 | 0/4 | 0/4 |
+
+**Receiver observations.** Replaying individual transmissions and comparing
+the decoded bytes with the transmit references recovered 8/8 packets at the
+IC-7100 and 0/12 at the sBitx. One sBitx preamble measured −7.2 dB and
+the packet failed its CRC. Correcting the carrier offset, the estimated
+435 ppm relative sample clock error, or both recovered no additional packets.
+In a separate white-noise check at −6 dB, all 50 Deep packets decoded for
+each of the two opposite combinations of 19 Hz and 435 ppm offsets.
+
+Fitting the known transmitted waveform to the recorded preamble and payload
+gave a median signal-to-residual ratio near −13 dB at the sBitx and +1 dB at
+the IC-7100. The estimate used a complex filter fitted on alternating 64 ms
+blocks and evaluated on the other blocks, with clock and carrier correction.
+These are approximate audio measurements. They include channel distortion
+and cannot establish absolute RF sensitivity. The imbalance appears in
+both modes. Quantifying the cause requires a controlled, attenuated path
+and a measured noise floor at each receiver.
+
+**Termination timing.** In all four sBitx calls the IC-7100 heard the
+probe preceding NO_RESPONSE. The original link layer timed out during
+that transmission. In listen mode it logged the packet separately, while
+in scan mode it missed it. Replaying the IC-7100 audio through the decoder
+and feeding its events and recorded transmit end times to both link versions
+reproduced four timeouts on `461d150`. With `30f6a3c` all four ended with
+“the peer heard no response”. The change corrects the reason for the
+failure. The underlying exchange still failed. The patched daemon has
+only been tested offline in this comparison.
+
 ## 18. Upstream review, 26 December 2026
 
 The daemon pins [Rhizomatica/PC-ALE at 0d66d44d](https://github.com/Rhizomatica/PC-ALE/commit/0d66d44dad76ef913e1fabffc404da0af393771a).
