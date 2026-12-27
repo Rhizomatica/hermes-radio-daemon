@@ -277,6 +277,32 @@ static void test_wale_uses_peer_lqa_without_reordering_ties(void)
     TEST_ASSERT_EQUAL_UINT64(0, p.channels[1].missed_ms);
 }
 
+static void test_wale_unanswered_sweep_keeps_ranking(void)
+{
+    start(&sam, "SAM", false);
+    const int64_t t = 1800000000000LL;
+    const uint32_t hz[] = {7100000, 5100000, 11100000, 9100000};
+    const float db[] = {18, 9, 3, -6};
+    for (unsigned i = 0; i < 4; i++)
+    {
+        ale_engine_record_rx(sam.e, "BOB", hz[i], db[i], t);
+        ale_engine_record_miss(sam.e, "BOB", hz[i], t+1);
+    }
+    wale_plan p = plan_for("BOB", false, t+2);
+    for (unsigned i = 0; i < 4; i++)
+    {
+        TEST_ASSERT_EQUAL_UINT(hz[i], p.channels[i].hz);
+        TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[i].quality);
+    }
+    ale_engine_record_rx(sam.e, "BOB", hz[1], 9, t+3600000);
+    p = plan_for("BOB", false, t+3600000);
+    TEST_ASSERT_EQUAL_UINT(hz[1], p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_GOOD, p.channels[0].quality);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[0].missed_ms);
+    TEST_ASSERT_EQUAL_UINT(hz[0], p.channels[1].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[1].quality);
+}
+
 static void test_wale_noisy_channel_is_tried_late(void)
 {
     start(&sam, "SAM", false);
@@ -693,6 +719,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_bad_addresses_and_text_are_refused);
     RUN_TEST(test_wale_uses_peer_lqa_without_reordering_ties);
+    RUN_TEST(test_wale_unanswered_sweep_keeps_ranking);
     RUN_TEST(test_wale_age_and_restart);
     RUN_TEST(test_wale_noisy_channel_is_tried_late);
     RUN_TEST(test_auto_waveform_per_attempt);

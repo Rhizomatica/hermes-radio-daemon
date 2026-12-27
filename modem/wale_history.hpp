@@ -79,7 +79,9 @@ public:
         q.hz = hz;
         if (!fresh(q.rx_ms, now)) q.rx_ms = 0;
         if (!fresh(q.peer_ms, now)) q.peer_ms = 0;
-        if (!fresh(q.missed_ms, now)) q.missed_ms = 0;
+        // A later reception on this channel proves the peer is back.
+        // Apply this on read so persisted misses follow the same rule.
+        if (!fresh(q.missed_ms, now) || q.rx_ms > q.missed_ms) q.missed_ms = 0;
         return q;
     }
 

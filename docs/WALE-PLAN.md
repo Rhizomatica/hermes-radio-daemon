@@ -721,7 +721,8 @@ direction. The first sample after expiry starts a fresh average.
 
 The local SNR, the peer SNR from a matching confirm (G.5.5.2) and the last
 unanswered attempt each have their own UTC timestamp. Each expires after
-`ale:lqa_max_age_h` (1–720 hours, default 24). A matching confirm clears the
+`ale:lqa_max_age_h` (1–720 hours, default 24). A matching confirm or
+later reception from the same peer on the same frequency clears the
 unanswered flag. A cancellation, busy channel or refusal to key does not set it.
 
 On link engine shutdown, radiod writes the counted PC-ALE v1 database and an
@@ -742,7 +743,8 @@ G-IV). The caller and `ale.rank` use the following order.
 3. **Weak** channels fall below the threshold, highest score first.
 4. **Noisy** channels exceed the local margin below. A strong older SNR
    cannot move them ahead of quieter channels.
-5. **Unanswered** channels come last even with a strong earlier measurement.
+5. **Unanswered** channels come last. They retain their SNR order, with
+   measured paths ahead of those without a recent WALE measurement.
 
 Ties keep the scan list order starting at the current channel. With no
 history, the station still tries every channel. With `wale_waveform = auto`
@@ -795,6 +797,10 @@ The scanner discards this history when ALE relinquishes the radio.
   Subsequent probes cannot prolong that wait. No service takes over.
   Operators can request a sweep using `ale.lqa_exchange` or
   `POST /api/v2/ale/lqa-exchange`. One call ID covers all selected channels.
+  During the sweep the link state and SNR describe the current attempt.
+  In a completed record, `linked_at` is the latest successful contact
+  anywhere in the sweep. Frequency, SNR and reason describe the last
+  attempt, which may have failed.
   The live demo sends an explicit list. Omitting it selects the full plan.
   Cancelling stops further attempts. A refusal to key the final packet
   also stops the sweep, even after an unanswered request.

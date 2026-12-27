@@ -232,8 +232,9 @@ list short: each channel makes every call longer.
 
 4G uses the lower of the recent receive SNR and the SNR reported by the peer.
 If only one is known, it uses that one. Good channels come first, then unknown,
-weak, noisy and unanswered channels. An unanswered attempt stays last until a matching
-confirmation arrives or the penalty expires. Set `lqa_max_age_h` in `[ale]`
+weak, noisy and unanswered channels. Unanswered channels retain their SNR
+order. A matching confirmation, a later reception from that peer on the
+same frequency or expiry clears the penalty. Set `lqa_max_age_h` in `[ale]`
 to change the lifetime of each observation (1 to 720 hours, default 24).
 The order stays fixed through one call. In Listen, 4G uses only the dial.
 
@@ -241,6 +242,9 @@ The order stays fixed through one call. In Listen, 4G uses only the dial.
 frequencies in the confirmation. Each successful request gets the peer's
 SNR report and sends a termination as soon as the peer can receive again.
 It never starts voice or Mercury.
+When a sweep ends, the history retains the time of the last successful
+contact even if later channels failed. The frequency and result fields
+describe the final attempt.
 The caller also measures the reply. The called station follows its usual
 answer policy. A busy channel or missing reply can leave gaps in the results.
 

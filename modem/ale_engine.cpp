@@ -840,10 +840,10 @@ extern "C" void ale_engine_rank(ale_engine *e, const char *peer, wale_plan *plan
         }
         if (q.survey.noise_ms && q.survey.noise_db > median + plan->noise_margin_db)
             q.quality = WALE_NOISY;
-        if (q.missed_ms) {
+        // A miss demotes the channel, but a whole unanswered sweep
+        // should still try the best measured path first next time.
+        if (q.missed_ms)
             q.quality = WALE_MISSED;
-            score = 0;
-        }
         // Auto ranks for Deep reach, then chooses Fast independently on
         // each usable two-way path. The whole plan freezes before LBT.
         q.fast = plan->auto_waveform ?
@@ -852,7 +852,13 @@ extern "C" void ale_engine_rank(ale_engine *e, const char *peer, wale_plan *plan
         rows[i] = {q, score};
     }
     std::stable_sort(rows, rows + plan->count, [](const Ranked &a, const Ranked &b) {
-        return a.q.quality != b.q.quality ? a.q.quality > b.q.quality : a.score > b.score;
+        if (a.q.quality != b.q.quality)
+            return a.q.quality > b.q.quality;
+        // Keep legacy composite scores separate from SNR in mixed groups.
+        const bool measured_a = a.q.rx_ms || a.q.peer_ms, measured_b = b.q.rx_ms || b.q.peer_ms;
+        if (measured_a != measured_b)
+            return measured_a;
+        return a.score > b.score;
     });
     for (unsigned i = 0; i < plan->count; ++i)
         plan->channels[i] = rows[i].q;
