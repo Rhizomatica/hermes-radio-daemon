@@ -108,6 +108,10 @@ It does not measure terrain or propagation.
 3. Try **Simulate incoming call** to answer or decline. Use **2G** to try
    a voice call or **Mercury data** for a data handoff. The simulator models
    control and readiness only. It sends no audio or application data.
+4. Choose **4G WALE** and set **Waveform** to **Auto**. Select 14.109 MHz
+   under **Channel order** and press **Test link**. Check **Activity** for
+   both SNRs. The channel now has enough information for Fast. Select
+   **All 4 channels** to simulate a sweep, or **Cancel call** to stop it.
 
 ### Connect to a station
 
@@ -198,6 +202,11 @@ be in the address table. The generation you choose applies to outgoing calls. **
 - Deep is the default. `wale_waveform = fast` in `core.ini` changes it, and a program can choose for each
   call with `"waveform"` in `POST /api/v2/ale/call`. The station called answers in the waveform it
   was called in.
+- With `wale_waveform = auto` or `"waveform":"auto"` on a 4G call, the
+  station chooses Fast only when both recent SNRs reach +10 dB and the
+  channel is neither noisy nor unanswered. It uses Deep otherwise,
+  including for soundings. This is separate from **Generation → Auto**,
+  which chooses between 2G and 4G.
 
 ## 8. Several channels: scanning
 
@@ -218,6 +227,26 @@ weak, noisy and unanswered channels. An unanswered attempt stays last until a ma
 confirmation arrives or the penalty expires. Set `lqa_max_age_h` in `[ale]`
 to change the lifetime of each observation (1 to 720 hours, default 24).
 The order stays fixed through one call. In Listen, 4G uses only the dial.
+
+**Test link transmits on a live station.** Check the destination and the
+frequencies in the confirmation. Each successful request gets the peer's
+SNR report and sends a termination as soon as the peer can receive again.
+It never starts voice or Mercury.
+The caller also measures the reply. The called station follows its usual
+answer policy. A busy channel or missing reply can leave gaps in the results.
+
+An operator can send the following WebSocket command. The same `args` object
+is the body for `POST /api/v2/ale/lqa-exchange`.
+
+```json
+{"type":"cmd","id":"q1","cmd":"ale.lqa_exchange","args":{"to":"B0AB","waveform":"auto","channels":[6978000]}}
+```
+
+Use unique frequencies in Hz from the station plan. Omitting `channels`
+requests **all** ranked channels in Scan or the current dial in Listen.
+Follow `ale.events` for individual results and use `ale.rank` to refresh
+the measurements. To stop the sequence, send `ale.terminate` with its
+`call_id`. Disconnecting alone leaves it running.
 
 In the demo, **Noise & use** shows the local floor and how often the scanner
 heard activity in the last 16 visits to each channel. A blank reading means

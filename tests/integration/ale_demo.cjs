@@ -13,7 +13,11 @@ async function run(browser) {
   const errors = [], frames = [];
   page.setDefaultTimeout(10000);
   page.on('pageerror', err => errors.push(err));
-  page.on('dialog', dialog => dialog.accept());
+  const confirmations = [];
+  page.on('dialog', dialog => {
+    confirmations.push(dialog.message());
+    return dialog.accept();
+  });
   page.on('websocket', socket => socket.on('framesent', e => {
     const frame = JSON.parse(e.payload);
     if (frame.cmd) frames.push(frame);
@@ -28,6 +32,14 @@ async function run(browser) {
   await click('metrics button[value=survey]');
   assert.match(await page.innerText('tbody tr:last-child'), /-58.*dBFS.*88%.*Noisy/is);
   await click('metrics button[value=snr]');
+  await page.selectOption('#wave', 'auto');
+  assert.match(await page.innerText('tbody tr:first-child'), /FAST/);
+  assert.match(await page.innerText('tbody tr:last-child'), /DEEP/);
+  await page.selectOption('#scope', 'all');
+  await click('exchange');
+  await wait('summary', 'Attempt 2 / 4');
+  await click('terminate');
+  await wait('rx', 'SCANNING');
   await page.selectOption('#wave', 'deep');
   assert.match(await page.innerText('tbody tr:nth-child(2)'), /Good/i);
   await page.selectOption('#service', 'voice/rade');
@@ -45,6 +57,14 @@ async function run(browser) {
   await click('terminate');
   await click('incoming');
   await click('reject');
+  await page.selectOption('#wave', 'auto');
+  await page.selectOption('#scope', '14109000');
+  await click('exchange');
+  await wait('summary', 'Attempt 1 / 1');
+  await wait('rx', 'SCANNING');
+  await wait('events', 'RX +14 / peer +12');
+  assert.match(await page.innerText('tbody'), /14\.109000.*FAST/s);
+  assert.equal(confirmations.length, 0);
   await click('modes button[value=monitor]');
   assert(await page.isDisabled('#call'));
   await click('modes button[value=listen]');
@@ -76,6 +96,16 @@ async function run(browser) {
   await click('terminate');
   await wait('rx', 'SCANNING');
   assert(frames.find(f => f.cmd === 'ale.terminate').args.call_id);
+  await page.selectOption('#wave', 'auto');
+  await wait('rankInfo', 'AUTO');
+  await page.selectOption('#scope', '7060000');
+  await click('exchange');
+  await wait('callInfo', 'lqa');
+  assert.match(confirmations.at(-1), /7\.060000/);
+  assert.deepEqual(frames.find(f => f.cmd === 'ale.lqa_exchange').args,
+    {to:'XY2ZA',waveform:'auto',channels:[7060000]});
+  await click('terminate');
+  await wait('rx', 'SCANNING');
   await click('modes button[value=listen]');
   await wait('rankInfo', 'Current dial');
   await click('modes button[value=monitor]');

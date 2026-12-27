@@ -1537,6 +1537,11 @@ simulator. **Connect station** switches to `hermes.v1` for live operation.
 `ale.rank` gives read-only clients the current 4G channel order, both SNRs,
 the local noise floor and recent channel occupancy. In Scan, select
 **Noise & use** to see how interference affects channel selection.
+Choose **4G WALE → Waveform → Auto** to see the Fast or Deep decision
+for each frequency. **Test link** runs a two-way LQA exchange on the
+selected channel or list. On a live station this transmits and requires
+operator access (`ale.lqa_exchange` or `POST /api/v2/ale/lqa-exchange`).
+
 To run the optional browser test, install Playwright for Node and its Chromium,
 then run `ALE_DEMO_BROWSER=1 make integration-test`. Set `CHROMIUM` to the path
 of a system Chromium executable to use that instead.

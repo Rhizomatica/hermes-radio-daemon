@@ -75,6 +75,9 @@ input::placeholder{color:#829aa5;letter-spacing:0;font:14px system-ui}
 #headline{font:23px var(--mono);color:var(--mint)}
 #session p{white-space:pre-line}
 #rank .description{margin:7px 0;flex-wrap:wrap;gap:6px}
+#probe{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+#probe select{flex:2}
+#exchange{color:var(--mint)}
 #metrics button{flex:auto;font-size:12px;padding:4px 10px;white-space:nowrap}
 .scroll{overflow:auto;max-height:294px}
 table{width:100%;border-spacing:0;white-space:nowrap;text-align:left;font:14px var(--mono)}
@@ -165,7 +168,7 @@ footer{padding-bottom:10px}
 <label>Destination<input id="peer" maxlength="15" placeholder="ALE address" autocomplete="off" spellcheck="false"></label>
 <div class="field"><span class="small">Generation</span><div class="seg" id="gen"><button type="button" value="2g">2G</button><button type="button" value="4g">4G WALE</button><button type="button" value="auto">Auto</button></div></div>
 <div class="group">
-<label>Waveform<select id="wave"><option value="fast">Fast</option><option value="deep">Deep</option></select></label>
+<label>Waveform<select id="wave"><option value="fast">Fast</option><option value="deep">Deep</option><option value="auto">Auto</option></select></label>
 <label>After link<select id="service"><option value="">Station default</option><option value="voice/ssb">SSB voice</option><option value="voice/rade">RADEv2 voice</option><option value="data">Mercury data</option></select></label>
 </div>
 <label>AMD message<input id="amd" placeholder="Optional short message" maxlength="90" autocomplete="off" spellcheck="false"></label>
@@ -180,6 +183,10 @@ footer{padding-bottom:10px}
 <div class="row description"><p class="small" id="rankInfo"></p>
 <div class="seg" id="metrics" aria-label="Channel measurements"><button value="snr">SNR</button><button value="survey">Noise &amp; use</button></div></div>
 <div class="scroll"><table hidden id="table"><thead><tr><th>#</th><th>MHz</th><th id="measure1"></th><th id="measure2"></th><th>Quality</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="group" id="probe" hidden>
+  <select id="scope" aria-label="Channels to test"></select>
+  <button id="exchange" title="Request a two-way signal report and release each channel">Test link</button>
+</div>
 </section>
 <section id="activity">
 <div class="row"><h2><svg class="icon"><use href="#log"/></svg>Activity</h2><button class="plain" id="clear">Clear log</button></div>
@@ -294,7 +301,7 @@ function render() {
     put('message',lastAMD?.call_id===c.id ? lastAMD.text : '');
     $('answer').hidden = !a.call_waiting;
     for (const cmd of ['accept','reject']) $(cmd).disabled = !!pending || !may(cmd);
-    const calling = c.direction==='outgoing' && c.phase==='calling';
+    const calling = c.direction==='outgoing' && (c.phase==='calling' || (c.service==='lqa' && c.phase!=='ending'));
     $('terminate').hidden = !!a.call_waiting;
     $('terminate').disabled = !!pending || !may('terminate') || !(calling || (a.state==='LINKED' && c.phase!=='ending'));
     put('terminate', calling?'Cancel call':'End link');
@@ -303,6 +310,9 @@ function render() {
   $('wave').disabled = generation!=='4g';
   $('wave').parentElement.hidden = generation!=='4g';
   const unmapped = generation==='4g' && preview?.mapped===false;
+  $('probe').hidden = !!c || generation!=='4g' || !preview?.mapped || !may('lqa_exchange');
+  $('scope').disabled = $('exchange').disabled = !!pending || !idle || !preview?.channels.length ||
+    preview.to!==peer || new Set(preview.channels.map(q=>q.frequency_hz)).size!==preview.channels.length;
   $('call').disabled = !!pending || !idle || !may('call') || !valid(peer) || unmapped;
   put('callLabel', valid(peer)?'Call '+peer:'Place call');
   $('sounds').hidden = !!c;
@@ -318,6 +328,11 @@ for (const b of $('metrics').children) b.onclick = ()=>{
   showPlan(preview);
 };
 function showPlan(plan, reason) {
+  if (preview!==plan) {
+    const rows = plan?.channels || [];
+    $('scope').replaceChildren(...rows.map(q=>new Option(mhz(q.frequency_hz)+' MHz · '+q.sideband,q.frequency_hz)));
+    if (rows.length>1) $('scope').add(new Option('All '+rows.length+' channels','all'));
+  }
   preview = plan;
   render();
   $('table').hidden = !plan;
@@ -337,7 +352,7 @@ function showPlan(plan, reason) {
     const dial = tr.insertCell();
     dial.textContent = mhz(q.frequency_hz)+' ';
     const side = document.createElement('small');
-    side.textContent = q.sideband;
+    side.textContent = q.sideband + (plan.waveform==='auto'?' · '+q.waveform.toUpperCase():'');
     dial.append(side);
     if (survey) {
       const floor = tr.insertCell(), busy = tr.insertCell();
@@ -359,7 +374,7 @@ function showPlan(plan, reason) {
       const meter = document.createElement('span');
       meter.className = 'meter';
       meter.style.setProperty('--value', (n==null?0:Math.min(100,Math.max(8, (n+10)*4)))+'%');
-      meter.style.setProperty('--tone', n>=(plan.waveform==='fast'?5:-5)?'var(--mint)':'var(--gold)');
+      meter.style.setProperty('--tone', n>=((q.waveform || plan.waveform)==='fast'?5:-5)?'var(--mint)':'var(--gold)');
       td.append(meter, db(n));
       td.title = q[dir+'_at'] || 'No recent sample';
     }
@@ -418,17 +433,19 @@ const initialChannels = [
   [7050000,'LSB',14,11,false,-86,13], [10145000,'USB',9,2,false,-81,25],
   [14109000,'USB',null,null,false,-84,6], [5357000,'USB',12,10,false,-58,88]
 ];
-let examples;
+let examples, other;
+const samples = to => to==='B0AB'?examples:other;
 function simPlan({to,waveform='fast'}) {
-  const channels = examples.filter(([hz])=>state.mode==='scan' || state.frequency_hz===hz)
+  const channels = samples(to).filter(([hz])=>state.mode==='scan' || state.frequency_hz===hz)
     .map(([hz,side,rx,peer,miss,floor,busy])=>{
-      if (to!=='B0AB') rx=peer=miss=null;
+      if (!['B0AB','B0AC'].includes(to)) rx=peer=miss=null;
       const score = Math.min(rx,peer);
       // The four fixture levels have a median of -82.5 dBFS.
       const noisy = state.mode==='scan' && floor > -82.5 + 10;
-      return {frequency_hz:hz,sideband:side,rx_snr_db:rx,peer_snr_db:peer,score,
+      const actual = waveform==='auto'?(!miss && !noisy && score>=10?'fast':'deep'):waveform;
+      return {frequency_hz:hz,sideband:side,rx_snr_db:rx,peer_snr_db:peer,score,waveform:actual,
         noise_db:floor,noise_unit:'dBFS',noise_at:utc(),dwells:16,occupancy_pct:busy,observed_at:utc(),
-        quality:miss?'unanswered':noisy?'noisy':rx==null?'unknown':score>=(waveform==='fast'?5:-5)?'good':'weak'};
+        quality:miss?'unanswered':noisy?'noisy':rx==null?'unknown':score>=(actual==='fast'?5:-5)?'good':'weak'};
     });
   const order=['good','unknown','weak','noisy','unanswered'];
   channels.sort((a,b)=>order.indexOf(a.quality)-order.indexOf(b.quality) || b.score-a.score);
@@ -469,11 +486,34 @@ function simulate(cmd,args) {
   }
   const incoming = cmd==='incoming', peer = args.to || 'B0AC';
   const plan = simPlan({to:peer,waveform:args.waveform});
+  if (cmd==='lqa_exchange') {
+    const rows = plan.channels.filter(q=>args.channels.includes(q.frequency_hz));
+    const id = String(++next);
+    function probe(i) {
+      if (i===rows.length) return simIdle();
+      const {frequency_hz,sideband,waveform} = rows[i];
+      const call = {id,peer,generation:'4g',direction:'outgoing',service:'lqa',phase:'calling',
+        wale:{waveform,attempt:i+1,channels:rows.length}};
+      applyState({call,frequency_hz,sideband,state:'CALLING',transmitting:true});
+      later(850,()=>{
+        const row = samples(peer).find(r=>r[0]===frequency_hz);
+        const rx = 14-i, report = 12-i;
+        row[2]=row[2]==null?rx:(row[2]+rx)/2;
+        row[3]=row[3]==null?report:(row[3]+report)/2;
+        row[4]=false;
+        Object.assign(call.wale,{rx_snr_db:rx,peer_snr_db:report});
+        applyState({call,state:'TERMINATING',transmitting:false});
+        event({kind:'lqa',peer,frequency_hz,text:'RX '+db(rx)+' / peer '+db(report)+' dB'});
+        later(550,()=>probe(i+1));
+      });
+    }
+    return probe(0);
+  }
   const gen = args.generation==='auto' ? (plan.mapped?'4g':'2g') : args.generation || '4g';
   const c = {id:String(++next),peer,generation:gen,phase:incoming?'ringing':'calling',
     direction:incoming?'incoming':'outgoing',service:args.handoff || 'voice',
     voice_mode:args.handoff ? args.voice_mode : 'ssb'};
-  if (gen==='4g') c.wale = {waveform:plan.waveform,channels:plan.channels.length,attempt:incoming?0:1};
+  if (gen==='4g') c.wale = {waveform:plan.channels[0].waveform,channels:plan.channels.length,attempt:incoming?0:1};
   const channel = incoming || gen==='2g' ? state : plan.channels[0];
   applyState({call:c,state:incoming?'RINGING':'CALLING',call_waiting:incoming,transmitting:!incoming,
     frequency_hz:channel.frequency_hz,sideband:channel.sideband});
@@ -485,6 +525,7 @@ function simulate(cmd,args) {
     event({kind:'timeout',peer,frequency_hz:channel.frequency_hz,text:'No answer · trying next channel'});
     const second = plan.channels[1];
     c.wale.attempt = 2;
+    c.wale.waveform = second.waveform;
     applyState({call:c,frequency_hz:second.frequency_hz,sideband:second.sideband});
   });
   later(retry?4200:1900,()=>{
@@ -527,6 +568,7 @@ function reset(sim) {
   error('');
   if (sim) {
     examples = initialChannels.map(row=>row.slice());
+    other = initialChannels.map(([hz,side,,, ,floor,busy])=>[hz,side,null,null,false,floor,busy]);
     applyState({running:true,mode:'scan',state:'SCANNING',self:'B0AA',frequency_hz:7050000,sideband:'LSB',channels:4},true);
     event({kind:'ready',text:'Simulator started · no radio connected'});
     event({kind:'sounding',peer:'B0AB',generation:'4g',frequency_hz:7050000,text:'Received at +14 dB'});
@@ -624,6 +666,7 @@ function act(cmd,args={}) {
   if (demo) return simulate(cmd,args);
   if (!may(cmd)) return;
   const action = [cmd,args.to || state.call?.peer,args.mode,args.generation,args.waveform,
+    args.channels && args.channels.length+' channel(s) in MHz · '+args.channels.map(mhz).join(', '),
     args.handoff,args.voice_mode,cmd==='sound'?(args.twas?'TWAS':'TIS'):'',args.amd].filter(Boolean).join(' · ');
   if (!confirm('Live station '+state.self+' at '+new URL(socket.url).host+'\n'+action+
     '\nThis may change the station or transmit RF. Continue?')) return;
@@ -650,6 +693,12 @@ $('tis').onclick = ()=>act('sound',options(true));
 $('twas').onclick = ()=>act('sound',{...options(true),twas:true});
 $('incoming').onclick = ()=>{if(demo) simulate('incoming',{handoff:'voice',voice_mode:'ssb'});};
 $('wave').onchange = ()=>refresh();
+$('exchange').onclick = ()=>{
+  if ($('probe').hidden || $('exchange').disabled) return;
+  const scope = $('scope').value;
+  const channels = preview.channels.map(q=>q.frequency_hz).filter(hz=>scope==='all' || String(hz)===scope);
+  if (channels.length) act('lqa_exchange',{to:target(),waveform:$('wave').value,channels});
+};
 $('refresh').onclick = ()=>refresh();
 $('clear').onclick = ()=>$('events').replaceChildren();
 for (const id of ['peer','amd']) $(id).oninput = function(){
