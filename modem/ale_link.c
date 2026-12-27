@@ -263,6 +263,7 @@ static uint32_t mono_ms(void)
 static pthread_mutex_t s_st_mutex = PTHREAD_MUTEX_INITIALIZER;
 static station_call s_call, s_history[STATION_CALL_HISTORY];
 static uint64_t s_history_count, s_last_id;
+static int64_t s_previous_lqa_ms;    /* latest link before the current sweep attempt */
 
 size_t ale_link_history(station_call *out, size_t max)
 {
@@ -285,6 +286,8 @@ static void finish_call(const char *why)
     if (!s_call.reason[0])
         snprintf(s_call.reason, sizeof(s_call.reason), "%s", s_call.linked_ms ? "ended" : "no answer");
     s_call.ended_ms = wall_ms();
+    if (s_call.lqa && !s_call.linked_ms)
+        s_call.linked_ms = s_previous_lqa_ms;
     pthread_mutex_lock(&s_st_mutex);
     s_history[s_history_count++ % STATION_CALL_HISTORY] = s_call;
     pthread_mutex_unlock(&s_st_mutex);
@@ -294,6 +297,7 @@ static void finish_call(const char *why)
 static void start_call(const char *peer, uint8_t gen, bool incoming, uint8_t service, bool rade)
 {
     finish_call("superseded");
+    s_previous_lqa_ms = 0;
     const int64_t now = wall_ms();
     s_last_id = (uint64_t) now > s_last_id ? (uint64_t) now : s_last_id + 1;
     s_call = (station_call) { .id = s_last_id, .started_ms = now, .generation = gen,
@@ -327,7 +331,7 @@ size_t ale_link_events_since(uint64_t after, ale_link_event_rec *out, size_t max
     pthread_mutex_lock(&s_ev_mutex);
     uint64_t oldest = s_ev_seq > ALE_LINK_EVENTS_MAX ? s_ev_seq - ALE_LINK_EVENTS_MAX + 1 : 1;
     for (uint64_t seq = after + 1 < oldest ? oldest : after + 1; seq <= s_ev_seq && n < max; seq++)
-        out[n++] = s_ev[seq % ALE_LINK_EVENTS_MAX];
+        out[n++] = s_ev[(seq - 1) % ALE_LINK_EVENTS_MAX];
     if (last)
         *last = s_ev_seq;
     pthread_mutex_unlock(&s_ev_mutex);
@@ -1352,6 +1356,38 @@ static wale_answer wale_accept(uint16_t caller, uint8_t traffic, void *user)
     return WALE_ANSWER_ASK;
 }
 
+/* A refused WALE request can arrive while a 2G call is ringing.
+ * Publish the request, but only close a record opened here. */
+static void record_wale_call(const wale_event *ev, ale_link_event_rec *r)
+{
+    const bool accepted = ev->answered || ev->ringing;
+    const bool opened = accepted || !s_call.id;
+    if (opened)
+    {
+        start_call(r->peer, ALE_GENERATION_4G, true,
+                   ev->traffic == WALE_TRAFFIC_MERCURY ? ALE_HANDOFF_DATA :
+                   ev->traffic == WALE_TRAFFIC_VOICE || ev->traffic == WALE_TRAFFIC_RADE ?
+                   ALE_HANDOFF_VOICE : ALE_HANDOFF_NONE, ev->traffic == WALE_TRAFFIC_RADE);
+        s_call.hz = r->hz;
+        s_call.lqa = ev->traffic == WALE_TRAFFIC_LQA;
+        if (s_call.lqa && accepted)
+        {
+            /* Start listen-before-response with a fresh energy block.
+             * Keep the rolling receiver floor, discard the request tail. */
+            s_rx_activity.sum = 0;
+            s_rx_activity.samples = 0;
+        }
+        s_call.wale_fast = ev->waveform == WALE_WAVEFORM_FAST;
+        s_call.wale_rx_valid = true;
+        s_call.wale_rx_db = ev->snr_db;
+    }
+    r->kind = ALE_EV_CALL;
+    snprintf(r->text, sizeof(r->text), "%s", ev->text);
+    push_event(r);
+    if (opened && !accepted)
+        finish_call("busy");
+}
+
 static void on_wale_event(const wale_event *ev, void *user)
 {
     (void) user;
@@ -1371,35 +1407,11 @@ static void on_wale_event(const wale_event *ev, void *user)
         push_event(&r);
         break;
     case WALE_EV_CALL:
-        if (ev->answered || ev->ringing || !s_call.id)
-        {
-            start_call(peer, ALE_GENERATION_4G, true,
-                       ev->traffic == WALE_TRAFFIC_MERCURY ? ALE_HANDOFF_DATA :
-                       ev->traffic == WALE_TRAFFIC_VOICE || ev->traffic == WALE_TRAFFIC_RADE ?
-                       ALE_HANDOFF_VOICE : ALE_HANDOFF_NONE, ev->traffic == WALE_TRAFFIC_RADE);
-            s_call.hz = r.hz;
-            s_call.lqa = ev->traffic == WALE_TRAFFIC_LQA;
-            if (s_call.lqa && (ev->answered || ev->ringing))
-            {
-                /* Start listen-before-response with a fresh energy block.
-                 * Keep the rolling receiver floor, discard the request tail. */
-                s_rx_activity.sum = 0;
-                s_rx_activity.samples = 0;
-            }
-            s_call.wale_fast = ev->waveform == WALE_WAVEFORM_FAST;
-            s_call.wale_rx_valid = true;
-            s_call.wale_rx_db = ev->snr_db;
-        }
         HLOGI(LOG_C, "4G call from %s for %s (%s WALE, %.0f dB)%s%s: %s", peer, traffic_name(ev->traffic),
               waveform_name(ev->waveform), ev->snr_db, ev->text[0] ? " with AMD: " : "", ev->text,
               ev->answered ? "answering it" : ev->ringing ? "ale.accept answers it"
               : "not answered (busy)");
-        /* as 2G's: its text is the call's AMD */
-        r.kind = ALE_EV_CALL;
-        snprintf(r.text, sizeof(r.text), "%s", ev->text);
-        push_event(&r);
-        if (!ev->answered && !ev->ringing && s_call.incoming && !s_call.linked_ms)
-            finish_call("busy");
+        record_wale_call(ev, &r);
         break;
     case WALE_EV_MESSAGE:
     {
@@ -1661,6 +1673,20 @@ static bool wale_busy(void)
                       || (s_link_up && s_link_gen == ALE_GENERATION_4G));
 }
 
+static void record_wale_retry(const wale_quality *ch, unsigned attempt)
+{
+    /* A sweep is one contact record, but calling on the next frequency
+     * must not report a live link or the previous frequency's SNR. */
+    if (s_call.lqa && s_call.linked_ms)
+        s_previous_lqa_ms = s_call.linked_ms;
+    s_call.linked_ms = 0;
+    s_call.hz = ch->hz;
+    s_call.reason[0] = 0;
+    s_call.wale_rx_valid = s_call.wale_peer_valid = false;
+    s_call.wale_fast = ch->fast;
+    s_call.wale_attempt = attempt;
+}
+
 /* Drive the 4G link layer: timers, the transmitter, a call going round the
  * channels, and PC-ALE's hold.  Before PC-ALE's tick, so a probe just heard
  * stops a scan before it moves on. */
@@ -1684,11 +1710,7 @@ static void wale_follow(void)
                               ch->fast ? WALE_WAVEFORM_FAST : WALE_WAVEFORM_DEEP,
                               s_wcall.capture_ms, now))
         {
-            s_call.linked_ms = 0;
-            s_call.reason[0] = 0;
-            s_call.wale_rx_valid = s_call.wale_peer_valid = false;
-            s_call.wale_fast = ch->fast;
-            s_call.wale_attempt = s_wcall.attempt + 1;
+            record_wale_retry(ch, s_wcall.attempt + 1);
             HLOGI(LOG_C, "4G: calling %s again, on %u Hz", to, hz);
         }
         else
