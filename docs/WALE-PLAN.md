@@ -927,8 +927,8 @@ source remains unknown.
 7.050 LSB, 3/3 on 7.050 USB, 3/4 on 6.978 LSB and 0/9 on 6.978 USB.
 Raising only the synthetic signal by 6 dB recovered 8/9 on 6.978 USB.
 These are short, non-overlapping samples of the bench conditions.
-Use 7.050 MHz as the reference for this bench and keep 6.978 MHz as a
-noise stress case when conditions permit.
+Keep the recorded 7.050 MHz audio as the offline reference and the
+6.978 MHz audio as the noise stress case.
 
 **Receiver experiment, offline only.** Scaling the input by the reciprocal
 of its trailing 5 ms RMS before resampling recovered 13/14 packets instead
@@ -936,9 +936,53 @@ of 9/14 on continuous sBitx replay. Both paths scored 0/12 in §17.7.
 The IC-7100 replays stayed at 11/11 and 8/8. In paired white-noise trials
 with alternating ±19 Hz and ±435 ppm offsets the same change reduced
 Deep at −10 dB from 21/50 to 14/50, left Deep at −8 dB at 49/50 and
-reduced Fast at 0 dB from 50/50 to 49/50. Keep the existing receiver.
-If pursuing this approach, evaluate a bounded second decode after a CRC
-failure, measuring false accepts and worst-case latency on the Pi.
+reduced Fast at 0 dB from 50/50 to 49/50. We kept the original input levels.
+
+### 17.9 Deep receiver retry, 27 December 2026
+
+The receiver keeps the first result whenever its CRC passes. If the
+first Deep PDU fails and a 64-symbol group has at least twice the mean
+group energy, it runs Viterbi once more. Each above-average group gets
+its four soft bits scaled by mean energy divided by group energy. This
+reduces the influence of a short loud burst without boosting fades or
+changing the RAKE, scrambler or Fast path. The retry must pass CRC and
+parse as a known LSU with M clear. The 6.978 LSB confirmation had a
+damaged preamble M bit. The protected LSU M bit correctly ended it.
+
+We replayed both continuous bench captures on the sBitx Pi against
+`faba9b6`, feeding 80 samples at a time at 8 kHz. All 28 baseline packets
+kept their sample positions and bytes. The three additions matched the
+opposite station's transmit recordings byte for byte.
+
+| Receive recording | Baseline | With retry |
+| --- | ---: | ---: |
+| §17.8 sBitx 7.050 MHz | 9/9 | 9/9 |
+| §17.8 sBitx 6.978 MHz USB | 0/2 | 1/2 |
+| §17.8 sBitx 6.978 MHz LSB | 0/3 | 2/3 |
+| §17.7 sBitx | 0/12 | 0/12 |
+| Both IC-7100 recordings | 19/19 | 19/19 |
+
+Two §17.8 packets produced no PDU to retry. The recordings measure
+packet recovery only. A successful two-way call still needs a live test.
+
+With GCC `-Ofast` on the Pi, four retries took 0.79–0.81 ms each in
+thread CPU time. Reusing the 80 carrier-corrected samples shared by the
+17 taps of each Deep group also reduces work on successful packets.
+The largest observed CPU time for one resample/feed call on §17.8 sBitx
+fell from 38.30 to 6.24 ms. On §17.7 it fell from 38.85 to 32.40 ms.
+A failed packet can still trigger a long search within one feed call.
+Live scheduling and buffering can change those times.
+
+In 100 paired single-LSU trials per condition with alternating ±19 Hz
+offset, adding a 167 ms noise burst at −21 dB SNR to the data raised
+correct decodes from 0 to 87 at −4 dB background SNR and from 0 to 79
+at −6 dB. With steady white noise, both versions decoded 100 at −8 dB
+and 55 at −10 dB. Each version also rejected all 100 transmissions with
+deliberately bad CRCs and all 100 with the data replaced by silence and
+a noise burst. Both read the same two of 100 reserved-protocol packets.
+No incorrect payloads were observed in these trials. The extra CRC trial
+still carries some false-accept risk. The burst and damaged header
+regression cases are in `tests/modem/test_wale_rx.c`.
 
 ## 18. Upstream review, 26 December 2026
 
