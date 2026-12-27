@@ -22,6 +22,7 @@ struct wale_link {
     uint8_t  traffic;
     int      waveform;          /* the link's: the request's */
     bool     we_called;
+    bool     term_probe_seen;   /* one capture window per LQA response */
     int64_t  deadline_ms;
     int64_t  lbt_from_ms;
     int64_t  heard_ms;          /* something not ours last heard; INT64_MIN never */
@@ -383,6 +384,17 @@ void wale_link_rx(wale_link *l, const wale_rx_event *ev, int64_t now_ms)
             l->deadline_ms = now_ms + l->cfg.t_captured_ms;
             set_state(l, WALE_CAPTURED);
         }
+        else if (l->st == WALE_LINKED && !l->we_called && l->traffic == WALE_TRAFFIC_LQA &&
+                 !l->term_probe_seen && now_ms < l->deadline_ms)
+        {
+            /* A caller that missed our confirm sends a probed NO_RESPONSE
+             * TERM. Allow the same capture window as for a request, once:
+             * repeated or unrelated probes must not keep us linked. */
+            l->term_probe_seen = true;
+            int64_t until = now_ms + l->cfg.t_captured_ms;
+            if (until > l->deadline_ms)
+                l->deadline_ms = until;
+        }
         return;
     }
     /* one transmission's PDUs share their event's sample */
@@ -595,6 +607,7 @@ void wale_link_tx_done(wale_link *l, int64_t now_ms)
     case WALE_ANSWERING:
     {
         /* Bound the responder's hold if the caller or its TERM disappears. */
+        l->term_probe_seen = false;
         if (l->traffic == WALE_TRAFFIC_LQA)
             l->deadline_ms = now_ms + l->cfg.t_response_ms + l->cfg.t_tune_ms + pdu_ms(l->waveform);
         set_state(l, WALE_LINKED);

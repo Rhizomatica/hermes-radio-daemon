@@ -441,6 +441,39 @@ static void test_lqa_both_waveforms(void)
     exchange(WALE_WAVEFORM_DEEP);
 }
 
+/* A missed confirm makes the caller prefix NO_RESPONSE with a full
+ * capture probe, even though the responder is already linked. */
+static void test_lqa_missed_confirm(void)
+{
+    setup(WALE_WAVEFORM_DEEP, WALE_WAVEFORM_DEEP);
+    sa.deaf = true;
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_LQA, NULL, WALE_WAVEFORM_DEEP, 2400, now));
+    run(RUN_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_END_NO_RESPONSE, sa.last_end);
+    TEST_ASSERT_EQUAL_INT(WALE_END_BY_PEER, sb.last_end);
+    TEST_ASSERT_EQUAL_UINT(1, sb.transmissions);
+    teardown();
+}
+
+static void test_lqa_probe_hold_bounded(void)
+{
+    setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_FAST);
+    TEST_ASSERT_TRUE(wale_link_call(sa.l, ADDR_B, WALE_TRAFFIC_LQA, NULL, WALE_WAVEFORM_FAST, CAPTURE_MS, now));
+    while (now < RUN_MS && wale_link_state(sb.l) != WALE_LINKED)
+        run(STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sb.l));
+    sb.deaf = true;
+    wale_rx_event probe = { .kind = WALE_RX_PROBE };
+    wale_link_rx(sb.l, &probe, now);
+    run(T_CAPTURED_MS - STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_LINKED, wale_link_state(sb.l));
+    wale_link_rx(sb.l, &probe, now);
+    run(2 * STEP_MS);
+    TEST_ASSERT_EQUAL_INT(WALE_IDLE, wale_link_state(sb.l));
+    TEST_ASSERT_EQUAL_INT(WALE_END_LQA_TIMEOUT, sb.last_end);
+    teardown();
+}
+
 static void test_lqa_missing_term_and_cancel(void)
 {
     setup(WALE_WAVEFORM_FAST, WALE_WAVEFORM_DEEP);
@@ -986,6 +1019,8 @@ int main(void)
     RUN_TEST(test_refused_key);
     RUN_TEST(test_call_for_another);
     RUN_TEST(test_lqa_both_waveforms);
+    RUN_TEST(test_lqa_missed_confirm);
+    RUN_TEST(test_lqa_probe_hold_bounded);
     RUN_TEST(test_lqa_missing_term_and_cancel);
     RUN_TEST(test_lqa_busy_before_response);
     RUN_TEST(test_lqa_cancel_during_turnaround);

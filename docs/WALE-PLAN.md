@@ -789,7 +789,10 @@ The scanner discards this history when ALE relinquishes the radio.
   in LSU_Conf. The caller measures the confirm, records both directions and
   sends LSU_Term (NO_MORE_TRAFFIC) after the configured turnaround
   (`wale_tune_ms` plus 100 ms). The responder has only its local measurement.
-  A lost termination releases the responder on timeout. No service takes over.
+  A lost termination releases the responder on timeout. When a caller misses
+  the confirmation it prefixes NO_RESPONSE with a capture probe. The responder
+  allows one capture window from the first such probe heard before timeout.
+  Subsequent probes cannot prolong that wait. No service takes over.
   Operators can request a sweep using `ale.lqa_exchange` or
   `POST /api/v2/ale/lqa-exchange`. One call ID covers all selected channels.
   The live demo sends an explicit list. Omitting it selects the full plan.
