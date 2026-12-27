@@ -129,6 +129,7 @@
  * the call's) */
 #define ALE_WALE_DEEP 0
 #define ALE_WALE_FAST 1
+#define ALE_WALE_AUTO 2
 /* A call or a sounding whose waveform the operator does not give: the one
  * ale:wale_waveform says */
 #define ALE_WALE_CONFIGURED (-1)

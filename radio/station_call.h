@@ -19,6 +19,7 @@ typedef struct
     /* WALE setup only. Local RX is the request (incoming) or confirm
      * (outgoing). The caller also receives the peer's request SNR. */
     bool wale_fast;
+    bool lqa;               /* measurement only, never a service handoff */
     uint8_t wale_attempt, wale_channels; /* one-based for outgoing, 0 incoming */
     bool wale_rx_valid, wale_peer_valid;
     float wale_rx_db;

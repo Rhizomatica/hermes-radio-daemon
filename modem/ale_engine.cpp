@@ -844,6 +844,11 @@ extern "C" void ale_engine_rank(ale_engine *e, const char *peer, wale_plan *plan
             q.quality = WALE_MISSED;
             score = 0;
         }
+        // Auto ranks for Deep reach, then chooses Fast independently on
+        // each usable two-way path. The whole plan freezes before LBT.
+        q.fast = plan->auto_waveform ?
+            q.quality == WALE_GOOD && q.rx_ms && q.peer_ms && score >= WALE_AUTO_FAST_DB :
+            plan->fast;
         rows[i] = {q, score};
     }
     std::stable_sort(rows, rows + plan->count, [](const Ranked &a, const Ranked &b) {

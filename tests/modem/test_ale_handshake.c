@@ -306,6 +306,30 @@ static void test_wale_noisy_channel_is_tried_late(void)
     TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[3].quality);
 }
 
+static void test_auto_waveform_per_attempt(void)
+{
+    start(&sam, "SAM", false);
+    const int64_t t = 1800000000000LL;
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 10, t);
+    ale_engine_record_confirm(sam.e, "BOB", 7100000, 10, t);
+    ale_engine_record_rx(sam.e, "BOB", 9100000, 15, t);
+    ale_engine_record_rx(sam.e, "BOB", 5100000, 15, t);
+    ale_engine_record_confirm(sam.e, "BOB", 5100000, 9, t);
+    wale_plan p = plan_for("BOB", false, t);
+    p.auto_waveform = true;
+    ale_engine_rank(sam.e, "BOB", &p, t);
+    for (unsigned i = 0; i < p.count; i++)
+        TEST_ASSERT_EQUAL_INT(p.channels[i].hz == 7100000, p.channels[i].fast);
+    ale_engine_record_miss(sam.e, "BOB", 7100000, t);
+    ale_engine_rank(sam.e, "BOB", &p, t);
+    for (unsigned i = 0; i < p.count; i++)
+        TEST_ASSERT_FALSE(p.channels[i].fast);
+    ale_engine_record_confirm(sam.e, "BOB", 7100000, 15, t + 1);
+    ale_engine_rank(sam.e, "BOB", &p, t + 86400000);
+    for (unsigned i = 0; i < p.count; i++)
+        TEST_ASSERT_FALSE(p.channels[i].fast);
+}
+
 static void test_wale_age_and_restart(void)
 {
     char path[] = "/tmp/wale-lqa-XXXXXX";
@@ -651,6 +675,7 @@ int main(void)
     RUN_TEST(test_wale_uses_peer_lqa_without_reordering_ties);
     RUN_TEST(test_wale_age_and_restart);
     RUN_TEST(test_wale_noisy_channel_is_tried_late);
+    RUN_TEST(test_auto_waveform_per_attempt);
     RUN_TEST(test_call_links_and_terminates);
     RUN_TEST(test_shared_prefix_link_and_terminate);
     RUN_TEST(test_no_empty_keyups);

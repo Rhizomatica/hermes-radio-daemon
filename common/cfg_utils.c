@@ -889,7 +889,8 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     s = iniparser_getstring(ini, "ale:wale_address_file", ALE_WALE_ADDRESS_FILE_DEFAULT);
     snprintf(radio_h->ale_wale_address_file, sizeof(radio_h->ale_wale_address_file), "%s", s);
     s = iniparser_getstring(ini, "ale:wale_waveform", "deep");
-    radio_h->ale_wale_waveform = !strcasecmp(s, "fast") ? ALE_WALE_FAST : ALE_WALE_DEEP;
+    radio_h->ale_wale_waveform = !strcasecmp(s, "auto") ? ALE_WALE_AUTO :
+                                 !strcasecmp(s, "fast") ? ALE_WALE_FAST : ALE_WALE_DEEP;
     i = iniparser_getint(ini, "ale:wale_response_ms", ALE_WALE_RESPONSE_MS_DEFAULT);
     radio_h->ale_wale_response_ms = (uint32_t) (i >= ALE_WALE_RESPONSE_MS_MIN && i <= ALE_WALE_RESPONSE_MS_MAX
                                                 ? i : ALE_WALE_RESPONSE_MS_DEFAULT);

@@ -80,12 +80,13 @@ bool ale_link_running(void);
 
 /* The operator's actions, run on the worker; ALE_LINK_* */
 int ale_link_rank(const char *to, int waveform, wale_plan *out);
+int ale_link_lqa(const char *to, int waveform, const wale_selection *channels, uint64_t *id);
 int ale_link_set_mode(uint8_t mode);                  /* ALE_START_*; monitor releases the radio */
 /* A call (amd may be NULL or empty) and a sounding, in 2G or 4G
  * (ALE_GENERATION_*; 0: ale:generation).  A 4G call asks for the traffic
  * amd's tokens ask for (modem/ale_handoff.h); `to` must be in
- * ale:wale_address_file.  waveform: a 4G call's or sounding's, ALE_WALE_DEEP
- * or ALE_WALE_FAST, or ALE_WALE_CONFIGURED for ale:wale_waveform; given for
+ * ale:wale_address_file.  waveform: a 4G call's or sounding's, ALE_WALE_DEEP,
+ * ALE_WALE_FAST, ALE_WALE_AUTO or ALE_WALE_CONFIGURED for ale:wale_waveform; given for
  * a 2G one, ALE_LINK_EINVAL. */
 /* expected == 0 retains unconditional operator actions. */
 #define ALE_GENERATION_AUTO 255
