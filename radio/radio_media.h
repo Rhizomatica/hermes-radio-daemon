@@ -90,6 +90,9 @@ static inline void media_set_hamlib_ptt(radio *r, bool state)
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&lock);
     bool released = r->txrx_state == IN_TX && state == IN_RX;
+    /* A quick re-key can skip the idle poll that clears the meters. */
+    if (r->txrx_state == IN_RX && state == IN_TX)
+        r->hamlib_swr_x10 = 0;
     r->txrx_state = state;
     if (released)
     {
