@@ -1402,6 +1402,17 @@ static uint32_t get_fwd_power(radio *radio_h)
 static uint32_t last_fwd_power(radio *radio_h) { return radio_h->fwd_power; }
 static uint32_t last_ref_power(radio *radio_h) { return radio_h->ref_power; }
 
+/* Legacy display only. Do not take the CAT lock on the spectrum thread. */
+static uint32_t last_swr(radio *radio_h)
+{
+    if (radio_h->txrx_state != IN_TX)
+        return 10;
+    if (radio_h->trxv1)
+        return trxv1_swr;
+    uint32_t ratio = radio_h->hamlib_swr_x10;
+    return ratio ? ratio : 10;
+}
+
 static uint32_t get_ref_power(radio *radio_h)
 {
     if (!cat_up(radio_h))
@@ -2973,6 +2984,7 @@ const radio_backend_ops hamlib_backend_ops = {
     .get_ref_power           = get_ref_power,
     .last_fwd_power          = last_fwd_power,
     .last_ref_power          = last_ref_power,
+    .last_swr                = last_swr,
     .get_swr                 = get_swr,
     .reset_protection        = hl_reset_protection,
 

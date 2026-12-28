@@ -1709,6 +1709,7 @@ const radio_backend_ops sbitx_backend_ops = {
     .get_ref_power           = get_ref_power,
     .last_fwd_power          = get_fwd_power,
     .last_ref_power          = get_ref_power,
+    .last_swr                = get_swr,
     .get_swr                 = get_swr,
 
     .get_level               = sb_get_level,

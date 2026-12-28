@@ -46,12 +46,18 @@ extern _Atomic bool shutdown_;
 
 #define DEFAULT_PERIOD_FRAMES 160
 #define DEFAULT_QUEUE_SAMPLES 16000
-/* FFT size: the first WATERFALL_BINS (128) bins should span the audio
- * passband. The bin mapping below takes the first 128 FFT bins, so size it to
- * the capture rate: at 48 kHz (the ALSA-loopback bridge rate) a 2048-pt FFT =
- * 23.4 Hz/bin -> first 128 bins cover 0..3 kHz, the SSB/data passband at fine
- * resolution. (At an 8 kHz dsp_rate, 256 = 31 Hz/bin -> 0..4 kHz.) */
-#define SPECTRUM_FFT_SIZE 2048
+/* At 48 kHz, 256 bins of a 4096-point FFT span 3 kHz at 11.72 Hz/bin.
+ * A half-window hop produces 23.44 frames/s for the 20 Hz publisher.
+ * Scale down the window on slower rings to keep the passband and cadence. */
+#define MAX_SPECTRUM_FFT 4096
+static size_t spectrum_size = MAX_SPECTRUM_FFT;
+static float spectrum_window[MAX_SPECTRUM_FFT];
+static struct spectrum_buffer {
+    int16_t samples[MAX_SPECTRUM_FFT];
+    size_t count;
+    uint32_t profile, generation;
+    uint16_t mode;
+} spectrum_buffers[2];
 
 typedef struct {
     radio *radio_h;
@@ -63,8 +69,8 @@ typedef struct {
  * mutex). Rebuilding the plan per audio frame as the previous code did
  * caused mutex contention inside FFTW's planner and pointless allocations. */
 static fftwf_plan        g_spectrum_plan;
-static float             g_spectrum_in[SPECTRUM_FFT_SIZE];
-static fftwf_complex     g_spectrum_out[(SPECTRUM_FFT_SIZE / 2) + 1];
+static float             g_spectrum_in[MAX_SPECTRUM_FFT];
+static fftwf_complex     g_spectrum_out[(MAX_SPECTRUM_FFT / 2) + 1];
 static pthread_mutex_t   g_spectrum_plan_mutex = PTHREAD_MUTEX_INITIALIZER;
 static bool              g_spectrum_plan_ready = false;
 
@@ -360,28 +366,14 @@ static void update_spectrum_locked(radio *radio_h, bool tx, const float *bins)
     pthread_mutex_unlock(&radio_h->spectrum_mutex);
 }
 
-static void compute_spectrum(radio *radio_h, bool tx, const int16_t *samples, size_t nsamples)
+/* With g_spectrum_plan_mutex held. */
+static void compute_spectrum(radio *radio_h, bool tx, const struct spectrum_buffer *acc)
 {
     static const float floor_db = -120.0f;
     float bins[WATERFALL_BINS];
 
-    if (nsamples < SPECTRUM_FFT_SIZE)
-        return;
-
-    pthread_mutex_lock(&g_spectrum_plan_mutex);
-
-    if (!g_spectrum_plan_ready)
-    {
-        pthread_mutex_unlock(&g_spectrum_plan_mutex);
-        return;
-    }
-
-    for (size_t i = 0; i < SPECTRUM_FFT_SIZE; i++)
-    {
-        float window = 0.5f - 0.5f * cosf((2.0f * (float) M_PI * i) /
-                                          (float) (SPECTRUM_FFT_SIZE - 1));
-        g_spectrum_in[i] = ((float) samples[i] / 32768.0f) * window;
-    }
+    for (size_t i = 0; i < spectrum_size; i++)
+        g_spectrum_in[i] = acc->samples[i] * spectrum_window[i];
 
     fftwf_execute(g_spectrum_plan);
 
@@ -394,13 +386,11 @@ static void compute_spectrum(radio *radio_h, bool tx, const int16_t *samples, si
         bins[i] = db < floor_db ? floor_db : db;
     }
 
-    pthread_mutex_unlock(&g_spectrum_plan_mutex);
-
     /* Lower-sideband modes (LSB, and DATA-L which is LSB-based) mirror the audio
      * spectrum relative to RF: audio frequency f sits at carrier - f, so a raw
      * audio FFT reads backwards on the waterfall. Flip the bins so the display
      * is RF-correct (low frequency on the left). USB-family modes need no flip. */
-    if (radio_h->profiles[radio_h->profile_active_idx].mode == MODE_LSB)
+    if (acc->mode == MODE_LSB)
     {
         for (size_t i = 0; i < WATERFALL_BINS / 2; i++)
         {
@@ -787,7 +777,18 @@ bool radio_media_init(radio *radio_h)
     pthread_mutex_lock(&g_spectrum_plan_mutex);
     if (!g_spectrum_plan_ready)
     {
-        g_spectrum_plan = fftwf_plan_dft_r2c_1d(SPECTRUM_FFT_SIZE,
+        uint32_t rate = radio_h->audio_sample_rate;
+        spectrum_size = MAX_SPECTRUM_FFT;
+        while (rate && spectrum_size > 2 * WATERFALL_BINS && rate <= 8000 * (spectrum_size / 1024))
+            spectrum_size /= 2;
+        memset(spectrum_buffers, 0, sizeof spectrum_buffers);
+        /* Preserve the coherent gain of the old 2048-point Hann window.
+         * Otherwise doubling its length raises a steady tone by 6 dB. */
+        const float scale = 2047.0f / ((spectrum_size - 1) * 32768.0f);
+        for (size_t i = 0; i < spectrum_size; i++)
+            spectrum_window[i] = scale * (0.5f - 0.5f * cosf(2.0f * (float) M_PI * i /
+                                                             (spectrum_size - 1)));
+        g_spectrum_plan = fftwf_plan_dft_r2c_1d((int)spectrum_size,
                                                 g_spectrum_in,
                                                 g_spectrum_out,
                                                 FFTW_ESTIMATE);
@@ -877,6 +878,42 @@ void radio_media_shutdown(radio *radio_h, pthread_t *capture_tid, pthread_t *pla
     pthread_mutex_unlock(&g_spectrum_plan_mutex);
 }
 
+/* Keep RX and TX independent. A dial step can be shorter than one
+ * window, so keep collecting audio during tuning. Reset the overlap
+ * when the profile, sideband/mode or TX generation changes. */
+static void spectrum_accumulate(radio *r, bool tx, const int16_t *samples, size_t nsamples)
+{
+    pthread_mutex_lock(&g_spectrum_plan_mutex);
+    struct spectrum_buffer *acc = &spectrum_buffers[tx];
+    uint32_t profile = r->profile_active_idx;
+    uint16_t mode = r->profiles[profile].mode;
+    uint32_t generation = r->tx_generation;
+    if (acc->mode != mode || acc->profile != profile || acc->generation != generation)
+    {
+        acc->count = 0;
+        acc->generation = generation;
+        acc->mode = mode;
+        acc->profile = profile;
+    }
+    while (g_spectrum_plan_ready && nsamples)
+    {
+        size_t take = spectrum_size - acc->count;
+        if (take > nsamples)
+            take = nsamples;
+        memcpy(acc->samples + acc->count, samples, take * sizeof(*samples));
+        acc->count += take;
+        samples += take;
+        nsamples -= take;
+        if (acc->count == spectrum_size)
+        {
+            compute_spectrum(r, tx, acc);
+            acc->count = spectrum_size / 2;
+            memmove(acc->samples, acc->samples + acc->count, acc->count * sizeof(*samples));
+        }
+    }
+    pthread_mutex_unlock(&g_spectrum_plan_mutex);
+}
+
 static void tap_queued_tx(radio *radio_h, const int16_t *samples, size_t nsamples)
 {
     /* The embedded bridge taps the recording and spectrum as it takes
@@ -887,8 +924,7 @@ static void tap_queued_tx(radio *radio_h, const int16_t *samples, size_t nsample
     if (!daemon_audio_bridge_enabled(radio_h))
     {
         recording_write(&radio_h->tx_recording, samples, nsamples);
-        if (nsamples >= SPECTRUM_FFT_SIZE)
-            compute_spectrum(radio_h, true, samples, nsamples);
+        spectrum_accumulate(radio_h, true, samples, nsamples);
     }
 }
 
@@ -921,27 +957,6 @@ size_t radio_media_pop_rx_audio(radio *radio_h, int16_t *samples, size_t max_sam
  * sbitx_bridge_pop_tx); these helpers just add the recording write +
  * spectrum compute on top of that flow. The wav_recording mutex makes
  * recording_write zero-overhead when no recording is active. */
-/* Accumulate samples up to one FFT window before computing, since a single
- * capture period (480 frames) is now smaller than SPECTRUM_FFT_SIZE (2048). */
-static void spectrum_accumulate(radio *radio_h, bool tx,
-                                const int16_t *samples, size_t nsamples)
-{
-    static int16_t rx_acc[SPECTRUM_FFT_SIZE], tx_acc[SPECTRUM_FFT_SIZE];
-    static size_t  rx_n = 0, tx_n = 0;
-    int16_t *acc = tx ? tx_acc : rx_acc;
-    size_t  *n   = tx ? &tx_n  : &rx_n;
-
-    for (size_t i = 0; i < nsamples; i++)
-    {
-        acc[(*n)++] = samples[i];
-        if (*n >= SPECTRUM_FFT_SIZE)
-        {
-            compute_spectrum(radio_h, tx, acc, *n);
-            *n = 0;
-        }
-    }
-}
-
 void radio_media_tap_rx_audio(radio *radio_h, const int16_t *samples, size_t nsamples)
 {
     if (radio_h->rx_recording.active)
@@ -1050,5 +1065,5 @@ bool radio_media_get_spectrum(radio *radio_h, bool tx, float *out_bins, size_t b
 
 uint32_t radio_media_spectrum_fft_size(void)
 {
-    return SPECTRUM_FFT_SIZE;
+    return (uint32_t)spectrum_size;
 }

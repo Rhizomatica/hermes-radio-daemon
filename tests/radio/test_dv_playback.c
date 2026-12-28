@@ -6,7 +6,7 @@
 _Atomic bool shutdown_;
 static radio rig;
 static audio_ring_buffer *queue;
-static bool rapid, short_first;
+static bool rapid, short_first, enable_fft;
 static int writes, rx_seen;
 static size_t first_periods;
 
@@ -14,7 +14,7 @@ bool radio_pipeline_supports_spectrum(const radio *r, bool tx)
 {
     (void) r;
     (void) tx;
-    return false;
+    return enable_fft;
 }
 
 size_t sbitx_bridge_pop_tx(radio *r, int16_t *out, size_t n)
@@ -156,10 +156,85 @@ static void test_embedded_media_lifetime(void)
     }
 }
 
+static void test_passband_cadence_and_resolution(void)
+{
+    const unsigned rates[] = {48000, 8000, 16000, 24000};
+    enable_fft = true;
+    for (size_t i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        memset(&rig, 0, sizeof rig);
+        rig.audio_sample_rate = rates[i];
+        rig.profiles[0].mode = MODE_USB;
+        TEST_ASSERT_TRUE(radio_media_init(&rig));
+        unsigned n = radio_media_spectrum_fft_size();
+        TEST_ASSERT_TRUE(n >= 2 * WATERFALL_BINS);
+        int16_t pcm[480];
+        float bins[WATERFALL_BINS];
+        uint32_t seq, rate;
+        for (unsigned period = 0; period < 100; period++) {
+            unsigned count = rates[i] / 100;
+            for (unsigned j = 0; j < count; j++)
+                pcm[j] = (int16_t)(8000 * sin(2 * M_PI * 1500 * (period * count + j) / rates[i]));
+            spectrum_accumulate(&rig, false, pcm, count);
+        }
+        TEST_ASSERT_TRUE(radio_media_get_spectrum(&rig, false, bins, WATERFALL_BINS, &seq, &rate));
+        TEST_ASSERT_EQUAL_UINT32(rates[i], rate);
+        TEST_ASSERT_GREATER_OR_EQUAL(20, seq);
+        TEST_ASSERT_EQUAL_UINT32(1 + (rate - n) / (n / 2), seq);
+        if (rate == 48000) {
+            TEST_ASSERT_EQUAL_UINT32(4096, n);
+            TEST_ASSERT_EQUAL_UINT32(256, WATERFALL_BINS);
+        }
+        size_t peak = 0;
+        for (size_t j = 1; j < WATERFALL_BINS; j++)
+            if (bins[j] > bins[peak])
+                peak = j;
+        TEST_ASSERT_EQUAL_UINT32(1500 * n / rate, peak);
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, 20 * log10f(8000.0f / 32768 * 2047 / 4), bins[peak]);
+
+        /* The old half-window must not bleed through a sideband change. */
+        rig.profiles[0].mode = MODE_LSB;
+        int16_t more[MAX_SPECTRUM_FFT];
+        for (unsigned j = 0; j < n; j++)
+            more[j] = (int16_t)(8000 * sin(2 * M_PI * 1500 * j / rate));
+        spectrum_accumulate(&rig, false, more, n - 1);
+        TEST_ASSERT_EQUAL_UINT32(seq, rig.rx_spectrum_seq);
+        spectrum_accumulate(&rig, false, more + n - 1, 1);
+        TEST_ASSERT_EQUAL_UINT32(seq + 1, rig.rx_spectrum_seq);
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, bins[peak], rig.rx_spectrum[WATERFALL_BINS - 1 - peak]);
+        TEST_ASSERT_EQUAL_UINT32(0, rig.tx_spectrum_seq);
+        radio_media_shutdown(&rig, NULL, NULL);
+    }
+    enable_fft = false;
+}
+
+static void test_passband_fast_tuning(void)
+{
+    memset(&rig, 0, sizeof rig);
+    rig.audio_sample_rate = 48000;
+    rig.profiles[0].mode = MODE_USB;
+    enable_fft = true;
+    TEST_ASSERT_TRUE(radio_media_init(&rig));
+    int16_t pcm[480] = {0};
+    /* Twenty dial steps per second, each shorter than an 85 ms window. */
+    for (unsigned step = 0; step < 20; step++) {
+        rig.profiles[0].freq = 7000000 + 100 * step;
+        for (unsigned period = 0; period < 5; period++)
+            spectrum_accumulate(&rig, false, pcm, 480);
+    }
+    TEST_ASSERT_EQUAL_UINT32(22, rig.rx_spectrum_seq);
+    rig.tx_generation++;
+    spectrum_accumulate(&rig, false, pcm, 480);
+    TEST_ASSERT_EQUAL_UINT32(480, spectrum_buffers[0].count);
+    radio_media_shutdown(&rig, NULL, NULL);
+    enable_fft = false;
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_embedded_media_lifetime);
+    RUN_TEST(test_passband_cadence_and_resolution);
+    RUN_TEST(test_passband_fast_tuning);
     RUN_TEST(test_rekey_and_rates);
     RUN_TEST(test_release_during_reserve_and_rapid_rekey);
     return UNITY_END();
