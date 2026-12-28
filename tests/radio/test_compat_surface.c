@@ -184,6 +184,173 @@ static void init_test_radio(radio *r, radio_backend_kind backend_kind, bool dv)
 
 static void destroy_test_radio(radio *r) { pthread_mutex_destroy(&r->message_mutex); }
 
+/* Exercise the CLI decoder through the real dispatcher, without a SysV
+ * segment or a physical bridge. */
+#include "sbitx/sbitx_meter.h"
+#include "utils/tx_meter_client.c"
+
+static controller_conn fake_conn;
+static enum { NORMAL, TIMEOUT, OLD_DAEMON, BAD_PAGE, REKEY, CHURN, RESTART } fault;
+
+bool radio_cmd(controller_conn *conn, uint8_t *cmd, uint8_t *reply)
+{
+    (void)conn;
+    if (fault == TIMEOUT)
+        return false;
+    if (cmd[0] == TM_SWR && (fault == REKEY || fault == CHURN))
+    {
+        tx_meter_state(radio_h_shm, IN_RX, true);
+        tx_meter_state(radio_h_shm, IN_TX, true);
+        if (fault == REKEY)
+            fault = NORMAL;
+    }
+    if (cmd[0] == TM_TIME_LO && fault == RESTART)
+    {
+        /* The replacement daemon reaches the same seq on its first TX
+         * poll but only has an SWR reading. Old flags must not survive. */
+        radio *r = radio_h_shm;
+        r->tx_meter = (tx_meter_sample){0};
+        tx_meter_state(r, IN_RX, true);
+        tx_meter_state(r, IN_TX, true);
+        tx_meter_sample partial = tx_meter_begin(r);
+        partial.flags = TX_METER_SWR_OK;
+        partial.swr_x10 = 14;
+        tx_meter_publish(r, partial);
+        fault = NORMAL;
+    }
+    process_radio_command(cmd, reply);
+    if (fault == OLD_DAEMON)
+        reply[0] = CMD_RESP_WRONG_COMMAND;
+    if (fault == BAD_PAGE && cmd[0] == TM_SWR)
+        reply[0] = CMD_RESP_TX_METER_BASE + TM_FWD;
+    return true;
+}
+
+static void expect_meter(const tx_meter_sample *s, uint64_t now, const char *part)
+{
+    char buf[512] = {0};
+    FILE *f = fmemopen(buf, sizeof buf, "w");
+    TEST_ASSERT_NOT_NULL(f);
+    print_meter(f, s, now);
+    fclose(f);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, part), buf);
+}
+
+static void test_meter_bridge_and_age(void)
+{
+    radio r;
+    init_test_radio(&r, RADIO_BACKEND_HFSIGNALS, false);
+    radio_h_shm = &r;
+    r.bridge_compensation = 100;
+    fault = NORMAL;
+    tx_meter_state(&r, IN_TX, true);
+    tx_meter_sample s;
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    expect_meter(&s, tx_meter_now_us(), "\"age_ms\":null");
+    expect_meter(&s, tx_meter_now_us(), "\"valid\":false");
+
+    const uint16_t pair[] = {500, 100};
+    const uint8_t *bytes = (const uint8_t *)pair;
+    TEST_ASSERT_TRUE(sbitx_meter_finish(&r, tx_meter_begin(&r), bytes, 4));
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    uint64_t t = s.started_us;
+    expect_meter(&s, t + 299999, "\"age_ms\":299,\"fresh\":true,\"valid\":true");
+    expect_meter(&s, t, "\"fwd_unit\":\"W\",\"swr_unit\":\"ratio\",\"fwd_w\":10.0,\"swr\":1.5");
+    expect_meter(&s, t + 300000, "\"fresh\":false,\"valid\":false");
+    expect_meter(&s, t + 300000, "\"fwd_w\":null,\"swr\":null");
+    expect_meter(&s, t - 1, "\"age_ms\":null");
+    uint32_t seq = s.seq;
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    TEST_ASSERT_EQUAL_UINT32(seq, s.seq);  /* a read never refreshes the sample */
+    for (int n = -1; n < 4; n++)
+    {
+        TEST_ASSERT_TRUE(sbitx_meter_finish(&r, tx_meter_begin(&r), bytes, 4));
+        TEST_ASSERT_FALSE(sbitx_meter_finish(&r, tx_meter_begin(&r), NULL, n));
+        TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+        TEST_ASSERT_EQUAL_UINT32(seq + 2, s.seq);
+        seq = s.seq;
+        TEST_ASSERT_EQUAL_UINT32(500, r.fwd_power);
+        expect_meter(&s, s.started_us, "\"fwd_w\":null,\"swr\":null");
+    }
+    uint8_t zeros[4] = {0};
+    TEST_ASSERT_TRUE(sbitx_meter_finish(&r, tx_meter_begin(&r), zeros, 4));
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    expect_meter(&s, s.started_us, "\"fwd_w\":0.0,\"swr\":null");
+    r.bridge_compensation = 0;
+    TEST_ASSERT_TRUE(sbitx_meter_finish(&r, tx_meter_begin(&r), bytes, 4));
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    expect_meter(&s, s.started_us, "\"valid\":false,\"fwd_valid\":false,\"swr_valid\":true");
+    expect_meter(&s, s.started_us, "\"fwd_w\":null,\"swr\":1.5");
+    TEST_ASSERT_FALSE(backend_call.txrx_calls);
+    destroy_test_radio(&r);
+}
+
+static void test_meter_restart_reusing_sequence(void)
+{
+    radio r;
+    init_test_radio(&r, RADIO_BACKEND_HFSIGNALS, false);
+    radio_h_shm = &r;
+    r.bridge_compensation = 100;
+    tx_meter_state(&r, IN_RX, true);
+    tx_meter_state(&r, IN_TX, true);
+    uint16_t pair[] = {500, 100};
+    sbitx_meter_finish(&r, tx_meter_begin(&r), (uint8_t *)pair, 4);
+    r.tx_meter.epoch = 1; /* distinct from the next monotonic timestamp */
+    tx_meter_sample before = r.tx_meter, after;
+    fault = RESTART;
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &after));
+    TEST_ASSERT_EQUAL_UINT32(before.seq, after.seq);
+    TEST_ASSERT_TRUE(after.epoch > before.epoch);
+    expect_meter(&after, after.started_us, "\"valid\":false,\"fwd_valid\":false");
+    expect_meter(&after, after.started_us, "\"fwd_w\":null,\"swr\":1.4");
+    destroy_test_radio(&r);
+}
+
+static void test_meter_rekey_and_protocol_errors(void)
+{
+    radio r;
+    init_test_radio(&r, RADIO_BACKEND_HFSIGNALS, false);
+    radio_h_shm = &r;
+    r.bridge_compensation = 100;
+    tx_meter_state(&r, IN_TX, true);
+    tx_meter_sample pending = tx_meter_begin(&r), s;
+    uint16_t pair[] = {500, 100};
+    sbitx_meter_finish(&r, pending, (uint8_t *)pair, 4);
+    pending = tx_meter_begin(&r);
+    fault = REKEY;
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    TEST_ASSERT_TRUE(s.epoch > pending.epoch);
+    TEST_ASSERT_EQUAL_UINT64(0, s.started_us);
+    sbitx_meter_finish(&r, pending, (uint8_t *)pair, 4);
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    TEST_ASSERT_EQUAL_UINT64(0, s.started_us);
+    tx_meter_state(&r, IN_RX, true);
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    expect_meter(&s, tx_meter_now_us(), "\"tx\":false,\"tx_valid\":true");
+    uint32_t idle_seq = s.seq;
+    tx_meter_state(&r, IN_RX, true);
+    tx_meter_publish(&r, tx_meter_begin(&r));
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    TEST_ASSERT_EQUAL_UINT32(idle_seq, s.seq);
+    uint8_t cmd[5] = {TM_PAGES,0,0,0,CMD_GET_TX_METER}, reply[5];
+    process_radio_command(cmd, reply);
+    TEST_ASSERT_EQUAL(CMD_RESP_WRONG_COMMAND, reply[0]);
+    for (int i = TIMEOUT; i <= CHURN; i++)
+    {
+        if (i == REKEY)
+            continue;
+        fault = i;
+        char buf[512] = {0};
+        FILE *f = fmemopen(buf, sizeof buf, "w");
+        TEST_ASSERT_NOT_NULL(f);
+        TEST_ASSERT_FALSE(tx_meter_client_print(&fake_conn, f));
+        fclose(f);
+        TEST_ASSERT_EQUAL_STRING("", buf);
+    }
+    fault = NORMAL;
+    destroy_test_radio(&r);
+}
+
 static void test_shm_tx_queue_snapshot(void)
 {
     radio r;
@@ -612,6 +779,9 @@ void tearDown(void) {}
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_meter_bridge_and_age);
+    RUN_TEST(test_meter_restart_reusing_sequence);
+    RUN_TEST(test_meter_rekey_and_protocol_errors);
     RUN_TEST(test_shm_tx_queue_snapshot);
     RUN_TEST(test_shm_profile_and_message_semantics);
     RUN_TEST(test_shm_ptt_off_always_unkeys);

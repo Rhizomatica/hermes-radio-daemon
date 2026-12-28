@@ -63,6 +63,7 @@ all: radio_daemon radio_client dec_beacon
 
 # ── daemon-level objects ────────────────────────────────────────
 DAEMON_TOP_OBJS = radio_daemon.o \
+                  radio/tx_meter.o \
                   radio/radio_backend.o \
                   radio/radio_controls.o \
                   radio/radio_daemon_core.o \
@@ -362,9 +363,10 @@ $(OPUS_DNN_OBJS): CFLAGS := $(filter-out -Ofast,$(CFLAGS)) -O2
 dec_beacon: handlers/dec_beacon.c modem/beacon.c modem/beacon.h
 	$(CC) $(CFLAGS) -Imodem handlers/dec_beacon.c modem/beacon.c -o dec_beacon
 
-radio_client: utils/sbitx_client.c utils/sbitx_io.c common/shm_utils.c common/help.h \
+radio_client: utils/tx_meter_client.c utils/tx_meter_client.h include/tx_meter.h \
+              utils/sbitx_client.c utils/sbitx_io.c common/shm_utils.c common/help.h \
               include/sbitx_io.h include/radio_cmds.h
-	$(CC) $(CFLAGS) utils/sbitx_client.c utils/sbitx_io.c common/shm_utils.c \
+	$(CC) $(CFLAGS) utils/sbitx_client.c utils/tx_meter_client.c utils/sbitx_io.c common/shm_utils.c \
 	      -o radio_client -lpthread
 
 # ── websocket control CLI, a testing aid (not built by "all") ──

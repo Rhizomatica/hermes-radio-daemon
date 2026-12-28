@@ -65,6 +65,10 @@ const char format_str[] =
 "  * No Argument\n"
 "  * Resp: INTX | INRX | ERROR\n\n"
 
+"* get_tx_meter\n"
+"  * No profile or argument. Returns JSON from one TX meter poll.\n"
+"  * Require valid=true. Unavailable or stale readings are null.\n\n"
+
 "* get_tx_audio_queued\n"
 "  * Do not specify profile\n"
 "  * No Argument\n"

@@ -299,6 +299,13 @@ static void process_radio_command(uint8_t *cmd, uint8_t *response)
         break;
     }
 
+    case CMD_GET_TX_METER:
+        if (cmd[4] != CMD_GET_TX_METER || cmd[1] || cmd[2] || cmd[3])
+            response[0] = CMD_RESP_WRONG_COMMAND;
+        else
+            tx_meter_reply(radio_h, cmd[0], response);
+        break;
+
     case CMD_GET_FWD:
     {
         response[0] = CMD_RESP_GET_FWD_ACK;

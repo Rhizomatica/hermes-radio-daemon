@@ -581,6 +581,15 @@ static bool trxv1_update_measurements(radio *radio_h)
     return true;
 }
 
+/* The daemon builds with -Ofast. Check the IEEE exponent explicitly so
+ * NaN/Inf cannot reach the conversion even under -ffinite-math-only. */
+static bool hamlib_meter_number(float value)
+{
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return (bits & 0x7f800000u) != 0x7f800000u && value < (float)INT32_MAX / 10.0f;
+}
+
 static bool hamlib_update_measurements(radio *radio_h)
 {
     RIG *rig;
@@ -594,20 +603,22 @@ static bool hamlib_update_measurements(radio *radio_h)
     if (!radio_h || !radio_h->rig)
         return false;
 
-    rig = (RIG *) radio_h->rig;
-
     /* Group the PO + SWR reads under one lock hold so a single poll sees a
      * consistent pair and no control command splits them. */
     RIG_LOCK();
 
+    rig = (RIG *) radio_h->rig;
+    tx_meter_sample sample = tx_meter_begin(radio_h);
     if (hamlib_read_level_float(rig, RIG_LEVEL_RFPOWER_METER_WATTS, &meter_value) &&
-        meter_value >= 0.0f)
+        hamlib_meter_number(meter_value) && meter_value >= 0.0f)
     {
-        radio_h->fwd_power = (uint32_t) lrintf(meter_value * 10.0f);
+        sample.fwd_x10 = (uint32_t) lrintf(meter_value * 10.0f);
+        sample.flags |= TX_METER_WATTS_OK;
+        radio_h->fwd_power = sample.fwd_x10;
         updated = true;
     }
     else if (hamlib_read_level_float(rig, RIG_LEVEL_RFPOWER_METER, &meter_value) &&
-             meter_value >= 0.0f)
+             hamlib_meter_number(meter_value) && meter_value >= 0.0f)
     {
         if (meter_value > 1.0f)
             meter_value = 1.0f;
@@ -615,11 +626,19 @@ static bool hamlib_update_measurements(radio *radio_h)
         updated = true;
     }
 
-    if (hamlib_read_level_float(rig, RIG_LEVEL_SWR, &swr) && swr > 0.0f)
+    if (hamlib_read_level_float(rig, RIG_LEVEL_SWR, &swr) &&
+        hamlib_meter_number(swr) && swr > 0.0f)
     {
-        hamlib_record_swr(radio_h, swr);
+        sample.swr_x10 = hamlib_record_swr(radio_h, swr);
+        /* At zero indicated forward power a nominal 1.0 can be the
+         * rig's idle indication. Keep the watt reading alone. */
+        if (swr >= 1.0f && (!(sample.flags & TX_METER_WATTS_OK) || sample.fwd_x10))
+            sample.flags |= TX_METER_SWR_OK;
         updated = true;
     }
+    /* Normalized PO and derived reflected power are legacy display data.
+     * Only successful readings from this poll enter the new snapshot. */
+    tx_meter_publish(radio_h, sample);
 
     RIG_UNLOCK();
 
@@ -638,7 +657,7 @@ static void hamlib_sync_txrx_state(radio *radio_h, bool fallback_state)
     if (!cat_up(radio_h))
     {
         if (radio_h)
-            media_set_hamlib_ptt(radio_h, fallback_state);
+            media_set_hamlib_ptt_checked(radio_h, fallback_state, false);
         return;
     }
 
@@ -652,7 +671,7 @@ static void hamlib_sync_txrx_state(radio *radio_h, bool fallback_state)
     if (ret == RIG_OK)
         media_set_hamlib_ptt(radio_h, (ptt_state == RIG_PTT_OFF) ? IN_RX : IN_TX);
     else
-        media_set_hamlib_ptt(radio_h, fallback_state);
+        media_set_hamlib_ptt_checked(radio_h, fallback_state, false);
     RIG_UNLOCK();
 }
 
@@ -1176,6 +1195,8 @@ static void tr_switch(radio *radio_h, bool txrx_state)
             ptt_val = (radio_h->ptt_type == PTT_RIG_MICDATA) ? RIG_PTT_ON_DATA
                                                              : RIG_PTT_ON;
         RIG_LOCK();
+        /* State is unconfirmed until the following PTT read succeeds. */
+        tx_meter_unconfirmed(radio_h);
         int ret = cat_set_ptt(radio_h, ptt_val);
         RIG_UNLOCK();
         if (ret == -RIG_ERJCTED && radio_h->trxv1)
@@ -1196,7 +1217,7 @@ static void tr_switch(radio *radio_h, bool txrx_state)
         return;
     }
 
-    media_set_hamlib_ptt(radio_h, txrx_state);
+    media_set_hamlib_ptt_checked(radio_h, txrx_state, false);
 }
 
 static void set_bfo(radio *radio_h, uint32_t frequency)
@@ -1402,10 +1423,14 @@ static uint32_t get_swr(radio *radio_h)
     RIG *rig = (RIG *) radio_h->rig;
     float swr = 0.0f;
     uint32_t x10;
-    if (hamlib_read_level_float(rig, RIG_LEVEL_SWR, &swr) && swr > 0.0f)
+    if (hamlib_read_level_float(rig, RIG_LEVEL_SWR, &swr) &&
+        hamlib_meter_number(swr) && swr > 0.0f)
         x10 = hamlib_record_swr(radio_h, swr);
     else
+    {
+        tx_meter_swr_failed(radio_h);
         x10 = radio_h->fwd_power ? radio_h->hamlib_swr_x10 : 0;
+    }
     RIG_UNLOCK();
     return x10 ? x10 : 10;
 }
@@ -1600,6 +1625,7 @@ static void hamlib_cat_watch(radio *radio_h)
 
     int ret;
     RIG_LOCK();
+    tx_meter_unconfirmed(radio_h);
     if (rig)
     {
         rig_close(rig);

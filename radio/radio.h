@@ -170,6 +170,7 @@
 #include <stdio.h>
 
 #include <iniparser.h>
+#include "include/tx_meter.h"
 
 /* Radio mode definitions. SHM and websocket carry these as integer indices. */
 #define MODE_LSB  0
@@ -987,7 +988,15 @@ typedef struct {
     _Atomic uint16_t rade_rx_crypto;
     _Atomic int64_t rade_sync_ms;   /* last synced RX block, CLOCK_MONOTONIC */
     _Atomic float rade_snr_db;      /* 3 kHz estimate for that block */
+    tx_meter_sample tx_meter; /* accessed only through tx_meter.c */
 } radio;
+
+void tx_meter_state(radio *r, bool tx, bool known);
+void tx_meter_swr_failed(radio *r);
+void tx_meter_unconfirmed(radio *r);
+tx_meter_sample tx_meter_begin(radio *r);
+void tx_meter_publish(radio *r, tx_meter_sample s);
+void tx_meter_reply(radio *r, uint8_t page, uint8_t *reply);
 
 /* digi_tx_queue helpers (defined in cfg_utils.c or radio_websocket.c). */
 void digi_tx_queue_init(digi_tx_queue *q);
