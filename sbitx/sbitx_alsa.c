@@ -1297,11 +1297,11 @@ void *control_thread(void *device_ptr)
 {
     int sample_size = snd_pcm_format_width(format) / 8;
 
-    /* hfsignals: native ALSA capture is 96 kHz mono int16, daemon DSP rings
-     * are 96 kHz → the bridge is a pass-through (no resampler). It only adds
-     * the rx/tx tap (recording + spectrum) and the ring push/pop. */
-    audio_bridge bridge;
-    if (!audio_bridge_init(&bridge, hw_rate, hw_rate))
+    /* The DSP runs at the codec clock (96 kHz). The browser, recorder and
+     * FFT use the configured ring clock (normally 48 kHz). */
+    audio_bridge bridge = {0};
+    const bool bridge_ok = audio_bridge_init_for_radio(&bridge, hw_rate, radio_h_snd);
+    if (!bridge_ok)
         HLOGE(LOG_C, "audio_bridge_init failed; bridge disabled");
 
     // TODO: DSP with 512 sample window?
@@ -1420,7 +1420,9 @@ void *control_thread(void *device_ptr)
             dsp_process_rx(buffer_radio_to_dsp, output_speaker, output_loopback, output_tx, block_size);
             maybe_dump_rx_speaker(output_speaker, buffer_size, true);
 
-            if (radio_h_snd->enable_audio_bridge)
+            /* No microphone filter history may carry into the next key-up. */
+            audio_bridge_reset_tx(&bridge);
+            if (bridge_ok && radio_h_snd->enable_audio_bridge)
             {
                 static int16_t bridge_rx_buf[1024];
                 int32_t *spk = (int32_t *) output_speaker;
@@ -1433,7 +1435,7 @@ void *control_thread(void *device_ptr)
         }
         else
         {
-            if (radio_h_snd->enable_audio_bridge && !modem_keyed)
+            if (bridge_ok && radio_h_snd->enable_audio_bridge && !modem_keyed)
             {
                 static int16_t bridge_tx_buf[1024];
                 /* Pulls from tx_audio_ring + taps TX recording. */

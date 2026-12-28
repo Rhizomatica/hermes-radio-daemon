@@ -126,6 +126,12 @@ bool audio_bridge_init(audio_bridge *b, uint32_t native_rate, uint32_t dsp_rate)
     return true;
 }
 
+bool audio_bridge_init_for_radio(audio_bridge *b, uint32_t native_rate, const radio *r)
+{
+    uint32_t rate = r->audio_sample_rate;
+    return audio_bridge_init(b, native_rate, rate ? rate : 48000);
+}
+
 void audio_bridge_shutdown(audio_bridge *b)
 {
     if (!b) return;
@@ -276,14 +282,14 @@ size_t audio_bridge_pop_tx_native(audio_bridge *b, radio *radio_h,
     if (got_in == 0)
         return 0;
 
+    /* Recording and the FFT advertise the ring clock, not the DAC clock. */
+    radio_media_tap_tx_audio(radio_h, b->pull_i16, got_in);
     size_t n_out = resample_down(b, b->pull_i16, got_in);
     if (n_out > n_native)
         n_out = n_native;
     if (n_out)
         memcpy(out, b->scratch_i16, n_out * sizeof(int16_t));
 
-    if (n_out > 0)
-        radio_media_tap_tx_audio(radio_h, out, n_out);
     return n_out;
 }
 

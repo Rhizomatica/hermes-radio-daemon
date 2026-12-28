@@ -72,6 +72,8 @@ typedef struct {
 /* Both rates in Hz, both non-zero. When equal, the bridge is a pass-through
  * (no resampler taps allocated). Returns false on allocation failure. */
 bool audio_bridge_init(audio_bridge *b, uint32_t native_rate, uint32_t dsp_rate);
+/* Use the same daemon ring clock as the WebRTC encoder and spectrum. */
+bool audio_bridge_init_for_radio(audio_bridge *b, uint32_t native_rate, const radio *r);
 void audio_bridge_shutdown(audio_bridge *b);
 
 /* Captured RX audio at native_rate (mono int16) -> daemon rx_audio_ring at
