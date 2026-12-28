@@ -137,7 +137,8 @@ static inline void media_tx_gaps_add(media_tx_gaps *g, size_t got, size_t frames
         g->pending++;
 }
 
-bool radio_media_init(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);
+bool radio_media_init(radio *radio_h);
+bool radio_media_start_threads(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);
 void radio_media_shutdown(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);
 
 void radio_media_push_tx_audio(radio *radio_h, const int16_t *samples, size_t nsamples);

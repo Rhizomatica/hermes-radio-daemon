@@ -1214,7 +1214,6 @@ static pthread_t hfs_radio_capture_tid;
 static pthread_t hfs_radio_playback_tid;
 static pthread_t hfs_loop_capture_tid;
 static pthread_t hfs_loop_playback_tid;
-static bool      hfs_audio_bridge_started = false;
 static bool      hfs_dsp_started          = false;
 static bool      hfs_sound_started        = false;
 static bool      hfs_hw_started           = false;
@@ -1222,16 +1221,6 @@ static bool      hfs_hw_started           = false;
 static bool sbitx_op_init(radio *radio_h)
 {
     radio_apply_defaults(radio_h);
-
-    if (radio_h->enable_audio_bridge)
-    {
-        if (!sbitx_bridge_init(radio_h))
-        {
-            HLOGE(LOG_C, "sbitx_op_init: sbitx_bridge_init failed");
-            return false;
-        }
-        hfs_audio_bridge_started = true;
-    }
 
     if (!hw_init(radio_h, hfs_hw_tids))
     {
@@ -1287,11 +1276,6 @@ static void sbitx_op_shutdown(radio *radio_h)
     {
         dsp_free(radio_h);
         hfs_dsp_started = false;
-    }
-    if (hfs_audio_bridge_started)
-    {
-        sbitx_bridge_shutdown(radio_h);
-        hfs_audio_bridge_started = false;
     }
 }
 

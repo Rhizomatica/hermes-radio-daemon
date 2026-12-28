@@ -124,8 +124,9 @@ static bool ring_init(audio_ring_buffer *ring, size_t capacity)
 
 static void ring_destroy(audio_ring_buffer *ring)
 {
-    if (ring->samples)
-        free(ring->samples);
+    if (!ring->samples)
+        return;
+    free(ring->samples);
     ring->samples = NULL;
     ring->capacity = 0;
     ring->count = 0;
@@ -790,10 +791,8 @@ static bool recording_supported(radio *radio_h, const char *stream_name)
     return false;
 }
 
-bool radio_media_init(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid)
+bool radio_media_init(radio *radio_h)
 {
-    static media_thread_ctx capture_ctx;
-    static media_thread_ctx playback_ctx;
     uint32_t queue_samples = radio_h->audio_queue_samples ?
                              radio_h->audio_queue_samples : DEFAULT_QUEUE_SAMPLES;
 
@@ -829,10 +828,18 @@ bool radio_media_init(radio *radio_h, pthread_t *capture_tid, pthread_t *playbac
         !ring_init(&radio_h->tx_dstar_ring, queue_samples))
     {
         HLOGE(LOG_C, "failed to allocate audio queues");
+        radio_media_shutdown(radio_h, NULL, NULL);
         return false;
     }
 
     radio_h->media_rings_ready = true;
+    return true;
+}
+
+bool radio_media_start_threads(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid)
+{
+    static media_thread_ctx capture_ctx;
+    static media_thread_ctx playback_ctx;
     if (!daemon_audio_bridge_enabled(radio_h))
         return true;
 

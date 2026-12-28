@@ -29,8 +29,6 @@ bool radio_is_zbitx(const radio *radio_h);
 /* Audio bridge ring helpers (sbitx_bridge.c). The ring buffers themselves
  * live in radio_h->rx_audio_ring / tx_audio_ring (declared in radio.h),
  * shared with the websocket layer. */
-bool   sbitx_bridge_init(radio *radio_h);
-void   sbitx_bridge_shutdown(radio *radio_h);
 void   sbitx_bridge_push_rx(radio *radio_h, const int16_t *samples, size_t nsamples);
 /* As sbitx_bridge_push_rx, with the listening audio (rx_audio_ring) apart
  * from what the digital-mode decoders get (rx_digi_ring). */
