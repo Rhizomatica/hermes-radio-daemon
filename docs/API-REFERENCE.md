@@ -4895,9 +4895,10 @@ Settings radiod keeps once for the station, not per profile.
 | `frequency_hz` | integer | yes |  |
 | `mode` | [Mode](#schema-mode) | yes |  |
 | `power` | integer |  | Percent of the transmitter's power: on an sBitx, of the PA's peak power on the band (startTxCalibration), so 50 sends half of it; on Hamlib, the rig's RF power; min 0; max 100 |
-| `swr` | number or null |  |  |
-| `fwd_w` | number or null |  |  |
-| `ref_w` | number or null |  |  |
+| `tx_meter` | [TXMeter](#schema-txmeter) |  | One published TX poll, as in radio_client -c get_tx_meter |
+| `swr` | number or null |  | Same as tx_meter.swr |
+| `fwd_w` | number or null |  | Same as tx_meter.fwd_w |
+| `ref_w` | number or null |  | Reflected watts for a valid pair only. Measured on sBitx and estimated from SWR on Hamlib |
 | `s_meter_db` | number or null |  | dB relative to S9; null when the rig gives no reading |
 | `protection` | boolean |  | High-SWR protection tripped |
 | `tx_timeout` | boolean |  | The last transmission was cut by the transmit timeout (`RadioSettings.tx_timeout_s`); false again at the next key-up |
@@ -5172,6 +5173,30 @@ Type: one of `uucp`, `nncp`, `reticulum`
 | `started_at` | [Timestamp](#schema-timestamp) | yes | When the trip opened, on the track's clock: the clock the track stamps its points with. That is the system clock corrected by the GPS time of radiod's last gpsd fix (the correction is kept after the fix is lost), so a trip finds its points even when the system clock is off. Before radiod's first gpsd fix it is the system clock, so on a station whose system clock is off, a trip opened before that first fix starts at the wrong time |
 | `ended_at` | [Timestamp](#schema-timestamp) or null |  | When the trip closed, on the track's clock as `started_at`; null while the trip is open |
 | `point_count` | integer |  | Points of the station's track in the trip's time range. Absent only in the reply to an open or close whose trip changed but whose track could not be read just then; read the trip again for it |
+
+<a id="schema-txmeter"></a>
+### TXMeter
+
+One published TX poll, as in radio_client -c get_tx_meter. Require valid for
+a pair. A fresh attempt can have failed. Individual invalid readings are null.
+Age is measured at the server, so allow for transport delay and expire the
+display locally if updates stop. Discard history after disconnect or re-key.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `tx` | boolean | yes | Last observed TX state |
+| `tx_valid` | boolean | yes | Whether the TX state is confirmed |
+| `tx_epoch` | integer | yes | Monotonic microseconds identifying this TX period. Zero before first TX. Retained in RX; min 0 |
+| `seq` | integer | yes | Daemon revision. Advances on transitions and TX polls including failures. Stable in idle RX. Wraps at 2³²; min 0; max 4294967295 |
+| `age_ms` | integer or null | yes | Elapsed monotonic milliseconds since poll start. Null without a timed sample; min 0 |
+| `fresh` | boolean | yes | The poll started less than 300 ms ago |
+| `valid` | boolean | yes | Both values are valid from the same fresh poll during confirmed TX |
+| `fwd_valid` | boolean | yes |  |
+| `swr_valid` | boolean | yes |  |
+| `fwd_unit` | `W` | yes |  |
+| `swr_unit` | `ratio` | yes |  |
+| `fwd_w` | number or null | yes | min 0 |
+| `swr` | number or null | yes | min 1 |
 
 <a id="schema-user"></a>
 ### User

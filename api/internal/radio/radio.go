@@ -46,7 +46,7 @@ func Register(rt *api.Router) {
 	rt.Binary("radio.spectrum.tx", spec.RoleReadonly, 4, h.spectrum(rad.SpectrumTX), nil)
 
 	// The same RadioState as getRadioState, pushed as it changes.
-	rt.Topic("radio.state", spec.RoleReadonly, func() (any, error) { return stateOf(h.r.State()), nil })
+	rt.Topic("radio.state", spec.RoleReadonly, func() (any, error) { return stateOf(h.r.State()), nil }, "tx_meter")
 
 	registerControls(rt)
 }
@@ -67,6 +67,7 @@ type State struct {
 	FrequencyHz    uint32   `json:"frequency_hz"`
 	Mode           string   `json:"mode"`
 	Power          int      `json:"power"`
+	TXMeter        TXMeter  `json:"tx_meter"`
 	SWR            *float64 `json:"swr"`
 	FwdW           *float64 `json:"fwd_w"`
 	RefW           *float64 `json:"ref_w"`
@@ -81,6 +82,23 @@ type State struct {
 	TXPeak         *float64 `json:"tx_peak"`
 	TXClipped      *int     `json:"tx_clipped"`
 	TXCalibration  *TXCal   `json:"tx_calibration"`
+}
+
+// TXMeter is replaced as a whole in radio.state deltas, including nulls.
+type TXMeter struct {
+	TX       bool     `json:"tx"`
+	TXValid  bool     `json:"tx_valid"`
+	TXEpoch  uint64   `json:"tx_epoch"`
+	Seq      uint32   `json:"seq"`
+	AgeMs    *uint64  `json:"age_ms"`
+	Fresh    bool     `json:"fresh"`
+	Valid    bool     `json:"valid"`
+	FwdValid bool     `json:"fwd_valid"`
+	SWRValid bool     `json:"swr_valid"`
+	FwdUnit  string   `json:"fwd_unit"`
+	SWRUnit  string   `json:"swr_unit"`
+	FwdW     *float64 `json:"fwd_w"`
+	SWR      *float64 `json:"swr"`
 }
 
 // TXCal is RadioState's tx_calibration.
@@ -112,8 +130,23 @@ func stateOf(s rad.State) State {
 		Power: s.Power, Protection: s.Protection, TxTimeout: s.TxTimedOut,
 		DigitalVoice: s.DigitalVoice, NoiseReduction: s.NoiseReduction, Backend: s.Backend,
 	}
-	if s.TX { // the bridge readings mean something only while transmitting
-		out.SWR, out.FwdW, out.RefW = &s.SWR, &s.FwdW, &s.RefW
+	m := s.Meter
+	out.TXMeter = TXMeter{
+		TX: s.TX, TXValid: m.TXValid, TXEpoch: m.Epoch, Seq: m.Seq, Fresh: m.Fresh,
+		FwdValid: m.FwdValid, SWRValid: m.SWRValid, Valid: m.FwdValid && m.SWRValid,
+		FwdUnit: "W", SWRUnit: "ratio",
+	}
+	if m.Timed {
+		out.TXMeter.AgeMs = &m.AgeMs
+	}
+	if m.FwdValid {
+		out.FwdW, out.TXMeter.FwdW = &m.FwdW, &m.FwdW
+	}
+	if m.SWRValid {
+		out.SWR, out.TXMeter.SWR = &m.SWR, &m.SWR
+	}
+	if out.TXMeter.Valid {
+		out.RefW = &m.RefW
 	}
 	if s.SMeterValid {
 		out.SMeterDB = &s.SMeterDB

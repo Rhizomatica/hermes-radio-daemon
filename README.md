@@ -1276,6 +1276,15 @@ and digital voice queues, or samples already in the DSP or sound card.
 
 ### TX meter snapshot
 
+`GET /api/v2/radio` and WebSocket topic `radio.state` carry the same
+snapshot in `tx_meter`. Replace the entire object when it arrives in a
+delta. Its sequence belongs to the meter, independent of the event sequence.
+Discard old readings on reconnect or re-key. Account for network delay
+and expire readings locally if updates stop. The top-level `fwd_w` and
+`swr` mirror their individual readings. `ref_w` requires a valid pair.
+On Hamlib this is an estimate from SWR. A relative meter can supply a
+ratio but cannot supply watts.
+
 With SHM control enabled, `radio_client -c get_tx_meter` reads one published
 poll as JSON. It never requests a device read or changes PTT. A successful
 read during transmission can look like this.

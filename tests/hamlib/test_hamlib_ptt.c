@@ -207,6 +207,7 @@ static void test_meter_requires_same_poll_watts_and_swr(void)
     TEST_ASSERT_TRUE(hamlib_update_measurements(&r));
     TEST_ASSERT_EQUAL_UINT32(active | TX_METER_WATTS_OK | TX_METER_SWR_OK, r.tx_meter.flags);
     TEST_ASSERT_EQUAL_UINT32(75, r.tx_meter.fwd_x10);
+    TEST_ASSERT_EQUAL_UINT32(6, tx_meter_read(&r).ref_x10);
     TEST_ASSERT_EQUAL_UINT32(18, r.tx_meter.swr_x10);
 
     /* A standalone failure may retain a legacy display value only. */

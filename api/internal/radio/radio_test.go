@@ -2,10 +2,12 @@ package radio_test
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	rad "github.com/Rhizomatica/hermes-radio-daemon/api/cgo/radio"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/testapi"
 )
 
@@ -194,7 +196,7 @@ func TestRadioStateTopic(t *testing.T) {
 	rest := e.Do("GET", "/radio", "").JSON(t)
 	data := snap["data"].(map[string]any)
 	for k, v := range rest {
-		if data[k] != v {
+		if !reflect.DeepEqual(data[k], v) {
 			t.Errorf("snapshot %s = %v, GET /radio says %v", k, data[k], v)
 		}
 	}
@@ -213,6 +215,59 @@ func TestRadioStateTopic(t *testing.T) {
 	if d := ev["data"].(map[string]any); d["tx"] != true || ev["seq"] != 2.0 {
 		t.Errorf("after keying: %v", ev)
 	}
+}
+
+func TestTXMeterRestAndTopic(t *testing.T) {
+	e := testapi.New(t)
+	w := e.Open()
+	w.Next(testapi.Type("hello"), time.Second)
+	w.Send(`{"type":"subscribe","id":"s","topics":["radio.state"]}`)
+	check := func(tx bool, m rad.TXMeter, age, watts, swr, reflected any) {
+		t.Helper()
+		data := w.Next(radioState, time.Second)["data"].(map[string]any)
+		rest := e.Do("GET", "/radio", "").JSON(t)
+		want := map[string]any{
+			"tx": tx, "tx_valid": m.TXValid, "tx_epoch": float64(m.Epoch), "seq": float64(m.Seq),
+			"age_ms": age, "fresh": m.Fresh, "valid": watts != nil && swr != nil,
+			"fwd_valid": watts != nil, "swr_valid": swr != nil,
+			"fwd_unit": "W", "swr_unit": "ratio", "fwd_w": watts, "swr": swr,
+		}
+		if !reflect.DeepEqual(data["tx_meter"], want) || !reflect.DeepEqual(rest["tx_meter"], want) {
+			t.Fatalf("want %v, got WebSocket %v, REST %v", want, data, rest)
+		}
+		if rest["tx"] != tx || rest["swr"] != swr || rest["fwd_w"] != watts || rest["ref_w"] != reflected {
+			t.Fatalf("inconsistent top-level readings %v", rest)
+		}
+	}
+	check(false, rad.TXMeter{TXValid: true}, nil, nil, nil, nil)
+	m := rad.TXMeter{TXValid: true, Epoch: 1 << 34, Seq: 1}
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, nil, nil, nil, nil)
+	m.Seq++
+	m.Timed, m.Fresh, m.FwdValid, m.SWRValid = true, true, true, true
+	m.FwdW, m.SWR, m.RefW = 10, 1.5, 0.4
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, 0.0, 10.0, 1.5, 0.4)
+	// Same sequence ages out even when no new poll arrives.
+	m.AgeMs, m.Fresh, m.FwdValid, m.SWRValid = 300, false, false, false
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, 300.0, nil, nil, nil)
+	m.Seq++
+	m.AgeMs, m.Fresh, m.SWRValid = 10, true, true
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, 10.0, nil, 1.5, nil)
+	m.Seq++
+	m.SWRValid = false
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, 10.0, nil, nil, nil)
+	m = rad.TXMeter{Epoch: m.Epoch, Seq: m.Seq + 1}
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, nil, nil, nil, nil)
+	m.Seq++
+	m.TXValid = true
+	m.Epoch++
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, nil, nil, nil, nil)
 }
 
 func contains(list any, s string) bool {

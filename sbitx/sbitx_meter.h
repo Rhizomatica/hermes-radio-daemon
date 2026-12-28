@@ -43,6 +43,9 @@ static inline bool sbitx_meter_finish(radio *r, tx_meter_sample s,
     {
         s.swr_x10 = 10u * (fwd + ref) / (fwd - ref);
         s.flags |= TX_METER_SWR_OK;
+        /* ref < fwd, so its scaled power also fits. */
+        if (s.flags & TX_METER_WATTS_OK)
+            s.ref_x10 = (uint32_t)sbitx_watts_x10(ref, compensation);
     }
     tx_meter_publish(r, s);
     return true;

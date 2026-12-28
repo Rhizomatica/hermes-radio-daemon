@@ -43,7 +43,9 @@ info:
     - A command carries a client-chosen `id` and gets exactly one `reply` with that id.
     - State is pushed only to subscribers, and only when it changes. Subscribing sends a
       full snapshot (`snapshot: true`); later events carry only the fields that changed,
-      at most 10 a second per topic.
+      at most 10 a second per topic. In `radio.state`, replace `tx_meter` as a whole
+      whenever present. It includes null readings on failure. Its `seq` identifies the
+      daemon's meter revision, independent of the WebSocket event sequence.
     - **Stream topics** (`digi`, `modem.chat`) carry one item per event, never a diff.
       Their snapshot is a run of events with `snapshot: true`, one per stored item, oldest
       first, each with the topic's usual `data`; with no history there are none.

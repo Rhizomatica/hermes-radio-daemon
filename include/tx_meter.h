@@ -3,6 +3,7 @@
 #ifndef HERMES_TX_METER_H
 #define HERMES_TX_METER_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -16,7 +17,30 @@ typedef struct {
     uint32_t seq, flags;
     uint64_t epoch, started_us;
     uint32_t fwd_x10, swr_x10;
+    uint32_t ref_x10; /* API display only, meaningful with a valid pair */
 } tx_meter_sample;
+
+/* Shared by the command-line reader and the in-process API. A recent
+ * failed poll is fresh, but cannot supply a valid reading. */
+typedef struct {
+    uint64_t age_ms;
+    bool timed, fresh, tx, known, fwd, swr;
+} tx_meter_status;
+
+static inline tx_meter_status tx_meter_evaluate(const tx_meter_sample *s, uint64_t now)
+{
+    tx_meter_status v = {0};
+    v.timed = s->started_us && now >= s->started_us;
+    if (v.timed)
+        v.age_ms = (now - s->started_us) / 1000;
+    v.fresh = v.timed && v.age_ms < TX_METER_MAX_AGE_MS;
+    v.tx = s->flags & TX_METER_TX;
+    v.known = s->flags & TX_METER_STATE_OK;
+    bool active = v.tx && v.known && v.fresh && s->epoch && s->started_us >= s->epoch;
+    v.fwd = active && (s->flags & TX_METER_WATTS_OK);
+    v.swr = active && (s->flags & TX_METER_SWR_OK) && s->swr_x10 >= 10;
+    return v;
+}
 
 /* Each existing controller reply has room for one uint32_t. The client
  * checks SEQ and the epoch around the payload. Each page has its own ACK. */

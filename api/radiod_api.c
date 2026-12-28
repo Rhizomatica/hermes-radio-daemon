@@ -201,15 +201,25 @@ void radiod_api_state_get(radiod_api_state *out)
     if (a >= r->profiles_count)
         a = 0;
     out->active_profile = a;
-    out->tx = r->txrx_state == IN_TX;
+    /* No CAT/bridge reads here. All meter fields and TX state come
+     * from one publication, even across physical PTT edges. */
+    tx_meter_sample m = tx_meter_read(r);
+    tx_meter_status v = tx_meter_evaluate(&m, tx_meter_now_us());
+    out->tx = v.tx;
+    out->tx_valid = v.known;
+    out->tx_epoch = m.epoch;
+    out->meter_seq = m.seq;
+    out->meter_timed = v.timed;
+    out->meter_age_ms = v.age_ms;
+    out->meter_fresh = v.fresh;
+    out->fwd_valid = v.fwd;
+    out->swr_valid = v.swr;
+    out->fwd_x10 = v.fwd ? m.fwd_x10 : 0;
+    out->swr_x10 = v.swr ? m.swr_x10 : 0;
+    out->ref_x10 = v.fwd && v.swr ? m.ref_x10 : 0;
     out->frequency_hz = r->profiles[a].freq;
     snprintf(out->mode, sizeof(out->mode), "%s", mode_name(r->profiles[a].mode));
     out->power = r->profiles[a].power_level_percentage;
-    /* Both backends' getters give watts x 10 and SWR x 10 (the sBitx one
-     * converts its bridge ADC reading with bridge_compensation). */
-    out->fwd_x10 = radio_backend_get_fwd_power(r);
-    out->ref_x10 = radio_backend_get_ref_power(r);
-    out->swr_x10 = radio_backend_get_swr(r);
     int32_t s = r->s_meter_db;
     out->s_meter_valid = s > -200;
     out->s_meter_db = s;

@@ -80,7 +80,7 @@ type RTCSession struct {
 // NewStub returns a Stub tuned to 7.1 MHz USB.
 func NewStub() *Stub {
 	s := &Stub{
-		state: State{FrequencyHz: 7100000, Mode: "USB", Power: 10, Backend: "hamlib"},
+		state: State{Meter: TXMeter{TXValid: true}, FrequencyHz: 7100000, Mode: "USB", Power: 10, Backend: "hamlib"},
 		profiles: []Profile{
 			{Profile: 0, FrequencyHz: 7100000, Mode: "USB", Power: 10, Volume: 50},
 			{Profile: 1, FrequencyHz: 14200000, Mode: "USB", Power: 100, Volume: 50},
@@ -155,6 +155,13 @@ func (s *Stub) SetModem(status string) {
 		s.modem = jsontext.Value(status)
 	}
 	s.mu.Unlock()
+}
+
+// SetTXMeter publishes a simulated poll with its PTT observation.
+func (s *Stub) SetTXMeter(tx bool, m TXMeter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.TX, s.state.Meter = tx, m
 }
 
 func (s *Stub) State() State {

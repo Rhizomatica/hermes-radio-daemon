@@ -32,7 +32,7 @@ static bool read_meter(controller_conn *conn, tx_meter_sample *s)
 {
     for (unsigned attempt = 0; attempt < 3; attempt++)
     {
-        tx_meter_sample sample;
+        tx_meter_sample sample = {0};
         uint32_t lo, hi, seq;
         uint64_t epoch;
         if (!read_revision(conn, &sample.seq, &sample.epoch) ||
@@ -56,30 +56,23 @@ static const char *boolean(bool v) { return v ? "true" : "false"; }
 
 static void print_meter(FILE *out, const tx_meter_sample *s, uint64_t now)
 {
-    bool timed = s->started_us && now >= s->started_us;
-    uint64_t age = timed ? (now - s->started_us) / 1000 : 0;
-    bool fresh = timed && age < TX_METER_MAX_AGE_MS;
-    bool tx = s->flags & TX_METER_TX;
-    bool known = s->flags & TX_METER_STATE_OK;
-    bool active = tx && known && fresh && s->epoch && s->started_us >= s->epoch;
-    bool fwd = active && (s->flags & TX_METER_WATTS_OK);
-    bool swr = active && (s->flags & TX_METER_SWR_OK) && s->swr_x10 >= 10;
+    tx_meter_status v = tx_meter_evaluate(s, now);
     fprintf(out, "{\"tx\":%s,\"tx_valid\":%s,\"tx_epoch\":%" PRIu64
             ",\"seq\":%" PRIu32 ",\"age_ms\":",
-            boolean(tx), boolean(known), s->epoch, s->seq);
-    if (timed)
-        fprintf(out, "%" PRIu64, age);
+            boolean(v.tx), boolean(v.known), s->epoch, s->seq);
+    if (v.timed)
+        fprintf(out, "%" PRIu64, v.age_ms);
     else
         fputs("null", out);
     fprintf(out, ",\"fresh\":%s,\"valid\":%s,\"fwd_valid\":%s,\"swr_valid\":%s,"
             "\"fwd_unit\":\"W\",\"swr_unit\":\"ratio\",\"fwd_w\":",
-            boolean(fresh), boolean(fwd && swr), boolean(fwd), boolean(swr));
-    if (fwd)
+            boolean(v.fresh), boolean(v.fwd && v.swr), boolean(v.fwd), boolean(v.swr));
+    if (v.fwd)
         fprintf(out, "%u.%u", s->fwd_x10 / 10, s->fwd_x10 % 10);
     else
         fputs("null", out);
     fputs(",\"swr\":", out);
-    if (swr)
+    if (v.swr)
         fprintf(out, "%u.%u", s->swr_x10 / 10, s->swr_x10 % 10);
     else
         fputs("null", out);
