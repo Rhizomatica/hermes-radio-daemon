@@ -312,48 +312,82 @@ static void test_only_live_web_owner_can_queue_audio(void)
 }
 
 /* Whose speech an over carries while the browser's queue is empty: the
- * browser's from the key-up on if it was sending its microphone, else the
+ * browser's from the key-up on if it negotiated a microphone, else the
  * station's until a packet comes. */
+static bool refuse_key_up;
+static void refusing_set_txrx_state(radio *r, bool state)
+{
+    if (state == IN_RX || !refuse_key_up)
+        stub_set_txrx_state(r, state);
+}
+
 static void test_web_audio_over(void)
 {
+    static const radio_backend_ops refusing_ops = { .name = "refusing",
+                                                    .set_txrx_state = refusing_set_txrx_state };
     int16_t buf[4], pcm[] = {1, 2};
     audio_ring_buffer *q = &radio_h.tx_audio_ring;
     q->samples = buf;
     q->capacity = 4;
     pthread_mutex_init(&q->mutex, NULL);
     pthread_cond_init(&q->cond, NULL);
+    radio_h.enable_audio_bridge = radio_h.media_rings_ready = true;
 
-    /* the station's screen keys, and sends no audio */
+    /* the station's screen keys, and has no microphone session */
     TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 21));
     TEST_ASSERT_FALSE(web_audio_at_key_up);
-    /* another browser's microphone changes nothing */
+    /* another client's audio changes nothing */
     TEST_ASSERT_FALSE(radio_backend_queue_web_audio(&radio_h, 22, pcm, 2));
     TEST_ASSERT_FALSE(radio_h.tx_web_audio);
     radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 21);
 
-    /* 22 was sending in receive */
+    /* negotiated, no packet yet; 38 is another session */
+    radio_backend_web_mic(22, true);
+    radio_backend_web_mic(38, true);
     TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22));
     TEST_ASSERT_TRUE(web_audio_at_key_up);
+    TEST_ASSERT_TRUE(radio_h.tx_web_audio);
     radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22);
+    TEST_ASSERT_FALSE(radio_h.tx_web_audio);
 
-    /* the next over is the station's again */
+    /* legacy PCM: the first packet decides */
     TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 21));
     TEST_ASSERT_FALSE(web_audio_at_key_up);
-    /* its microphone is allowed late: the first packet decides */
     TEST_ASSERT_TRUE(radio_backend_queue_web_audio(&radio_h, 21, pcm, 2));
     TEST_ASSERT_TRUE(radio_h.tx_web_audio);
+    /* an SWR trip, then the station's own PTT: neither goes through
+     * radio_backend, and the station's microphone is back */
+    radio_h.txrx_state = IN_RX;
+    media_sbitx_unkeyed(&radio_h);
+    TEST_ASSERT_EQUAL(0, q->count);
+    radio_h.txrx_state = IN_TX;
+    TEST_ASSERT_FALSE(radio_h.tx_web_audio);
     radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 21);
+
+    /* a refused key-up leaves nothing for the next one */
+    radio_h.backend_ops = &refusing_ops;
+    refuse_key_up = true;
+    radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22);
+    TEST_ASSERT_EQUAL(IN_RX, radio_h.txrx_state);
+    TEST_ASSERT_FALSE(radio_h.tx_web_audio);
+    refuse_key_up = false;
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22);
+    radio_h.backend_ops = &stub_ops;
 
     /* the same number from another kind of client is not that browser */
     TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_RIGCTLD, 22));
     TEST_ASSERT_FALSE(web_audio_at_key_up);
     radio_backend_unkey_ptt(&radio_h, PTT_SRC_RIGCTLD, 22);
 
-    /* a microphone closed for a while no longer counts */
-    web_mic[22 % WEB_MIC_SLOTS].ms -= WEB_MIC_LIVE_MS;
+    /* its session is over; 38's is not */
+    radio_backend_web_mic(22, false);
     TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22));
     TEST_ASSERT_FALSE(web_audio_at_key_up);
     radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22);
+    TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 38));
+    TEST_ASSERT_TRUE(web_audio_at_key_up);
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 38);
+    radio_backend_web_mic(38, false);
     pthread_cond_destroy(&q->cond);
     pthread_mutex_destroy(&q->mutex);
 }

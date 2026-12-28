@@ -40,6 +40,14 @@ bool radio_media_push_web_audio(radio *radio_h, long id, const int16_t *samples,
     return true;
 }
 
+/* what radio_webrtc last told PTT about CONN's microphone */
+static atomic_bool web_mic;
+void radio_backend_web_mic(long conn, bool on)
+{
+    if (conn == CONN)
+        web_mic = on;
+}
+
 /* the browser */
 static radio station;
 static int pc = -1, tr = -1;
@@ -182,6 +190,7 @@ static void test_audio_both_ways(void)
 
     /* receive audio first, as a page does before it asks for the microphone */
     TEST_ASSERT_EQUAL_INT(RADIOD_API_OK, radio_webrtc_offer(CONN, sdp, true, false, answer, sizeof(answer)));
+    TEST_ASSERT_FALSE(web_mic);              /* receive only */
     TEST_ASSERT_NOT_NULL(strstr(answer, "a=sendonly"));
     TEST_ASSERT_NOT_NULL(strstr(answer, "a=rtpmap:111 opus/48000"));
     TEST_ASSERT_NOT_NULL(strstr(answer, "typ host"));
@@ -214,6 +223,7 @@ static void test_audio_both_ways(void)
     TEST_ASSERT_EQUAL_INT(0, rtcSetLocalDescription(pc, "offer"));
     TEST_ASSERT_GREATER_THAN(0, rtcGetLocalDescription(pc, sdp, (int) sizeof(sdp)));
     TEST_ASSERT_EQUAL_INT(RADIOD_API_OK, radio_webrtc_offer(CONN, sdp, true, true, answer, sizeof(answer)));
+    TEST_ASSERT_TRUE(web_mic);
     TEST_ASSERT_NOT_NULL(strstr(answer, "a=sendrecv"));
     TEST_ASSERT_EQUAL_INT(0, rtcSetRemoteDescription(pc, answer, "answer"));
     holds_ptt = false;
@@ -225,6 +235,7 @@ static void test_audio_both_ways(void)
 
     TEST_ASSERT_TRUE(radio_webrtc_close(CONN));
     TEST_ASSERT_FALSE(radio_webrtc_close(CONN));
+    TEST_ASSERT_FALSE(web_mic);
     hang_up();
     TEST_ASSERT_EQUAL_INT_MESSAGE(0, tracks_left(), "tracks left after the session");
 }

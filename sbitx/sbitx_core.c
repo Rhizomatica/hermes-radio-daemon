@@ -697,10 +697,7 @@ static void tr_switch(radio *radio_h, bool txrx_state)
 
         rx_starting = true;
         tx_meter_state(radio_h, IN_RX, true);
-        /* The embedded DSP stops pulling microphone audio in RX. Do not
-         * let the last browser packet play at the next key-up. */
-        if (radio_h->enable_audio_bridge && radio_h->media_rings_ready)
-            media_clear_queue(&radio_h->tx_audio_ring);
+        media_sbitx_unkeyed(radio_h);
 
         /* the TX peak report of the over (sbitx_dsp.c) */
         HLOGI(LOG_C, "TX over: peak %.2f of full scale at the power set, "

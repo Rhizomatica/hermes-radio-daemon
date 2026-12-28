@@ -85,6 +85,16 @@ static inline void media_clear_queue(audio_ring_buffer *q)
     pthread_mutex_unlock(&q->mutex);
 }
 
+/* The sBitx is back in receive, whoever unkeyed it. Its DSP no longer pulls
+ * browser audio: the last packet must not play at the next key-up, nor may
+ * that over inherit whose speech this one carried. */
+static inline void media_sbitx_unkeyed(radio *r)
+{
+    r->tx_web_audio = false;
+    if (r->enable_audio_bridge && r->media_rings_ready)
+        media_clear_queue(&r->tx_audio_ring);
+}
+
 static inline void media_set_hamlib_ptt_checked(radio *r, bool state, bool known)
 {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
