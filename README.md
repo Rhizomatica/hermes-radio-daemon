@@ -1307,8 +1307,8 @@ between polls cannot be detected here. The trx_v1 has no calibrated watt
 meter and does not publish a pair.
 
 The existing five-byte SHM format stays unchanged. The client checks the
-sequence before and after the other pages and retries a changed snapshot
-up to twice. An unsupported command, missing or unexpected reply, or
+sequence and TX epoch before and after the payload and retries a changed
+snapshot up to twice. An unsupported command, missing or unexpected reply, or
 repeatedly inconsistent snapshot exits nonzero without a JSON result.
 
 ### Optional local headset (operator hardware audio)

@@ -14,26 +14,39 @@ static bool read_page(controller_conn *conn, uint8_t page, uint32_t *word)
     return true;
 }
 
-/* Do not hold the connector across calls. Another process can still unkey.
- * A new poll or a PTT edge changes seq, so retry the entire read. */
+static bool read_revision(controller_conn *conn, uint32_t *seq, uint64_t *epoch)
+{
+    uint32_t lo, hi;
+    if (!read_page(conn, TM_SEQ, seq) ||
+        !read_page(conn, TM_EPOCH_LO, &lo) ||
+        !read_page(conn, TM_EPOCH_HI, &hi))
+        return false;
+    *epoch = ((uint64_t)hi << 32) | lo;
+    return true;
+}
+
+/* Leave the connector free for PTT-off between pages. The SHM segment
+ * survives a daemon restart, so a new TX can have the same sequence but
+ * a different monotonic epoch. Check both around the entire payload. */
 static bool read_meter(controller_conn *conn, tx_meter_sample *s)
 {
     for (unsigned attempt = 0; attempt < 3; attempt++)
     {
-        uint32_t w[TM_PAGES], end;
-        for (unsigned i = 0; i < TM_PAGES; i++)
-            if (!read_page(conn, i, &w[i]))
-                return false;
-        if (!read_page(conn, TM_SEQ, &end))
+        tx_meter_sample sample;
+        uint32_t lo, hi, seq;
+        uint64_t epoch;
+        if (!read_revision(conn, &sample.seq, &sample.epoch) ||
+            !read_page(conn, TM_FLAGS, &sample.flags) ||
+            !read_page(conn, TM_TIME_LO, &lo) ||
+            !read_page(conn, TM_TIME_HI, &hi) ||
+            !read_page(conn, TM_FWD, &sample.fwd_x10) ||
+            !read_page(conn, TM_SWR, &sample.swr_x10) ||
+            !read_revision(conn, &seq, &epoch))
             return false;
-        if (w[TM_SEQ] != end)
+        if (sample.seq != seq || sample.epoch != epoch)
             continue;
-        *s = (tx_meter_sample){
-            .seq = end, .flags = w[TM_FLAGS],
-            .epoch = ((uint64_t)w[TM_EPOCH_HI] << 32) | w[TM_EPOCH_LO],
-            .started_us = ((uint64_t)w[TM_TIME_HI] << 32) | w[TM_TIME_LO],
-            .fwd_x10 = w[TM_FWD], .swr_x10 = w[TM_SWR]
-        };
+        sample.started_us = ((uint64_t)hi << 32) | lo;
+        *s = sample;
         return true;
     }
     return false;

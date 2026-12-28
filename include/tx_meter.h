@@ -19,7 +19,7 @@ typedef struct {
 } tx_meter_sample;
 
 /* Each existing controller reply has room for one uint32_t. The client
- * brackets the other words with SEQ. Each page has a distinct ACK. */
+ * checks SEQ and the epoch around the payload. Each page has its own ACK. */
 enum tx_meter_page {
     TM_SEQ, TM_FLAGS, TM_EPOCH_LO, TM_EPOCH_HI, TM_TIME_LO, TM_TIME_HI,
     TM_FWD, TM_SWR, TM_PAGES
