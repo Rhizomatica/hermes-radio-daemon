@@ -1262,6 +1262,11 @@ Enable with `enable_audio_bridge = 1` in `core.ini`. Common knobs:
 - `audio_period_size` (default 480) — ALSA period frames; ≥ 256 keeps the
   spectrum waterfall fed.
 
+On the sBitx, the in-process modem and RTP modem path (`modem_audio`)
+supply silence during prebuffering, underruns and PTT release. This keeps
+the DSP on modem input until the backend finishes unkeying. A separate
+rig-control PTT command alone does not select this audio path.
+
 With SHM control enabled, run `radio_client -c get_tx_audio_queued` to read
 the number of mono PCM samples in `tx_audio_ring` without consuming them.
 For example, 480 samples at 48 kHz represent 10 ms. An unsupported query or

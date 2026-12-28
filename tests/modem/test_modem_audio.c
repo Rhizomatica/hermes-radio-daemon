@@ -154,6 +154,36 @@ static void test_immediate_unkey(void)
     TEST_ASSERT_TRUE_MESSAGE(modem_audio_tx_begin(4242), "another modem refused after the unkey");
 }
 
+/* The embedded backend drains the DSP and codec before it drops PTT.
+ * Pull a block during that callback, including on a cancelled claim. */
+static void check_silent_tail(radio *rig, ptt_source src, long id)
+{
+    (void) rig;
+    (void) id;
+    TEST_ASSERT_EQUAL(PTT_SRC_MODEM, src);
+    int16_t out[512];
+    memset(out, 0x55, sizeof out);
+    TEST_ASSERT_EQUAL_size_t(512, modem_audio_pop_tx(out, 512));
+    for (size_t i = 0; i < 512; ++i)
+        TEST_ASSERT_EQUAL_INT16(0, out[i]);
+}
+
+static void test_sbitx_no_mic_fallback_during_release(void)
+{
+    r.backend_kind = RADIO_BACKEND_HFSIGNALS;
+    radio_backend_end_ptt_fake.custom_fake = check_silent_tail;
+    TEST_ASSERT_EQUAL_size_t(0, modem_audio_pop_tx(blk, 480));
+    TEST_ASSERT_TRUE(modem_audio_tx_begin(42));
+    TEST_ASSERT_EQUAL_size_t(480, modem_audio_pop_tx(blk, 480));
+    modem_audio_tx_unkey("finished");
+    TEST_ASSERT_EQUAL_size_t(0, modem_audio_pop_tx(blk, 480));
+    radio_backend_claim_ptt_fake.custom_fake = cancel_before_claim_returns;
+    TEST_ASSERT_FALSE(modem_audio_tx_begin(42));
+    TEST_ASSERT_EQUAL_INT(2, radio_backend_end_ptt_fake.call_count);
+    TEST_ASSERT_EQUAL_size_t(0, modem_audio_pop_tx(blk, 480));
+    r.backend_kind = RADIO_BACKEND_HAMLIB;
+}
+
 /* Shutdown never leaves a modem keyed, and nothing keys after it. */
 static void test_shutdown_unkeys(void)
 {
@@ -346,5 +376,6 @@ int main(void)
     RUN_TEST(test_tx_played_counts_what_left);
     RUN_TEST(test_tx_stalled_when_nothing_leaves);
     RUN_TEST(test_no_keying_while_ale_owns_the_radio);
+    RUN_TEST(test_sbitx_no_mic_fallback_during_release);
     return UNITY_END();
 }

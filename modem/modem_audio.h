@@ -108,8 +108,8 @@ void modem_audio_rade_queued(unsigned request);
 /* ── TX consumers ── */
 
 /* sBitx TX: fill out[0..n) with the modem's TX audio at 48 kHz (silence
- * while prebuffering or on underrun).  Returns n while a modem holds PTT,
- * 0 otherwise (the caller then uses its normal TX source). */
+ * while prebuffering, on underrun and during release). Returns n through
+ * the backend PTT transition, then 0 to resume the normal TX source. */
 size_t modem_audio_pop_tx(int16_t *out, size_t n);
 
 /* True while a modem holds PTT. Other TX sources (the Hamlib loopback

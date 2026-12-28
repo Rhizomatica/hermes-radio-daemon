@@ -1376,7 +1376,10 @@ void *control_thread(void *device_ptr)
         /* modem_audio holds PTT: its audio is what goes out, in the
          * loopback's stereo S32 layout. On a data profile a modem's; on a
          * voice profile speech sent over RTP, in the microphone's place. */
-        const bool modem_keyed = modem_audio_running() &&
+        /* Choose the direction before the source. If PTT rises in the
+         * middle of an RX block, never send its preselected mic input. */
+        const bool transmitting = radio_h_snd->txrx_state == IN_TX;
+        const bool modem_keyed = transmitting &&
                                  modem_audio_pop_tx(modem_tx, modem_n) == modem_n;
         if (modem_keyed)
         {
@@ -1411,7 +1414,7 @@ void *control_thread(void *device_ptr)
                 async_loop_idle(mic_inject);
         }
 
-        if (radio_h_snd->txrx_state == IN_RX)
+        if (!transmitting || radio_h_snd->txrx_state == IN_RX)
         {
             /* The TX channel is silent in RX. Nothing writes output_tx
              * here, so it went on repeating the last TX block, which then
@@ -1443,13 +1446,12 @@ void *control_thread(void *device_ptr)
                                                        bridge_tx_buf, block_size);
                 if (got > 0)
                 {
-                    static uint8_t tx_bridge_buf_raw[4096];
-                    int32_t *tx_samples = (int32_t *) tx_bridge_buf_raw;
+                    static int32_t tx_samples[1024];
                     for (size_t k = 0; k < got; k++)
-                        tx_samples[k] = (int32_t) bridge_tx_buf[k] << 16;
+                        tx_samples[k] = (int32_t) bridge_tx_buf[k] * 65536;
                     if (got < block_size)
                         memset(tx_samples + got, 0, (block_size - got) * sizeof(int32_t));
-                    signal_to_tx = tx_bridge_buf_raw;
+                    signal_to_tx = (uint8_t *) tx_samples;
                 }
             }
 
