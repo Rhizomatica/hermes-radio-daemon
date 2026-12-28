@@ -996,6 +996,7 @@ typedef struct {
 void tx_meter_state(radio *r, bool tx, bool known);
 void tx_meter_swr_failed(radio *r);
 void tx_meter_unconfirmed(radio *r);
+tx_meter_sample tx_meter_read(radio *r);
 tx_meter_sample tx_meter_begin(radio *r);
 void tx_meter_publish(radio *r, tx_meter_sample s);
 void tx_meter_reply(radio *r, uint8_t page, uint8_t *reply);

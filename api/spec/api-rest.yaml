@@ -4027,6 +4027,38 @@ components:
           format: int64
           description: The message this job carries, when it is one.
 
+    TXMeter:
+      type: object
+      description: |
+        One published TX poll, as in radio_client -c get_tx_meter. Require valid for
+        a pair. A fresh attempt can have failed. Individual invalid readings are null.
+        Age is measured at the server, so allow for transport delay and expire the
+        display locally if updates stop. Discard history after disconnect or re-key.
+      required: [tx, tx_valid, tx_epoch, seq, age_ms, fresh, valid, fwd_valid, swr_valid, fwd_unit, swr_unit, fwd_w, swr]
+      properties:
+        tx: {type: boolean, description: Last observed TX state.}
+        tx_valid: {type: boolean, description: Whether the TX state is confirmed.}
+        tx_epoch:
+          type: integer
+          minimum: 0
+          description: Monotonic microseconds identifying this TX period. Zero before first TX. Retained in RX.
+        seq:
+          type: integer
+          minimum: 0
+          maximum: 4294967295
+          description: Daemon revision. Advances on transitions and TX polls including failures. Stable in idle RX. Wraps at 2³².
+        age_ms:
+          type: [integer, "null"]
+          minimum: 0
+          description: Elapsed monotonic milliseconds since poll start. Null without a timed sample.
+        fresh: {type: boolean, description: The poll started less than 300 ms ago.}
+        valid: {type: boolean, description: Both values are valid from the same fresh poll during confirmed TX.}
+        fwd_valid: {type: boolean}
+        swr_valid: {type: boolean}
+        fwd_unit: {type: string, const: W}
+        swr_unit: {type: string, const: ratio}
+        fwd_w: {type: [number, "null"], minimum: 0}
+        swr: {type: [number, "null"], minimum: 1}
     RadioState:
       type: object
       required: [active_profile, tx, frequency_hz, mode, backend]
@@ -4042,9 +4074,12 @@ components:
           description: |
             Percent of the transmitter's power: on an sBitx, of the PA's peak power on the
             band (startTxCalibration), so 50 sends half of it; on Hamlib, the rig's RF power.
-        swr: {type: [number, "null"]}
-        fwd_w: {type: [number, "null"]}
-        ref_w: {type: [number, "null"]}
+        tx_meter: {$ref: "#/components/schemas/TXMeter"}
+        swr: {type: [number, "null"], description: Same as tx_meter.swr.}
+        fwd_w: {type: [number, "null"], description: Same as tx_meter.fwd_w.}
+        ref_w:
+          type: [number, "null"]
+          description: Reflected watts for a valid pair only. Measured on sBitx and estimated from SWR on Hamlib.
         s_meter_db:
           type: [number, "null"]
           description: dB relative to S9; null when the rig gives no reading.

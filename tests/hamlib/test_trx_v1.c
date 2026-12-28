@@ -570,6 +570,17 @@ static void test_backend_ptt_and_meters(void)
     TEST_ASSERT_EQUAL_UINT32(1000, radio_backend_get_fwd_power(&r));   /* full scale */
     TEST_ASSERT_EQUAL_UINT32(20, radio_backend_get_swr(&r));           /* 1364 / 682 */
 
+    tx_meter_sample m = tx_meter_read(&r);
+    TEST_ASSERT_TRUE(m.flags & TX_METER_SWR_OK);
+    TEST_ASSERT_EQUAL_UINT32(20, m.swr_x10);
+    TEST_ASSERT_FALSE(m.flags & TX_METER_WATTS_OK);
+    FW(fw.fwd = 0; fw.ref = 0);
+    radio_backend_get_swr(&r);
+    TEST_ASSERT_FALSE(tx_meter_read(&r).flags & TX_METER_SWR_OK);
+    FW(fw.fwd = 300; fw.ref = 300);
+    radio_backend_get_swr(&r);
+    TEST_ASSERT_FALSE(tx_meter_read(&r).flags & TX_METER_SWR_OK);
+
     radio_backend_set_txrx_state(&r, IN_RX);
     TEST_ASSERT_FALSE(FWV(in_tx));
     TEST_ASSERT_EQUAL(IN_RX, r.txrx_state);

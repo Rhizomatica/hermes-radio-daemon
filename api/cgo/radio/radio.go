@@ -64,6 +64,17 @@ type Control struct {
 	Min, Max, Step float64 // Max <= Min: the rig gives no range
 }
 
+// TXMeter describes one published poll. The C reader applies the same
+// monotonic clock and validity rules as radio_client.
+type TXMeter struct {
+	TXValid                          bool
+	Epoch                            uint64
+	Seq                              uint32
+	AgeMs                            uint64
+	Timed, Fresh, FwdValid, SWRValid bool
+	FwdW, RefW, SWR                  float64
+}
+
 // State is the radio's live state.
 type State struct {
 	ActiveProfile  int
@@ -71,8 +82,7 @@ type State struct {
 	FrequencyHz    uint32
 	Mode           string // LSB, USB, CW, FM, AM, DRM, FT8, RTTY, DSTAR
 	Power          int    // percent
-	FwdW, RefW     float64
-	SWR            float64
+	Meter          TXMeter
 	SMeterValid    bool
 	SMeterDB       float64 // dB relative to S9
 	Protection     bool

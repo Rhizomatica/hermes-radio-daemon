@@ -253,6 +253,12 @@ static void test_meter_bridge_and_age(void)
     const uint8_t *bytes = (const uint8_t *)pair;
     TEST_ASSERT_TRUE(sbitx_meter_finish(&r, tx_meter_begin(&r), bytes, 4));
     TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    tx_meter_sample api = tx_meter_read(&r);
+    TEST_ASSERT_EQUAL_UINT32(s.seq, api.seq);
+    TEST_ASSERT_EQUAL_UINT64(s.epoch, api.epoch);
+    TEST_ASSERT_EQUAL_UINT32(s.fwd_x10, api.fwd_x10);
+    TEST_ASSERT_EQUAL_UINT32(s.swr_x10, api.swr_x10);
+    TEST_ASSERT_EQUAL_UINT32(4, api.ref_x10);
     uint64_t t = s.started_us;
     expect_meter(&s, t + 299999, "\"age_ms\":299,\"fresh\":true,\"valid\":true");
     expect_meter(&s, t, "\"fwd_unit\":\"W\",\"swr_unit\":\"ratio\",\"fwd_w\":10.0,\"swr\":1.5");

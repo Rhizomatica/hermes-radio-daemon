@@ -78,11 +78,17 @@ void tx_meter_publish(radio *r, tx_meter_sample s)
     pthread_mutex_unlock(&meter_lock);
 }
 
-void tx_meter_reply(radio *r, uint8_t page, uint8_t *reply)
+tx_meter_sample tx_meter_read(radio *r)
 {
     pthread_mutex_lock(&meter_lock);
     tx_meter_sample s = r->tx_meter;
     pthread_mutex_unlock(&meter_lock);
+    return s;
+}
+
+void tx_meter_reply(radio *r, uint8_t page, uint8_t *reply)
+{
+    tx_meter_sample s = tx_meter_read(r);
     const uint32_t words[TM_PAGES] = {
         [TM_SEQ] = s.seq, [TM_FLAGS] = s.flags,
         [TM_EPOCH_LO] = (uint32_t)s.epoch, [TM_EPOCH_HI] = s.epoch >> 32,

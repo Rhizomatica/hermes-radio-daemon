@@ -36,8 +36,14 @@ func (binding) State() State {
 	C.radiod_api_state_get(&s)
 	return State{
 		ActiveProfile: int(s.active_profile), TX: bool(s.tx), FrequencyHz: uint32(s.frequency_hz),
-		Mode: cstr(s.mode[:]), Power: int(s.power), FwdW: float64(s.fwd_x10) / 10, RefW: float64(s.ref_x10) / 10,
-		SWR: float64(s.swr_x10) / 10, SMeterValid: bool(s.s_meter_valid), SMeterDB: float64(s.s_meter_db),
+		Mode: cstr(s.mode[:]), Power: int(s.power),
+		Meter: TXMeter{
+			TXValid: bool(s.tx_valid), Epoch: uint64(s.tx_epoch), Seq: uint32(s.meter_seq),
+			AgeMs: uint64(s.meter_age_ms), Timed: bool(s.meter_timed), Fresh: bool(s.meter_fresh),
+			FwdValid: bool(s.fwd_valid), SWRValid: bool(s.swr_valid),
+			FwdW: float64(s.fwd_x10) / 10, RefW: float64(s.ref_x10) / 10, SWR: float64(s.swr_x10) / 10,
+		},
+		SMeterValid: bool(s.s_meter_valid), SMeterDB: float64(s.s_meter_db),
 		Protection: bool(s.protection), TxTimedOut: bool(s.tx_timed_out), DigitalVoice: bool(s.digital_voice),
 		NoiseReduction: bool(s.noise_reduction), Backend: cstr(s.backend[:]),
 		ClockOffsetValid: bool(s.clock_offset_valid), ClockOffsetMs: int(s.clock_offset_ms),

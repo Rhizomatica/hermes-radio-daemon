@@ -568,8 +568,18 @@ static bool trxv1_update_measurements(radio *radio_h)
     uint16_t fwd = 0, ref = 0;
 
     RIG_LOCK();
+    tx_meter_sample sample = tx_meter_begin(radio_h);
     bool ok = trxv1_get_fwd(radio_h->trxv1, &fwd) == TRXV1_OK &&
               trxv1_get_ref(radio_h->trxv1, &ref) == TRXV1_OK;
+    /* The detectors give a ratio, never calibrated watts. Do not expose
+     * the idle fallback or the firmware's over-range sentinel as SWR. */
+    if (ok && fwd > ref)
+    {
+        sample.swr_x10 = trxv1_swr_x10(fwd, ref);
+        if (sample.swr_x10 < TRXV1_SWR_MAX_X10)
+            sample.flags |= TX_METER_SWR_OK;
+    }
+    tx_meter_publish(radio_h, sample);
     RIG_UNLOCK();
     if (!ok)
         return false;
@@ -636,8 +646,10 @@ static bool hamlib_update_measurements(radio *radio_h)
             sample.flags |= TX_METER_SWR_OK;
         updated = true;
     }
-    /* Normalized PO and derived reflected power are legacy display data.
-     * Only successful readings from this poll enter the new snapshot. */
+    /* Reflected power is a display estimate derived under the same rig
+     * lock. Never report a normalized PO reading as watts. */
+    if ((sample.flags & TX_METER_WATTS_OK) && (sample.flags & TX_METER_SWR_OK))
+        sample.ref_x10 = radio_h->ref_power;
     tx_meter_publish(radio_h, sample);
 
     RIG_UNLOCK();

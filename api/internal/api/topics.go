@@ -52,6 +52,7 @@ type StreamFunc func(after uint64) (items []any, next uint64, err error)
 type BinaryFunc func(conn int64, on bool) error
 
 type topic struct {
+	whole  []string // top-level objects sent intact on change
 	role   spec.Role
 	state  ConnStateFunc
 	each   bool       // per connection: read for each subscriber
@@ -72,8 +73,10 @@ const publishPeriod = 100 * time.Millisecond // 10 events a second at most
 
 // Topic registers a hermes.v1 topic, readable by role and above. It panics
 // if api-ws.yaml has no such topic, or on a second registration.
-func (rt *Router) Topic(name string, role spec.Role, state StateFunc) {
-	rt.topic(name, topic{role: role, state: func(*Conn) (any, error) { return state() }})
+// Fields listed in whole are indivisible observations. Send their entire
+// object on change, so a client cannot mix values from different samples.
+func (rt *Router) Topic(name string, role spec.Role, state StateFunc, whole ...string) {
+	rt.topic(name, topic{role: role, whole: whole, state: func(*Conn) (any, error) { return state() }})
 }
 
 // topic registers t as name. It panics if api-ws.yaml has no such topic,
@@ -438,7 +441,7 @@ func (rt *Router) publishOnce(now time.Time) {
 			}
 			c.mu.Lock()
 			if s, ok := c.subs[name]; ok {
-				if diff := changed(s.last, m); len(diff) > 0 {
+				if diff := changed(s.last, m, t.whole...); len(diff) > 0 {
 					s.seq++
 					s.last = m
 					c.send(event{Type: "event", Topic: name, Seq: s.seq, TS: stamp(now), Data: diff})
@@ -502,7 +505,7 @@ func (rt *Router) publishStream(name string, t topic, conns []*Conn, now time.Ti
 // changed returns the fields of cur that differ from (or are not in) last.
 // A field that is a JSON object in both is compared inside, so an event
 // carries only the entries that changed ({"levels":{"AF":0.6}}).
-func changed(last, cur map[string]jsontext.Value) map[string]jsontext.Value {
+func changed(last, cur map[string]jsontext.Value, whole ...string) map[string]jsontext.Value {
 	diff := map[string]jsontext.Value{}
 	for k, v := range cur {
 		old, ok := last[k]
@@ -510,7 +513,7 @@ func changed(last, cur map[string]jsontext.Value) map[string]jsontext.Value {
 			continue
 		}
 		var o, n map[string]jsontext.Value
-		if ok && isObject(old) && isObject(v) && json.Unmarshal(old, &o) == nil && json.Unmarshal(v, &n) == nil {
+		if ok && !slices.Contains(whole, k) && isObject(old) && isObject(v) && json.Unmarshal(old, &o) == nil && json.Unmarshal(v, &n) == nil {
 			if d := changed(o, n); len(d) > 0 {
 				b, _ := json.Marshal(d, output)
 				diff[k] = b

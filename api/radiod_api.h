@@ -40,7 +40,10 @@
 
 typedef struct {
     uint32_t active_profile;
-    bool     tx;
+    bool     tx, tx_valid;
+    uint64_t tx_epoch, meter_age_ms;
+    uint32_t meter_seq;
+    bool     meter_timed, meter_fresh, fwd_valid, swr_valid;
     uint32_t frequency_hz;
     char     mode[8];             /* LSB, USB, CW, FM, AM, DRM, FT8, RTTY, DSTAR */
     int      power;               /* percent */
