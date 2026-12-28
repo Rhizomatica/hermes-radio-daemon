@@ -1297,11 +1297,11 @@ void *control_thread(void *device_ptr)
 {
     int sample_size = snd_pcm_format_width(format) / 8;
 
-    /* hfsignals: native ALSA capture is 96 kHz mono int16, daemon DSP rings
-     * are 96 kHz → the bridge is a pass-through (no resampler). It only adds
-     * the rx/tx tap (recording + spectrum) and the ring push/pop. */
-    audio_bridge bridge;
-    if (!audio_bridge_init(&bridge, hw_rate, hw_rate))
+    /* The DSP runs at the codec clock (96 kHz). The browser, recorder and
+     * FFT use the configured ring clock (normally 48 kHz). */
+    audio_bridge bridge = {0};
+    const bool bridge_ok = audio_bridge_init_for_radio(&bridge, hw_rate, radio_h_snd);
+    if (!bridge_ok)
         HLOGE(LOG_C, "audio_bridge_init failed; bridge disabled");
 
     // TODO: DSP with 512 sample window?
@@ -1376,7 +1376,10 @@ void *control_thread(void *device_ptr)
         /* modem_audio holds PTT: its audio is what goes out, in the
          * loopback's stereo S32 layout. On a data profile a modem's; on a
          * voice profile speech sent over RTP, in the microphone's place. */
-        const bool modem_keyed = modem_audio_running() &&
+        /* Choose the direction before the source. If PTT rises in the
+         * middle of an RX block, never send its preselected mic input. */
+        const bool transmitting = radio_h_snd->txrx_state == IN_TX;
+        const bool modem_keyed = transmitting &&
                                  modem_audio_pop_tx(modem_tx, modem_n) == modem_n;
         if (modem_keyed)
         {
@@ -1411,7 +1414,7 @@ void *control_thread(void *device_ptr)
                 async_loop_idle(mic_inject);
         }
 
-        if (radio_h_snd->txrx_state == IN_RX)
+        if (!transmitting || radio_h_snd->txrx_state == IN_RX)
         {
             /* The TX channel is silent in RX. Nothing writes output_tx
              * here, so it went on repeating the last TX block, which then
@@ -1420,7 +1423,9 @@ void *control_thread(void *device_ptr)
             dsp_process_rx(buffer_radio_to_dsp, output_speaker, output_loopback, output_tx, block_size);
             maybe_dump_rx_speaker(output_speaker, buffer_size, true);
 
-            if (radio_h_snd->enable_audio_bridge)
+            /* No microphone filter history may carry into the next key-up. */
+            audio_bridge_reset_tx(&bridge);
+            if (bridge_ok && radio_h_snd->enable_audio_bridge)
             {
                 static int16_t bridge_rx_buf[1024];
                 int32_t *spk = (int32_t *) output_speaker;
@@ -1433,7 +1438,7 @@ void *control_thread(void *device_ptr)
         }
         else
         {
-            if (radio_h_snd->enable_audio_bridge && !modem_keyed)
+            if (bridge_ok && radio_h_snd->enable_audio_bridge && !modem_keyed)
             {
                 static int16_t bridge_tx_buf[1024];
                 /* Pulls from tx_audio_ring + taps TX recording. */
@@ -1441,13 +1446,12 @@ void *control_thread(void *device_ptr)
                                                        bridge_tx_buf, block_size);
                 if (got > 0)
                 {
-                    static uint8_t tx_bridge_buf_raw[4096];
-                    int32_t *tx_samples = (int32_t *) tx_bridge_buf_raw;
+                    static int32_t tx_samples[1024];
                     for (size_t k = 0; k < got; k++)
-                        tx_samples[k] = (int32_t) bridge_tx_buf[k] << 16;
+                        tx_samples[k] = (int32_t) bridge_tx_buf[k] * 65536;
                     if (got < block_size)
                         memset(tx_samples + got, 0, (block_size - got) * sizeof(int32_t));
-                    signal_to_tx = tx_bridge_buf_raw;
+                    signal_to_tx = (uint8_t *) tx_samples;
                 }
             }
 

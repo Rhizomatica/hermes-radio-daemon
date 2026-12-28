@@ -30,7 +30,7 @@ static void feed(int16_t value, size_t ms)
 {
     size_t n = rig.audio_sample_rate * ms / 1000;
     for (size_t i = 0; i < n; ++i)
-        ring_push(queue, &value, 1);
+        media_ring_push(queue, &value, 1, NULL);
 }
 
 static void rekey(void)
@@ -133,9 +133,33 @@ static void test_release_during_reserve_and_rapid_rekey(void)
     playback(false, false, 48000, 24000, 1);
 }
 
+static void test_embedded_media_lifetime(void)
+{
+    memset(&rig, 0, sizeof rig);
+    rig.backend_kind = RADIO_BACKEND_HFSIGNALS;
+    rig.enable_audio_bridge = true;
+    rig.audio_queue_samples = 1234;
+    for (int i = 0; i < 2; ++i) {
+        TEST_ASSERT_TRUE(radio_media_init(&rig));
+        TEST_ASSERT_TRUE(rig.media_rings_ready);
+        TEST_ASSERT_EQUAL(1234, rig.tx_audio_ring.capacity);
+        TEST_ASSERT_EQUAL(1234, rig.rx_audio_ring.capacity);
+        TEST_ASSERT_EQUAL(0, rig.tx_audio_ring.count);
+        queue = &rig.tx_audio_ring;
+        int16_t sample = 42;
+        media_ring_push(queue, &sample, 1, NULL);
+        TEST_ASSERT_EQUAL(1, queue->count);
+        radio_media_shutdown(&rig, NULL, NULL);
+        TEST_ASSERT_FALSE(rig.media_rings_ready);
+        TEST_ASSERT_NULL(queue->samples);
+        TEST_ASSERT_NULL(rig.rx_audio_ring.samples);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_embedded_media_lifetime);
     RUN_TEST(test_rekey_and_rates);
     RUN_TEST(test_release_during_reserve_and_rapid_rekey);
     return UNITY_END();

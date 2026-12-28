@@ -18,13 +18,14 @@
 
 #include "unity.h"
 #include "audio_bridge.h"
+#include "radio_media.h"
 
 /* Stubs for the rings the bridge feeds: sink is the listening ring,
  * digi the decoders'. */
 static int16_t sink[200000], digi[200000];
 static size_t nsink;
 static int16_t src[200000];
-static size_t nsrc, src_pos;
+static size_t nsrc, src_pos, rx_tapped, tx_tapped;
 
 void sbitx_bridge_push_rx_split(radio *r, const int16_t *listen, const int16_t *d, size_t n)
 {
@@ -42,16 +43,16 @@ size_t sbitx_bridge_pop_tx(radio *r, int16_t *out, size_t n)
         out[k++] = src[src_pos++];
     return k;
 }
-void radio_media_tap_rx_audio(radio *r, const int16_t *s, size_t n) { (void) r; (void) s; (void) n; }
-void radio_media_tap_tx_audio(radio *r, const int16_t *s, size_t n) { (void) r; (void) s; (void) n; }
+void radio_media_tap_rx_audio(radio *r, const int16_t *s, size_t n) { (void) r; (void) s; rx_tapped += n; }
+void radio_media_tap_tx_audio(radio *r, const int16_t *s, size_t n) { (void) r; (void) s; tx_tapped += n; }
 
-/* SNR of a 1 kHz tone of known frequency (least-squares fit). */
-static double tone_snr(const int16_t *x, size_t n, double rate)
+/* SNR of a tone of known frequency (least-squares fit). */
+static double tone_snr(const int16_t *x, size_t n, double rate, double hz)
 {
     double cc = 0, ss = 0, cs = 0, xc = 0, xs = 0, xx = 0;
     for (size_t i = 0; i < n; i++)
     {
-        double c = cos(2 * M_PI * 1000.0 * i / rate), s = sin(2 * M_PI * 1000.0 * i / rate);
+        double c = cos(2 * M_PI * hz * i / rate), s = sin(2 * M_PI * hz * i / rate);
         cc += c * c; ss += s * s; cs += c * s; xc += x[i] * c; xs += x[i] * s; xx += (double) x[i] * x[i];
     }
     double det = cc * ss - cs * cs, a = (xc * ss - xs * cs) / det, b = (xs * cc - xc * cs) / det;
@@ -63,10 +64,47 @@ static radio r;
 
 void setUp(void)
 {
-    nsink = nsrc = src_pos = 0;
+    nsink = nsrc = src_pos = rx_tapped = tx_tapped = 0;
     memset(&r, 0, sizeof r);
 }
 void tearDown(void) {}
+
+/* A high speech-band tone through the sBitx 1024-sample DSP periods.
+ * Passing the 96 kHz speaker directly to a 48 kHz ring halves the pitch. */
+static void test_sbitx_bridge_clock(void)
+{
+    audio_bridge b;
+    int16_t block[1024];
+    static int16_t out[96 * 1024];
+    const double hz = 2700;
+    TEST_ASSERT_TRUE(audio_bridge_init_for_radio(&b, 96000, &r));
+    for (size_t n = 0; n < 96 * 1024; n += 1024) {
+        for (size_t i = 0; i < 1024; i++)
+            block[i] = (int16_t) lrint(16000 * sin(2 * M_PI * hz * (n + i) / 96000));
+        audio_bridge_push_rx_native(&b, &r, block, 1024);
+    }
+    TEST_ASSERT_INT_WITHIN(100, 96 * 512, nsink);
+    TEST_ASSERT_EQUAL_size_t(nsink, rx_tapped);
+    double rx = tone_snr(sink + 512, nsink - 1024, 48000, hz);
+    TEST_ASSERT_GREATER_THAN_DOUBLE(40.0, rx);
+
+    for (nsrc = 0; nsrc < 96 * 512; nsrc++)
+        src[nsrc] = (int16_t) lrint(16000 * sin(2 * M_PI * hz * nsrc / 48000));
+    size_t nout = 0;
+    for (int i = 0; i < 96; i++)
+        nout += audio_bridge_pop_tx_native(&b, &r, out + nout, 1024);
+    TEST_ASSERT_INT_WITHIN(200, 96 * 1024, nout);
+    TEST_ASSERT_EQUAL_size_t(nsrc, tx_tapped);
+    double tx = tone_snr(out + 1024, nout - 2048, 96000, hz);
+    printf("sBitx 2700 Hz: RX %.1f dB, TX %.1f dB\n", rx, tx);
+    TEST_ASSERT_GREATER_THAN_DOUBLE(40.0, tx);
+    audio_bridge_shutdown(&b);
+
+    r.audio_sample_rate = 24000;
+    TEST_ASSERT_TRUE(audio_bridge_init_for_radio(&b, 96000, &r));
+    TEST_ASSERT_EQUAL_UINT32(24000, b.dsp_rate);
+    audio_bridge_shutdown(&b);
+}
 
 /* Capture side: codec 48 kHz -> 8 kHz, 480-frame blocks, 2 s. */
 static void test_capture_48k_to_8k(void)
@@ -81,7 +119,7 @@ static void test_capture_48k_to_8k(void)
         audio_bridge_push_rx_native(&b, &r, blk, 480);
     }
     audio_bridge_shutdown(&b);
-    double snr = tone_snr(sink + 800, nsink - 1600, 8000.0);
+    double snr = tone_snr(sink + 800, nsink - 1600, 8000.0, 1000);
     printf("48k -> 8k: %zu samples out of 16000, tone SNR %.1f dB\n", nsink, snr);
     TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(16000 - 200, nsink, "samples lost");
     TEST_ASSERT_LESS_OR_EQUAL_size_t(16000, nsink);
@@ -100,7 +138,7 @@ static void test_playback_8k_to_48k(void)
     for (int i = 0; i < 2 * 48000 / 480; i++)
         nout += audio_bridge_pop_tx_native(&b, &r, out + nout, 480);
     audio_bridge_shutdown(&b);
-    double snr = tone_snr(out + 4800, nout - 9600, 48000.0);
+    double snr = tone_snr(out + 4800, nout - 9600, 48000.0, 1000);
     printf("8k -> 48k: %zu samples out of 96000, tone SNR %.1f dB\n", nout, snr);
     TEST_ASSERT_GREATER_THAN_size_t_MESSAGE(96000 - 1200, nout, "samples lost");
     TEST_ASSERT_LESS_OR_EQUAL_size_t(96000, nout);
@@ -212,11 +250,39 @@ static void test_no_noise_reduction_off_or_digital(void)
     TEST_ASSERT_EQUAL_INT16_ARRAY_MESSAGE(digi, sink, nsink, "a data profile is not denoised");
 }
 
+static void test_headset_cannot_refill_tx_in_receive(void)
+{
+    int16_t buf[1024], pcm[1024] = { 1 };
+    audio_ring_buffer *q = &r.tx_audio_ring;
+    r.backend_kind = RADIO_BACKEND_HFSIGNALS;
+    q->samples = buf;
+    q->capacity = 1024;
+    pthread_mutex_init(&q->mutex, NULL);
+    pthread_cond_init(&q->cond, NULL);
+    for (int rate = 48000; rate <= 96000; rate *= 2) {
+        audio_bridge b;
+        TEST_ASSERT_TRUE(audio_bridge_init(&b, rate, 48000));
+        r.txrx_state = IN_TX;
+        audio_bridge_push_tx_native(&b, &r, pcm, 1024);
+        TEST_ASSERT_TRUE(q->count > 0);
+        r.txrx_state = IN_RX;
+        media_clear_queue(q);
+        audio_bridge_push_tx_native(&b, &r, pcm, 1024);
+        TEST_ASSERT_EQUAL(0, q->count);
+        TEST_ASSERT_EQUAL(0, b.pend_up_len);
+        audio_bridge_shutdown(&b);
+    }
+    pthread_cond_destroy(&q->cond);
+    pthread_mutex_destroy(&q->mutex);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_noise_reduction_listening_only);
     RUN_TEST(test_no_noise_reduction_off_or_digital);
+    RUN_TEST(test_sbitx_bridge_clock);
+    RUN_TEST(test_headset_cannot_refill_tx_in_receive);
     RUN_TEST(test_capture_48k_to_8k);
     RUN_TEST(test_playback_8k_to_48k);
     return UNITY_END();

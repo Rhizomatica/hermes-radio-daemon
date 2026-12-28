@@ -6,8 +6,10 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"testing"
@@ -83,6 +85,47 @@ func TestFrequencyPersistsInUserINI(t *testing.T) {
 	}
 	if got, _ := strconv.Atoi(string(m[1])); got != 7123000 {
 		t.Errorf("user.ini profile0 freq = %d, want 7123000", got)
+	}
+}
+
+// With no ALSA pump, the TX recording captures exactly the PCM admitted
+// from the legacy websocket. Synchronize senders with replies on each socket.
+func TestWebsocketMicRequiresPTTOwner(t *testing.T) {
+	d := startDaemon(t, daemonOpts{})
+	owner, other := dialRadiod(t, d), dialRadiod(t, d)
+	tx := map[string]any{"stream": "tx"}
+	send := func(c *radiodClient, pcm []byte) {
+		t.Helper()
+		if err := c.ws.writeFrame(opBinary, append([]byte{1}, pcm...)); err != nil {
+			t.Fatal(err)
+		}
+		c.call("get_txrx_status", nil)
+	}
+	if r := owner.call("start_recording", tx); !r.OK {
+		t.Fatal(r)
+	}
+	send(owner, []byte{1, 2})
+	if r := owner.call("ptt_on", nil); !r.OK {
+		t.Fatal(r)
+	}
+	send(other, []byte{3, 4})
+	send(owner, []byte{5, 6, 7}) // incomplete last sample
+	want := bytes.Repeat([]byte{8, 9}, 2050)
+	send(owner, want)
+	if r := owner.call("ptt_off", nil); !r.OK {
+		t.Fatal(r)
+	}
+	send(owner, []byte{10, 11})
+	if r := owner.call("stop_recording", tx); !r.OK {
+		t.Fatal(r)
+	}
+	files, err := filepath.Glob(filepath.Join(d.Dir, "recordings", "tx-*.wav"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("TX recording %v, %v", files, err)
+	}
+	wav, err := os.ReadFile(files[0])
+	if err != nil || len(wav) < 44 || !bytes.Equal(wav[44:], want) {
+		t.Fatalf("expected only the owner's %d PCM bytes in TX WAV, got file length %d, %v", len(want), len(wav), err)
 	}
 }
 

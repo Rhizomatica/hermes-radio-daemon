@@ -238,6 +238,12 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
     radio_backend_configure(&radio_h, selection);
     radio_pipeline_refresh(&radio_h);
 
+    /* The embedded backend starts its DSP during init. Publish the shared
+     * rings and taps first, and keep them alive until the backend stops. */
+    if (!radio_media_init(&radio_h))
+        goto fail;
+    media_started = true;
+
     if (!radio_backend_init(&radio_h))
     {
         HLOGE(LOG_C, "cannot start the %s backend; exiting",
@@ -262,13 +268,12 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
     }
     tx_watchdog_started = true;
 
-    if (!radio_media_init(&radio_h, &capture_tid, &playback_tid))
+    if (!radio_media_start_threads(&radio_h, &capture_tid, &playback_tid))
     {
         HLOGE(LOG_C, "cannot start the media bridge; exiting");
         shutdown_ = true;
         goto fail;
     }
-    media_started = true;
 
     if (radio_h.enable_shm_audio)
         shm_audio_started = shm_audio_init(&radio_h);

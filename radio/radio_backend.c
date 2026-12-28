@@ -15,6 +15,7 @@
 #include "cfg_utils.h"
 #include "radio_controls.h"
 #include "radio_backend.h"
+#include "radio_media.h"
 #include "radio_daemon_core.h"
 #include "rig_server.h"
 #include "cat_server.h"
@@ -435,13 +436,29 @@ bool radio_backend_unkey_ptt(radio *radio_h, ptt_source src, long id)
     return unkeyed;
 }
 
+static bool holds_ptt_locked(radio *r, ptt_source src, long id)
+{
+    return src != PTT_SRC_NONE && ptt_owner_src == src && ptt_owner_id == id &&
+           r->txrx_state == IN_TX;
+}
+
 bool radio_backend_holds_ptt(radio *radio_h, ptt_source src, long id)
 {
     pthread_mutex_lock(&ptt_lock);
-    bool holds = src != PTT_SRC_NONE && ptt_owner_src == src && ptt_owner_id == id &&
-                 radio_h->txrx_state == IN_TX;
+    bool holds = holds_ptt_locked(radio_h, src, id);
     pthread_mutex_unlock(&ptt_lock);
     return holds;
+}
+
+/* Serialize admission and the write with unkey, including its queue flush.
+ * Recording and FFT work stay outside the PTT critical section. */
+bool radio_backend_queue_web_audio(radio *r, long conn, const int16_t *samples, size_t n)
+{
+    pthread_mutex_lock(&ptt_lock);
+    bool queued = holds_ptt_locked(r, PTT_SRC_WEBSOCKET, conn) &&
+                  media_ring_push(&r->tx_audio_ring, samples, n, r);
+    pthread_mutex_unlock(&ptt_lock);
+    return queued;
 }
 
 /* AM and DRM are broadcast modes: a transmission goes on until someone

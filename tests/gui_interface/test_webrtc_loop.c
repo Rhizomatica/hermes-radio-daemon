@@ -18,7 +18,7 @@
 
 #include "unity.h"
 #include "radio.h"
-#include "radio_backend.h"
+#include "radio_media.h"
 #include "radiod_api.h"
 #include "gui_interface/webrtc/radio_webrtc.h"
 #include "gui_interface/webrtc/webrtc_sdp.h"
@@ -30,17 +30,14 @@
 static atomic_bool holds_ptt;
 static atomic_long tx_samples;
 
-bool radio_backend_holds_ptt(radio *radio_h, ptt_source src, long id)
-{
-    (void) radio_h;
-    return src == PTT_SRC_WEBSOCKET && id == CONN && holds_ptt;
-}
-
-void radio_media_push_tx_audio(radio *radio_h, const int16_t *samples, size_t nsamples)
+bool radio_media_push_web_audio(radio *radio_h, long id, const int16_t *samples, size_t nsamples)
 {
     (void) radio_h;
     (void) samples;
+    if (id != CONN || !holds_ptt)
+        return false;
     tx_samples += (long) nsamples;
+    return true;
 }
 
 /* the browser */

@@ -150,7 +150,7 @@ tests/radio/test_cfg_ale: tests/radio/test_cfg_ale.c common/cfg_utils.c common/c
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
 tests/radio/test_ptt_owner: tests/radio/test_ptt_owner.c common/cfg_utils.c common/cfg_utils.h \
-                            radio/radio_backend.c radio/radio_backend.h radio/radio.h
+                            radio/radio_backend.c radio/radio_backend.h radio/radio_media.h radio/radio.h
 	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
@@ -256,7 +256,7 @@ tests/modem/test_modem_audio: tests/modem/test_modem_audio.c modem/modem_audio.c
 	$(CC) $(TEST_CFLAGS) $< modem/modem_audio.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
 
 # ── audioio/ ────────────────────────────────────────────────────
-tests/audioio/test_audio_bridge: tests/audioio/test_audio_bridge.c audioio/audio_bridge.c audioio/audio_bridge.h radio/radio.h \
+tests/audioio/test_audio_bridge: tests/audioio/test_audio_bridge.c audioio/audio_bridge.c audioio/audio_bridge.h radio/radio_media.h radio/radio.h \
                                  dsp/rx_denoise.c dsp/rx_denoise.h
 	$(CC) $(TEST_CFLAGS) -I/usr/include/csdr $< audioio/audio_bridge.c dsp/rx_denoise.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ \
 	    -lcsdr -lfftw3f -lspecbleach -lm

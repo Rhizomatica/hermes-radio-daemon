@@ -306,14 +306,14 @@ void modem_audio_push_rx(const int16_t *samples, size_t nsamples, uint32_t rate)
  * the keying state changes and feeding serialise on s_key_mutex, and
  * s_interp is only touched under it.  PTT itself is switched outside it. */
 static pthread_mutex_t s_key_mutex = PTHREAD_MUTEX_INITIALIZER;
-static bool            s_ptt_pending; /* backend claim or release in flight, under s_key_mutex */
+static _Atomic bool    s_ptt_pending; /* written under s_key_mutex, read by the sBitx DSP */
 static interpolator    s_interp;
 
 static pthread_mutex_t s_tx_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int16_t         s_tx_ring[TX_RING_SAMPLES];
 static size_t          s_tx_rd, s_tx_count;
 static bool            s_tx_playing;    /* prebuffer reached */
-static uint32_t        s_tx_underruns;
+static _Atomic uint32_t s_tx_underruns;
 static _Atomic bool    s_tx_keyed;
 static _Atomic bool    s_tx_ending;     /* end seen: the ring is draining */
 static _Atomic long    s_tx_id;         /* the keyer */
@@ -656,11 +656,14 @@ bool modem_audio_tx_active(void)
 
 size_t modem_audio_pop_tx(int16_t *out, size_t n)
 {
-    if (!s_started || !s_tx_keyed)
+    if (!s_started || (!s_tx_keyed && !s_ptt_pending))
         return 0;
 
+    /* Unkey stops the feed before the backend plays out the last DSP
+     * and codec blocks. Supply silence until it returns, including when
+     * an in-flight claim is cancelled. Returning zero selects the mic. */
     pthread_mutex_lock(&s_tx_mutex);
-    if (!s_tx_playing && s_tx_count < 48000 / 1000 * TX_PREBUFFER_MS)
+    if (!s_tx_keyed || (!s_tx_playing && s_tx_count < 48000 / 1000 * TX_PREBUFFER_MS))
     {
         pthread_mutex_unlock(&s_tx_mutex);
         memset(out, 0, n * sizeof(*out));

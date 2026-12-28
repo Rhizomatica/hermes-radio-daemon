@@ -122,6 +122,8 @@
 #define CMD_GET_DIGITAL_VOICE 0x3c
 #define CMD_SET_DIGITAL_VOICE 0x3d
 
+#define CMD_GET_TX_AUDIO_QUEUED 0x3e
+
 // ================================= //
 
 
@@ -203,5 +205,7 @@
 
 #define CMD_RESP_GET_DIGITAL_VOICE_ON 0x29
 #define CMD_RESP_GET_DIGITAL_VOICE_OFF 0x2a
+
+#define CMD_RESP_GET_TX_AUDIO_QUEUED 0x31
 
 #endif // HAVE_CMDS_H__

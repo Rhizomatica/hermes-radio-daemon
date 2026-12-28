@@ -184,6 +184,44 @@ static void init_test_radio(radio *r, radio_backend_kind backend_kind, bool dv)
 
 static void destroy_test_radio(radio *r) { pthread_mutex_destroy(&r->message_mutex); }
 
+static void test_shm_tx_queue_snapshot(void)
+{
+    radio r;
+    uint8_t cmd[5] = {0, 0, 0, 0, CMD_GET_TX_AUDIO_QUEUED}, response[5];
+    uint32_t queued;
+    init_test_radio(&r, RADIO_BACKEND_HFSIGNALS, false);
+    radio_h_shm = &r;
+    process_radio_command(cmd, response);
+    TEST_ASSERT_EQUAL(CMD_RESP_WRONG_COMMAND, response[0]);
+
+    audio_ring_buffer *q = &r.tx_audio_ring;
+    int16_t pcm[1024] = {0};
+    q->samples = pcm;
+    q->capacity = 1024;
+    pthread_mutex_init(&q->mutex, NULL);
+    r.media_rings_ready = true;
+    q->read_pos = 900;
+    q->write_pos = 389;
+    q->count = 513;
+    process_radio_command(cmd, response);
+    TEST_ASSERT_EQUAL(CMD_RESP_GET_TX_AUDIO_QUEUED, response[0]);
+    memcpy(&queued, response + 1, sizeof queued);
+    TEST_ASSERT_EQUAL(513, queued);
+    TEST_ASSERT_EQUAL(513, q->count);
+    TEST_ASSERT_EQUAL(900, q->read_pos);
+    TEST_ASSERT_EQUAL(389, q->write_pos);
+    q->count = 0;
+    q->read_pos = q->write_pos;
+    process_radio_command(cmd, response);
+    TEST_ASSERT_EQUAL(CMD_RESP_GET_TX_AUDIO_QUEUED, response[0]);
+    memcpy(&queued, response + 1, sizeof queued);
+    TEST_ASSERT_EQUAL(0, queued);
+    r.media_rings_ready = false;
+    pthread_mutex_destroy(&q->mutex);
+    radio_h_shm = NULL;
+    destroy_test_radio(&r);
+}
+
 static void test_shm_profile_and_message_semantics(void)
 {
     radio radio_h;
@@ -574,6 +612,7 @@ void tearDown(void) {}
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_shm_tx_queue_snapshot);
     RUN_TEST(test_shm_profile_and_message_semantics);
     RUN_TEST(test_shm_ptt_off_always_unkeys);
     RUN_TEST(test_shm_keyer_death_releases_ptt);

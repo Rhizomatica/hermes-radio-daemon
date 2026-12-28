@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <pthread.h>
+#include <string.h>
 
 #include "radio.h"
 
@@ -33,6 +34,42 @@ static inline void media_pick_channel(int16_t *buf, size_t frames, unsigned ch)
 {
     for (size_t i = 0; i < frames; i++)
         buf[i] = buf[MEDIA_STEREO * i + ch];
+}
+
+/* The microphone must still be keyed under the same queue lock used to
+ * flush it on release. Modem transports may prebuffer before keying. */
+static inline bool media_ring_push(audio_ring_buffer *q, const int16_t *samples,
+                                   size_t n, const radio *require_tx)
+{
+    if (!q->samples || !q->capacity || !samples || !n)
+        return false;
+
+    /* Keep the newest samples on overflow. Bound work under the PTT lock. */
+    if (n > q->capacity) {
+        samples += n - q->capacity;
+        n = q->capacity;
+    }
+    pthread_mutex_lock(&q->mutex);
+    if (require_tx && require_tx->txrx_state != IN_TX) {
+        pthread_mutex_unlock(&q->mutex);
+        return false;
+    }
+    size_t first = q->capacity - q->write_pos;
+    if (first > n)
+        first = n;
+    memcpy(q->samples + q->write_pos, samples, first * sizeof(*samples));
+    if (n > first)
+        memcpy(q->samples, samples + first, (n - first) * sizeof(*samples));
+    q->write_pos = (q->write_pos + n) % q->capacity;
+    if (n >= q->capacity - q->count) {
+        q->count = q->capacity;
+        q->read_pos = q->write_pos;
+    } else {
+        q->count += n;
+    }
+    pthread_cond_signal(&q->cond);
+    pthread_mutex_unlock(&q->mutex);
+    return true;
 }
 
 /* The CAT poll and PTT commands both publish rig state. Serialize the
@@ -62,7 +99,7 @@ static inline void media_set_hamlib_ptt(radio *r, bool state)
             media_clear_queue(&r->tx_radae_ring);
             media_clear_queue(&r->tx_dstar_ring);
             radio_profile *p = &r->profiles[r->profile_active_idx];
-            if (p->digital_voice || p->mode == MODE_DSTAR)
+            if (r->audio_half_duplex || p->digital_voice || p->mode == MODE_DSTAR)
                 media_clear_queue(&r->tx_audio_ring);
         }
     }
@@ -137,9 +174,11 @@ static inline void media_tx_gaps_add(media_tx_gaps *g, size_t got, size_t frames
         g->pending++;
 }
 
-bool radio_media_init(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);
+bool radio_media_init(radio *radio_h);
+bool radio_media_start_threads(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);
 void radio_media_shutdown(radio *radio_h, pthread_t *capture_tid, pthread_t *playback_tid);
 
+bool radio_media_push_web_audio(radio *radio_h, long conn, const int16_t *samples, size_t nsamples);
 void radio_media_push_tx_audio(radio *radio_h, const int16_t *samples, size_t nsamples);
 size_t radio_media_pop_rx_audio(radio *radio_h, int16_t *samples, size_t max_samples);
 
