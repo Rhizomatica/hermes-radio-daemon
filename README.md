@@ -517,7 +517,7 @@ bpf_high = 3000
 agc = SLOW
 compressor = ON
 tx_preemphasis = ON
-noise_reduction = ON
+noise_reduction = OFF
 digital_voice = 0
 enable_knob_volume = 1
 enable_knob_frequency = 1
@@ -647,7 +647,7 @@ enable_ptt = 1
 | `fm_squelch` | dB, 1-30 | FM voice squelch: opens at this signal-to-noise ratio in the RX filter; unset or 0: none. Voice profiles only (sBitx) |
 | `fm_ctcss_tx` | Hz, 67.0-254.1 | FM CTCSS tone sent with the voice (a repeater's access tone); unset or 0: none. Voice profiles only (sBitx) |
 | `fm_ctcss_rx` | Hz, 67.0-254.1 | FM tone squelch: the speaker opens only on this CTCSS tone; unset or 0: none. Voice profiles only (sBitx) |
-| `noise_reduction` | `OFF`, `ON` | libspecbleach adaptive spectral denoiser on the received audio, on every backend: what the browser, the websocket stream and the speaker play, on a voice profile (`operating_mode = 0`) in USB, LSB, AM, FM and CW (the modem's profile is never denoised, and the digital-mode decoders get the audio as it is); `core.ini`'s `rx_noise_reduction_db` and `rx_noise_reduction_strength` set how much |
+| `noise_reduction` | `OFF`, `ON` | Off by default. Optional libspecbleach adaptive spectral denoiser on the received audio, on every backend: what the browser, the websocket stream and the speaker play, on a voice profile (`operating_mode = 0`) in USB, LSB, AM, FM and CW (the modem's profile is never denoised, and the digital-mode decoders get the audio as it is); `core.ini`'s `rx_noise_reduction_db` and `rx_noise_reduction_strength` set how much |
 | `digital_voice` | `0`, `1` | Digital voice, in the codec `main:digital_voice_codec` selects |
 | `dv_restore_mode` | a `mode` | Mode D-STAR digital voice returns to when switched off (kept by the daemon) |
 | `power_level_percentage` | 0–100 | TX power, as a share of the transmitter's: on the sBitx of the PA's peak power on the band (see [sBitx TX power](#sbitx-tx-power)) |
