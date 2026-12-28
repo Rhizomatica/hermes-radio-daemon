@@ -90,6 +90,43 @@ open errors. If an older daemon reports Listen without starting audio, set
 
 ## 3. The ALE page
 
+### Try the demo
+
+Open [ale-demo.html](../gui_interface/web/ale-demo.html) in a browser or use
+**ALE demo** on the station home page. The simulator starts offline and
+generates all of its own events. The illustration shows the two endpoints.
+It does not measure terrain or propagation.
+
+1. Keep **B0AB** as the destination. Switch from **Fast** to **Deep**.
+   At 10.145 MHz the peer heard us at +2 dB. That clears the Deep threshold,
+   so this channel moves ahead of the unmeasured one.
+   Choose **Noise & use**. The strong 5.357 MHz channel has a −58 dBFS
+   floor, well above the other three. This is why it is tried late.
+2. Select **Simulate no answer on the first channel**, choose **RADEv2 voice**
+   and press **Call B0AB**. Watch the attempt counter, setup SNR and voice
+   status. End the link and check the new channel order.
+3. Try **Simulate incoming call** to answer or decline. Use **2G** to try
+   a voice call or **Mercury data** for a data handoff. The simulator models
+   control and readiness only. It sends no audio or application data.
+4. Choose **4G WALE** and set **Waveform** to **Auto**. Select 14.109 MHz
+   under **Channel order** and press **Test link**. Check **Activity** for
+   both SNRs. The channel now has enough information for Fast. Select
+   **All 4 channels** to simulate a sweep, or **Cancel call** to stop it.
+
+### Connect to a station
+
+Open the station's copy over HTTPS, choose **Connect station**, and sign in
+or reuse the station session. The page clears simulated data. It subscribes to
+`ale.state` and `ale.events` and uses `ale.rank` to preview a destination.
+Hover over an SNR or an unanswered result for its timestamp. **Refresh**
+updates the preview. The scanner can move before the call starts.
+
+Live operation follows your role. Confirm each station action carefully.
+Listen and Scan can answer automatically when the station is configured to
+do so. Disconnecting closes the display only. End any call separately.
+
+### Standard controls
+
 Open `https://<station>:8080/ale.html` and log in. The top line shows the mode, the state, whether the radio is
 transmitting, and who may use the radio.
 
@@ -100,7 +137,7 @@ transmitting, and who may use the radio.
 | **Scan** | The same, going round the channel list. |
 | **Sound** | Transmits the station's address once, so that others can see they hear it. |
 | **Sound TWAS** | The same, saying that the station is not taking calls. |
-| **Terminate link** | Ends the link, on both stations. |
+| **Terminate link** | Release voice PTT first. If the radio is still keyed the command returns busy. Retry after releasing PTT so the peer hears the termination. |
 
 Choosing a mode here lasts until radiod restarts; `start` in `core.ini` is the mode it starts in.
 
@@ -117,9 +154,19 @@ every retune** to see only calls, links and messages.
 5. Add a short message if you like. It appears on the other station's screen.
 6. Press **Call**.
 
+Both stations need RADEv2 selected as the digital voice codec for a RADE
+call. A station configured for D-Star declines RADE requests without
+transmitting, even with auto-answer enabled. This also applies when RADE
+is the default voice handoff. Explicit SSB, data and LQA remain available.
+
+When Mercury leaves an ARQ session, ALE releases the link after the
+settling period. This also applies to failed connections. Start a new ALE
+call before a UUCP redial.
+
 On a 4G call, the radio checks that the channel is free (`LBT`), sends the call (`CALLING`) and waits
-for a reply (`WAITING`). You can cancel with **Terminate link** during `LBT` or `WAITING`.
-The button is disabled while the radio sends the call.
+for a reply (`WAITING`). **Terminate link** cancels the entire outgoing call, including any
+channels left to try. During the initial probe the radio stops immediately. If the other
+station may have heard the request, the radio sends a termination before it resumes scanning.
 
 Wait for **LINKED**. In our bench tests with three channels to scan, this took 6 to 9 seconds in 4G
 and 16 to 19 seconds in 2G. When you are done, press **Terminate link**.
@@ -164,6 +211,11 @@ be in the address table. The generation you choose applies to outgoing calls. **
 - Deep is the default. `wale_waveform = fast` in `core.ini` changes it, and a program can choose for each
   call with `"waveform"` in `POST /api/v2/ale/call`. The station called answers in the waveform it
   was called in.
+- With `wale_waveform = auto` or `"waveform":"auto"` on a 4G call, the
+  station chooses Fast only when both recent SNRs reach +10 dB and the
+  channel is neither noisy nor unanswered. It uses Deep otherwise,
+  including for soundings. This is separate from **Generation → Auto**,
+  which chooses between 2G and 4G.
 
 ## 8. Several channels: scanning
 
@@ -177,6 +229,46 @@ List them in `/etc/hermes/ale-channels.ale`, the same on every station:
 
 Start every station in **Scan**. A caller tries the channels in turn until the other station answers. Keep the
 list short: each channel makes every call longer.
+
+4G uses the lower of the recent receive SNR and the SNR reported by the peer.
+If only one is known, it uses that one. Good channels come first, then unknown,
+weak, noisy and unanswered channels. Unanswered channels retain their SNR
+order. A matching confirmation, a later reception from that peer on the
+same frequency or expiry clears the penalty. Set `lqa_max_age_h` in `[ale]`
+to change the lifetime of each observation (1 to 720 hours, default 24).
+The order stays fixed through one call. In Listen, 4G uses only the dial.
+
+**Test link transmits on a live station.** Check the destination and the
+frequencies in the confirmation. Each successful request gets the peer's
+SNR report and sends a termination as soon as the peer can receive again.
+It never starts voice or Mercury.
+When a sweep ends, the history retains the time of the last successful
+contact even if later channels failed. The frequency and result fields
+describe the final attempt.
+The caller also measures the reply. The called station follows its usual
+answer policy. A busy channel or missing reply can leave gaps in the results.
+
+An operator can send the following WebSocket command. The same `args` object
+is the body for `POST /api/v2/ale/lqa-exchange`.
+
+```json
+{"type":"cmd","id":"q1","cmd":"ale.lqa_exchange","args":{"to":"B0AB","waveform":"auto","channels":[6978000]}}
+```
+
+Use unique frequencies in Hz from the station plan. Omitting `channels`
+requests **all** ranked channels in Scan or the current dial in Listen.
+Follow `ale.events` for individual results and use `ale.rank` to refresh
+the measurements. To stop the sequence, send `ale.terminate` with its
+`call_id`. Disconnecting alone leaves it running.
+
+In the demo, **Noise & use** shows the local floor and how often the scanner
+heard activity in the last 16 visits to each channel. A blank reading means
+the receiver has no recent measurement. The sBitx reports dBFS and Hamlib
+reports dB relative to S9. Compare readings from the same receiver.
+By default, the scanner marks a channel noisy when the floor exceeds the
+median of measured channels by more than 10 dB. Adjust `noise_margin_db`
+and `noise_max_age_min` (default 30) in `[ale]`. Stopping ALE clears these
+local observations. Stored SNR history survives.
 
 The antenna has to be matched on every channel of the list. Check the SWR on each one before leaving a
 station scanning.

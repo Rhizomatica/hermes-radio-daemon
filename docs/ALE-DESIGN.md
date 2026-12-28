@@ -33,7 +33,9 @@ second program arbitrating the radio:
 | 8 kHz mono RX audio | `modem_audio_add_rx_sink()`; the daemon decimates from the rig rate |
 | TX audio and keying | `modem_audio_tx_begin/feed/end`, `PTT_SRC_MODEM` arbitration |
 | Retuning for scan | `radio_backend_set_frequency/set_mode/set_profile`, sBitx and Hamlib |
-| Voice to hand over to | Per-profile `digital_voice` (RADEv2, in-process, on USB), SSB/FM modes, WebRTC audio (`rtc.offer`), `radio.ptt` |
+| ALE voice modes | SSB or RADEv2 |
+| Operator audio | Local microphone and speaker or browser audio over WebRTC (`rtc.offer`) |
+| Transmit control | `radio.ptt` |
 | A data modem to hand over to | `mercury_link` (Mercury in-process), `mercury_host_tnc_command()` |
 | Remote command and control | `hermes.v1` WebSocket and `/api/v2` REST (Go layer) |
 
@@ -130,20 +132,12 @@ bandwidth token) and `voice_mode`.
 
 ### 4.5 Who owns the radio
 
-While ALE is in any state other than `off`, ALE owns frequency, mode, filter and PTT. Operator
-commands that would fight it get `busy`: `radio.set` (frequency, mode, filter_width,
-digital_voice), `radio.select_profile` and `radio.ptt` return `busy` with `message: "ale active"`,
-and `radio.state` gains `owner: "ale"` so a UI can say why. `ale.stop` releases the radio and
-restores the profile that was active at `ale.start` (frequency, mode, filter, digital voice).
-This is deliberately stricter than "last writer wins": a remote operator retuning mid-handshake
-is exactly the failure to avoid. `radio.ptt on:false` stays allowed as an unconditional kill; it
-also moves ALE to `off`.
-
-During a **voice hand-off** the ownership splits (`owner: "ale-link"`): ALE keeps the
-*channel* (frequency, and the mode the call chose; `radio.set` of those is `busy`), and gives the
-operator what a voice call needs: `radio.ptt`, `rtc.offer` audio, volume and noise reduction.
-Leaving the voice session (hang-up, section 5.1) is the only way back to ALE. During a **data
-hand-off** Mercury holds the channel and the operator-facing controls stay as for `ale` ownership.
+In listen and scan, ALE owns the tuning and controls who may transmit.
+Read `owner` and `handoff` together in `ale.state`. With `owner: ale`, only ALE
+can key. With `owner: ale_channel`, a voice handoff permits operator PTT and a
+data handoff permits Mercury. Both keep tuning locked. An explicit PTT off
+during ALE signalling stops ALE. Closing a browser tab only releases its own PTT.
+`ale.stop` restores the original profile.
 
 ALE signalling needs the radio in a known audio state: USB (or the channel's mode) with
 `digital_voice` off. ALE therefore switches back to it before it transmits or listens for
@@ -160,28 +154,25 @@ used as it is.
 
 ## 5. Hand-off
 
-ALE links are for something. The call says what: `handoff.type` is `voice` or `mercury`
-(default per config, overridable per call). In both cases ALE leaves the channel as it is,
-changes the radio to what the session needs, and watches for its end.
+A call requests `handoff` of `voice` or `data`. The latter selects Mercury.
 
-### 5.1 Voice (primary): RADEv2, SSB or FM
+### 5.1 Voice
 
-`voice_mode` is one of `rade` (RADEv2: USB with `digital_voice` on), `ssb` (USB or LSB per
-channel, `digital_voice` off), `fm` (MODE_FM). Sequence, both sides, after `link_established`:
+ALE negotiates `voice_mode` of `ssb` or `rade` (RADEv2). D-Star is a separate
+radio mode without an ALE handoff. WebRTC connects the browser microphone and
+speaker to the station independently of the on-air voice mode. Changing audio
+devices should never initiate a call, change mode or key the radio.
 
 1. ALE stops transmitting. The radio is set to the voice mode (mode, filter width, then
    `digital_voice` on for `rade`). The DV switch is made while not transmitting: the called station
    links with its own confirm still going out, so radiod makes the switch once the radio has unkeyed,
    and switches it off before any signal of ALE's own (the termination included).
-2. State `handoff` (`type: voice`, `voice_mode`); ownership `ale-link` (4.5). The operator talks
-   with `radio.ptt` and WebRTC audio as today; nothing else in the voice path changes.
-3. Demodulator policy by `voice_mode` (**open item 8**): `ssb`/`fm` keep the ALE demodulator
-   enabled so a peer's ALE terminate (TWAS) is heard, as on any ALE radio; `rade` runs it only
-   if the Phase-0 false-alarm test over RADEv2 audio is clean, otherwise it is paused and the
-   session ends by operator hang-up or idle timeout.
+2. When the radio is ready, `owner` becomes `ale_channel`. The operator can key
+   with `radio.ptt` and use either local or browser audio.
+3. The idle timeout returns the station to listening if nobody talks.
 4. Hang-up: `ale.terminate` (either side). ALE switches `digital_voice` off, restores the
    channel's ALE mode, sends the ALE terminate, and returns to scan/listen. The other side ends
-   on hearing it (`ssb`/`fm`), or on its own hang-up/idle timeout. **There is no in-band
+   on hearing it (`ssb`), or on its own hang-up/idle timeout. **There is no in-band
    end-of-over in RADEv2 that ALE can rely on**; the idle timeout (no PTT and no received voice
    for `voice_idle_timeout_s`) is the backstop. Where "received voice" comes from (squelch/carrier,
    RADE sync status, or RX level) is open item 9.

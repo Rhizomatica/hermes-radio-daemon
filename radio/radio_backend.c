@@ -147,8 +147,17 @@ bool radio_backend_tuning_free(const radio *radio_h)
 
 bool radio_backend_ptt_free(const radio *radio_h, ptt_source src, long id)
 {
-    return radio_h->owner != RADIO_OWNER_ALE_FULL
-        || (src == PTT_SRC_MODEM && id == ALE_LINK_PTT_ID);
+    const uint8_t owner = radio_h->owner;
+    if (owner == RADIO_OWNER_NONE || (src == PTT_SRC_MODEM && id == ALE_LINK_PTT_ID))
+        return true;
+    const bool mercury = src == PTT_SRC_MODEM &&
+        (id == MERCURY_LINK_PTT_ID || (id >= 0 && radio_h->mercury_rtp_id == (uint64_t) id + 1));
+    if (owner == RADIO_OWNER_ALE_DATA)
+        return mercury;
+    if (owner != RADIO_OWNER_ALE_CHANNEL)
+        return false;
+    return src == PTT_SRC_WEBSOCKET || src == PTT_SRC_RIGCTLD || src == PTT_SRC_CAT ||
+           src == PTT_SRC_SHM || (src == PTT_SRC_MODEM && id >= 0 && !mercury);
 }
 
 /* An operator's change while ALE owns the radio: refused, and said so once
@@ -308,11 +317,6 @@ void radio_backend_set_ptt(radio *radio_h, bool txrx_state,
 {
     if (src != PTT_SRC_INTERNAL && !is_ale(src, id) && radio_h->owner != RADIO_OWNER_NONE)
     {
-        if (txrx_state == IN_TX && !radio_backend_ptt_free(radio_h, src, id))
-        {
-            HLOGW(LOG_C, "PTT ON by %s %ld refused: ALE owns the radio", ptt_source_name(src), id);
-            return;
-        }
         if (txrx_state == IN_RX && radio_h->owner == RADIO_OWNER_ALE_FULL)
         {
             if (ends_only_its_own(src, id))
@@ -326,6 +330,12 @@ void radio_backend_set_ptt(radio *radio_h, bool txrx_state,
     pthread_mutex_lock(&ptt_lock);
     if (txrx_state == IN_TX)
     {
+        if (!radio_backend_ptt_free(radio_h, src, id))
+        {
+            pthread_mutex_unlock(&ptt_lock);
+            HLOGW(LOG_C, "PTT ON by %s %ld refused: ALE owns the radio", ptt_source_name(src), id);
+            return;
+        }
         ptt_owner_src = src;
         ptt_owner_id = id;
     }
@@ -358,10 +368,10 @@ int radio_backend_claim_ptt(radio *radio_h, ptt_source src, long id)
 {
     int rc = 0;
 
-    if (!radio_backend_ptt_free(radio_h, src, id))
-        return -1;                      /* ALE owns the radio */
     pthread_mutex_lock(&ptt_lock);
-    if (ptt_owner_src != PTT_SRC_NONE && !(ptt_owner_src == src && ptt_owner_id == id))
+    if (!radio_backend_ptt_free(radio_h, src, id))
+        rc = -1;
+    else if (ptt_owner_src != PTT_SRC_NONE && !(ptt_owner_src == src && ptt_owner_id == id))
         rc = -1;
     else if (ptt_owner_src == PTT_SRC_NONE && radio_h->txrx_state == IN_TX)
         rc = -1;                        /* keyed with no owner on record */
@@ -374,6 +384,30 @@ int radio_backend_claim_ptt(radio *radio_h, ptt_source src, long id)
     }
     pthread_mutex_unlock(&ptt_lock);
     return rc;
+}
+
+/* Serialize the initial ALE takeover with PTT before borrowing a profile. */
+bool radio_backend_claim_ale(radio *radio_h)
+{
+    pthread_mutex_lock(&ptt_lock);
+    const bool free = !radio_h->tx_cal_request && radio_h->tx_cal_status != TX_CAL_RUNNING &&
+                      radio_h->owner == RADIO_OWNER_NONE &&
+                      radio_h->txrx_state == IN_RX && ptt_owner_src == PTT_SRC_NONE;
+    if (free)
+        radio_h->owner = RADIO_OWNER_ALE_FULL;
+    pthread_mutex_unlock(&ptt_lock);
+    return free;
+}
+
+bool radio_backend_reclaim_ale_voice(radio *radio_h)
+{
+    pthread_mutex_lock(&ptt_lock);
+    const bool idle = (radio_h->owner == RADIO_OWNER_ALE_CHANNEL || radio_h->owner == RADIO_OWNER_ALE_FULL)
+                      && ptt_owner_src == PTT_SRC_NONE && radio_h->txrx_state == IN_RX;
+    if (idle)
+        radio_h->owner = RADIO_OWNER_ALE_FULL;
+    pthread_mutex_unlock(&ptt_lock);
+    return idle;
 }
 
 bool radio_backend_unkey_ptt(radio *radio_h, ptt_source src, long id)
@@ -643,7 +677,7 @@ bool radio_backend_set_digital_voice(radio *radio_h, bool digital_voice, uint32_
     if (radio_backend_get_digital_voice(radio_h, profile) == digital_voice)
         return true;
 
-    if (!digital_voice_may_change(radio_h))
+    if (tuning_refused(radio_h, "digital voice change") || !digital_voice_may_change(radio_h))
         return false;
 
     if (radio_h->digital_voice_codec == DV_CODEC_DSTAR)
@@ -720,6 +754,8 @@ bool radio_backend_set_digital_voice_codec(radio *radio_h, uint16_t codec)
         return false;
     if (radio_h->digital_voice_codec == codec)
         return true;
+    if (tuning_refused(radio_h, "digital_voice_codec"))
+        return false;
     if (radio_h->txrx_state == IN_TX)
     {
         HLOGE(LOG_C, "digital_voice_codec: refused while transmitting");

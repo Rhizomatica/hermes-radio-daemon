@@ -330,8 +330,15 @@ func (l *Layer) Cancel(ctx context.Context, id string) error {
 // station by ALE, and runs on that link (ale.go); calls to several stations
 // then go one after another.
 func (l *Layer) Call(dest string, via Kind) ([]Kind, error) {
+	kinds, _, err := l.CallTracked(dest, via)
+	return kinds, err
+}
+
+// CallTracked returns one local transfer ID for each scheduled ALE target.
+// Direct calls still run through the transport's ordinary detached process.
+func (l *Layer) CallTracked(dest string, via Kind) ([]Kind, []string, error) {
 	if l.Calling() {
-		return nil, ErrBusy
+		return nil, nil, ErrBusy
 	}
 	if l.aleOwnsRadio() {
 		return l.callOverAle(dest, via)
@@ -341,21 +348,21 @@ func (l *Layer) Call(dest string, via Kind) ([]Kind, error) {
 		for _, b := range l.backends {
 			if b.present() && (via == "" || via == b.kind()) {
 				if err := l.start(b, ""); err != nil {
-					return called, err
+					return called, nil, err
 				}
 				called = append(called, b.kind())
 			}
 		}
-		return called, nil
+		return called, nil, nil
 	}
 	k, _, addr, err := l.routeVia(dest, via)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := l.start(l.backend(k), addr); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return []Kind{k}, nil
+	return []Kind{k}, nil, nil
 }
 
 // routeVia is Route, over via when given.

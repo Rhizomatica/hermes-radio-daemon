@@ -83,6 +83,9 @@ typedef struct {
     /* A frame of packet type 0x07, as received (padded to its mode's size). */
     void (*on_station_frame)(const uint8_t *frame, size_t len, void *user);
     void *user;
+    /* Optional, nonblocking. Refuse new frames and stop the carousel
+     * when another service reserves the channel. RX stays connected. */
+    bool (*tx_allowed)(void *user);
 } bcast_link_ops;
 
 typedef enum {
@@ -109,12 +112,16 @@ typedef struct {
 bool bcast_link_start(const bcast_link_config *cfg, const bcast_link_ops *ops);
 void bcast_link_stop(void);
 
+/* Check before loading a spool file. The sender checks again at dispatch. */
+bool bcast_link_tx_allowed(void);
+
 /* Put one object on the air: name is what receivers file it under (a plain
  * name).  passes is how many times the whole object goes out (a pass is
  * every one of its RaptorQ symbols once; a receiver needs a little more than
  * one), 0 for until stopped; frames_limit (> 0) ends it after that many
  * frames, whichever comes first.  The bytes are copied.  0, EAGAIN before
- * the link has started, EBUSY while another is on the air, EINVAL (err says why) for a mode, name or size the
+ * the link has started, EBUSY while another is on the air or the channel
+ * is reserved, EINVAL (err says why) for a mode, name or size the
  * codec refuses. */
 int  bcast_link_send_object(const char *name, const uint8_t *data, size_t len,
                             int passes, int64_t frames_limit, char *err, size_t errlen);
@@ -136,7 +143,8 @@ void bcast_link_stats(bcast_tx_stats *out);
 
 /* Send one station frame (type 0x07, at most 14 bytes) on DATAC16: 0,
  * ENOTCONN while Mercury is not connected, EBUSY when Mercury's queue is
- * full (in process), EINVAL for a frame of another type or size. */
+ * full (in process) or the channel is reserved, EINVAL for a frame of
+ * another type or size. */
 int  bcast_link_send_station_frame(const uint8_t *frame, size_t len);
 
 /* KISS framing (exposed for tests).  encode returns the bytes written, 0 when

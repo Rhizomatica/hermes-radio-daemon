@@ -5,6 +5,19 @@
  */
 
 #include "ale_handoff.h"
+#include "wale_pdu.h"
+
+bool ale_requires_rade(uint8_t traffic, bool default_rade)
+{
+    switch (traffic)
+    {
+    case WALE_TRAFFIC_RADE: return true;
+    case WALE_TRAFFIC_VOICE:
+    case WALE_TRAFFIC_MERCURY:
+    case WALE_TRAFFIC_LQA: return false;
+    default: return default_rade;
+    }
+}
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -167,13 +180,31 @@ bool ale_handoff_is_data(bool we_asked, bool they_asked, bool peer_listed)
 void ale_data_begin(ale_data_session *s, int64_t now_ms)
 {
     s->up_ms = now_ms;
+    s->arq_active = false;
+    s->arq_last_ms = 0;
     s->started = false;
     s->end_asked = false;
+}
+
+void ale_data_arq(ale_data_session *s, bool active, int64_t now_ms)
+{
+    if (s->arq_active && !active)
+    {
+        s->end_asked = true;
+        s->arq_last_ms = now_ms;
+    }
+    s->arq_active = active;
+    if (active)
+        s->started = true;
 }
 
 int ale_data_check(ale_data_session *s, const ale_data_limits *l, int64_t now_ms,
                    bool keyed, int64_t last_ms)
 {
+    if (s->arq_active)
+        return ALE_DATA_GO_ON;
+    if (s->arq_last_ms > last_ms)
+        last_ms = s->arq_last_ms;
     if (keyed || last_ms > s->up_ms)
         s->started = true;
     if (keyed)

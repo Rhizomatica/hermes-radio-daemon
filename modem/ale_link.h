@@ -55,6 +55,7 @@
 #include <sched.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "radio/station_call.h"
 
 #include "radio.h"
 
@@ -78,17 +79,23 @@ void ale_link_stop(void);
 bool ale_link_running(void);
 
 /* The operator's actions, run on the worker; ALE_LINK_* */
+int ale_link_rank(const char *to, int waveform, wale_plan *out);
+int ale_link_lqa(const char *to, int waveform, const wale_selection *channels, uint64_t *id);
 int ale_link_set_mode(uint8_t mode);                  /* ALE_START_*; monitor releases the radio */
 /* A call (amd may be NULL or empty) and a sounding, in 2G or 4G
  * (ALE_GENERATION_*; 0: ale:generation).  A 4G call asks for the traffic
  * amd's tokens ask for (modem/ale_handoff.h); `to` must be in
- * ale:wale_address_file.  waveform: a 4G call's or sounding's, ALE_WALE_DEEP
- * or ALE_WALE_FAST, or ALE_WALE_CONFIGURED for ale:wale_waveform; given for
+ * ale:wale_address_file.  waveform: a 4G call's or sounding's, ALE_WALE_DEEP,
+ * ALE_WALE_FAST, ALE_WALE_AUTO or ALE_WALE_CONFIGURED for ale:wale_waveform; given for
  * a 2G one, ALE_LINK_EINVAL. */
-int ale_link_call(const char *to, const char *amd, uint8_t generation, int waveform);
-int ale_link_accept(void);
-int ale_link_reject(void);
-int ale_link_terminate(void);       /* a data link: once its channel is quiet */
+/* expected == 0 retains unconditional operator actions. */
+#define ALE_GENERATION_AUTO 255
+int ale_link_call(const char *to, const char *amd, uint8_t generation, int waveform, uint64_t *id);
+int ale_link_accept(uint64_t expected);
+bool ale_link_wale_mapped(const char *peer);
+size_t ale_link_history(station_call *out, size_t max);
+int ale_link_reject(uint64_t expected);
+int ale_link_terminate(uint64_t expected);       /* a data link: once its channel is quiet */
 int ale_link_sound(bool twas, uint8_t generation, int waveform);  /* TIS, or TWAS: "here, but not taking calls" */
 
 typedef struct
@@ -110,6 +117,12 @@ typedef struct
                                      * has the channel (WALE's states: IDLE, CAPTURED, LBT,
                                      * CALLING, WAITING, RINGING, CONFIRMING, ANSWERING,
                                      * LINKED, TERMINATING, SOUNDING) */
+    station_call call;
+    bool     voice_ready;
+    bool     ending;
+    bool     arq_active;
+    bool     rade_sync;
+    float    rade_snr_db;
     bool     call_waiting;          /* a call, 2G or 4G, waits for ale_link_accept or _reject */
     uint64_t samples_heard;
     uint64_t samples_dropped;
@@ -125,6 +138,7 @@ void ale_link_get_status(ale_link_status *out);
 
 typedef struct
 {
+    uint64_t call_id;
     uint64_t seq;                   /* from 1, one up per event */
     int64_t  time_ms;               /* wall clock, ms since the epoch */
     uint8_t  kind;                  /* ALE_EV_* or ALE_LINK_EV_WORD */

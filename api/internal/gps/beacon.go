@@ -174,6 +174,8 @@ func down(w http.ResponseWriter, r *http.Request, err error) bool {
 	case errors.Is(err, rad.ErrDown):
 		api.Problem(w, r, http.StatusServiceUnavailable, "not_running",
 			"the broadcast plane is not running: no beacon goes out (main:broadcast_enable)", nil)
+	case errors.Is(err, rad.ErrBusy):
+		api.Problem(w, r, http.StatusConflict, "busy", "ALE owns the radio", nil)
 	case errors.Is(err, rad.ErrInvalid):
 		api.Invalid(w, r, api.Fields{"code": {"1 to " + strconv.Itoa(SosMax)}})
 	default:

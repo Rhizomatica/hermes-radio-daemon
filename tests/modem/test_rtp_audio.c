@@ -49,14 +49,15 @@ bool radio_backend_ptt_free(const radio *radio_h, ptt_source src, long id)
     return true;
 }
 
-void radio_backend_set_ptt(radio *radio_h, bool txrx_state, ptt_source src, long id)
+int radio_backend_claim_ptt(radio *radio_h, ptt_source src, long id)
 {
     (void) radio_h;
-    if (txrx_state == IN_TX && src == PTT_SRC_MODEM)
+    if (src == PTT_SRC_MODEM)
     {
         ptt_on_count++;
         ptt_id = id;
     }
+    return 0;
 }
 
 void radio_backend_end_ptt(radio *radio_h, ptt_source src, long id)

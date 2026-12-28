@@ -22,6 +22,7 @@ struct wale_link {
     uint8_t  traffic;
     int      waveform;          /* the link's: the request's */
     bool     we_called;
+    bool     term_probe_seen;   /* one capture window per LQA response */
     int64_t  deadline_ms;
     int64_t  lbt_from_ms;
     int64_t  heard_ms;          /* something not ours last heard; INT64_MIN never */
@@ -41,6 +42,7 @@ struct wale_link {
     int      req_waveform;
     double   req_snr;
     int64_t  confirm_at;        /* T_confirm after the request's transmission */
+    int64_t  request_end_ms;    /* start of LQA listen-before-response */
     int64_t  ring_until;
     bool     refuse;            /* CONFIRMING: refuse it instead */
     /* the transmission being heard, and its message */
@@ -168,6 +170,8 @@ static void send_term(wale_link *l, uint8_t reason, unsigned capture_blocks, wal
     l->end_text = why;
     if (send_one(l, &t, l->waveform, capture_blocks))
         set_state(l, WALE_TERMINATING);
+    else if (l->traffic == WALE_TRAFFIC_LQA && (end == WALE_END_LQA || end == WALE_END_NO_RESPONSE))
+        ended(l, WALE_END_NO_KEY, "could not send LQA termination");
     else
         ended(l, end, why);         /* could not key: over all the same */
 }
@@ -232,6 +236,7 @@ static void handle_request(wale_link *l, int64_t now_ms)
     l->waveform = l->req_waveform;
     l->we_called = false;
     l->req_snr_db = l->req_snr;
+    l->request_end_ms = now_ms;
     l->refuse = false;
     l->confirm_at = now_ms + l->cfg.t_tune_ms + WALE_T_HANDSHAKE_MS;   /* T_confirm */
     if (a == WALE_ANSWER_YES)
@@ -257,7 +262,8 @@ static void got_request(wale_link *l, const wale_lsu *p, const wale_rx_event *ev
             set_state(l, WALE_IDLE);    /* the probe was for someone else */
         return;
     }
-    bool again = (l->st == WALE_LINKED || l->st == WALE_CONFIRMING) && !l->we_called && p->caller == l->peer;
+    bool again = (l->st == WALE_LINKED || l->st == WALE_CONFIRMING) && !l->we_called &&
+                 p->caller == l->peer && p->code == l->traffic;
     if (l->st != WALE_IDLE && l->st != WALE_CAPTURED && !again)
         return;
     l->req = *p;
@@ -378,6 +384,17 @@ void wale_link_rx(wale_link *l, const wale_rx_event *ev, int64_t now_ms)
             l->deadline_ms = now_ms + l->cfg.t_captured_ms;
             set_state(l, WALE_CAPTURED);
         }
+        else if (l->st == WALE_LINKED && !l->we_called && l->traffic == WALE_TRAFFIC_LQA &&
+                 !l->term_probe_seen && now_ms < l->deadline_ms)
+        {
+            /* A caller that missed our confirm sends a probed NO_RESPONSE
+             * TERM. Allow the same capture window as for a request, once:
+             * repeated or unrelated probes must not keep us linked. */
+            l->term_probe_seen = true;
+            int64_t until = now_ms + l->cfg.t_captured_ms;
+            if (until > l->deadline_ms)
+                l->deadline_ms = until;
+        }
         return;
     }
     /* one transmission's PDUs share their event's sample */
@@ -440,8 +457,17 @@ void wale_link_rx(wale_link *l, const wale_rx_event *ev, int64_t now_ms)
         got_request(l, &p, ev, now_ms);
         break;
     case WALE_LSU_CONF:
-        if (l->st == WALE_WAITING && p.caller == l->cfg.self && p.called == l->peer)
+        if (l->st == WALE_WAITING && p.caller == l->cfg.self && p.called == l->peer &&
+            ev->waveform == l->waveform)
         {
+            if (l->traffic == WALE_TRAFFIC_LQA)
+            {
+                /* G.5.5.10.2: no traffic phase. Allow the peer to drain
+                 * its confirm and switch back to RX before the final PDU. */
+                l->deadline_ms = now_ms + l->cfg.t_tune_ms + WALE_T_HANDSHAKE_MS;
+                l->end = WALE_END_LQA;
+                l->end_text = "LQA complete";
+            }
             set_state(l, WALE_LINKED);
             wale_event k = { .kind = WALE_EV_LINKED, .peer = l->peer, .traffic = l->traffic,
                              .waveform = l->waveform, .we_called = true, .snr_db = ev->snr_db,
@@ -550,10 +576,20 @@ void wale_link_tick(wale_link *l, int64_t now_ms)
     case WALE_CONFIRMING:
         if (now_ms < l->deadline_ms)
             break;
-        if (l->refuse)
+        if (l->traffic == WALE_TRAFFIC_LQA && l->heard_ms > l->request_end_ms)
+            ended(l, WALE_END_BUSY, "busy during LQA listen before response");
+        else if (l->refuse)
             send_term(l, WALE_REASON_REFUSED, 0, WALE_END_REFUSED_BY_US, "we refused the call");
         else
             send_conf(l);
+        break;
+    case WALE_LINKED:
+        if (l->traffic != WALE_TRAFFIC_LQA || now_ms < l->deadline_ms)
+            break;
+        if (l->we_called)
+            send_term(l, WALE_REASON_NO_MORE_TRAFFIC, 0, l->end, l->end_text);
+        else
+            ended(l, WALE_END_LQA_TIMEOUT, "LQA termination not heard");
         break;
     default:
         break;
@@ -570,6 +606,10 @@ void wale_link_tx_done(wale_link *l, int64_t now_ms)
         break;
     case WALE_ANSWERING:
     {
+        /* Bound the responder's hold if the caller or its TERM disappears. */
+        l->term_probe_seen = false;
+        if (l->traffic == WALE_TRAFFIC_LQA)
+            l->deadline_ms = now_ms + l->cfg.t_response_ms + l->cfg.t_tune_ms + pdu_ms(l->waveform);
         set_state(l, WALE_LINKED);
         wale_event k = { .kind = WALE_EV_LINKED, .peer = l->peer, .traffic = l->traffic,
                          .waveform = l->waveform, .we_called = false, .snr_db = l->req_snr_db };
@@ -652,11 +692,26 @@ bool wale_link_terminate(wale_link *l, int64_t now_ms)
     switch (l->st)
     {
     case WALE_LINKED:
+        if (l->traffic == WALE_TRAFFIC_LQA && l->we_called)
+        {
+            /* Keep the scheduled TERM, suppress any further channel. */
+            l->end = WALE_END_CANCELLED;
+            l->end_text = "cancelled";
+            return true;
+        }
         /* the peer is on the channel: no probe (wale_link.h) */
         send_term(l, WALE_REASON_NO_MORE_TRAFFIC, 0, WALE_END_BY_US, "we ended the link");
         return true;
     case WALE_LBT:
+    case WALE_CALLING:  /* host stopped the probe before the request */
         ended(l, WALE_END_CANCELLED, "cancelled");
+        return true;
+    case WALE_TERMINATING:
+        /* Finish the timeout's LSU_Term once, but suppress the retry. */
+        if (!l->we_called || (l->end != WALE_END_NO_RESPONSE && l->end != WALE_END_LQA))
+            return false;
+        l->end = WALE_END_CANCELLED;
+        l->end_text = "cancelled";
         return true;
     case WALE_WAITING:
         send_term(l, WALE_REASON_NO_RESPONSE, wale_capture_blocks_for(l->capture_ms),

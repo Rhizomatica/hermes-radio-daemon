@@ -16,6 +16,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../radio/station_call.h"
+#include "../radio/wale_rank.h"
 
 /* Results of the setters. */
 #define RADIOD_API_OK        0
@@ -128,6 +130,10 @@ int radiod_api_set_tx_timeout(uint32_t seconds);
  * on: 0; EPROTECT with the SWR protection tripped; EBUSY while another
  * client (or the daemon) holds PTT. off: 0; ENOPTT when this connection
  * does not hold it (nothing changes). */
+/* A disconnect only releases this holder. Explicit PTT off also stops ALE
+ * and calibration, even for an operator who did not key the radio. */
+void radiod_api_release_ptt(long conn_id);
+
 int radiod_api_ptt(long conn_id, bool on);
 void radiod_api_reset_protection(void);
 /* sBitx: start (start true) or stop the TX power calibration of the band
@@ -308,6 +314,7 @@ int radiod_api_gps_track_delete(const char *name);
 typedef struct {
     bool     running;            /* main:broadcast_enable, and it started */
     bool     connected;          /* to Mercury's broadcast port */
+    bool     ale_hold;           /* ALE owns the channel, including data handoffs */
     int      mode;               /* Mercury's listen mode index */
     char     mode_name[16];
     char     tx_dir[256], rx_dir[256];
@@ -547,6 +554,12 @@ typedef struct {
     uint64_t samples_dropped;
     uint8_t  generation;         /* whose state: 2 (2G), or 4 while 4G (WALE) has the channel */
     uint8_t  calls_generation;   /* ale:generation: the calls placed, 2 or 4 */
+    station_call call;
+    bool     voice_ready;
+    bool     ending;
+    bool     arq_active;
+    bool     rade_sync;
+    float    rade_snr_db;
     bool     call_waiting;       /* a call, 2G or 4G, waits for accept or reject */
 } radiod_api_ale_state;
 
@@ -555,6 +568,7 @@ void radiod_api_ale_state_get(radiod_api_ale_state *out);
 #define RADIOD_API_ALE_EVENT_PEER 16
 #define RADIOD_API_ALE_EVENT_TEXT 96
 typedef struct {
+    uint64_t call_id;
     uint64_t seq;
     int64_t  time_ms;            /* since the epoch */
     uint8_t  kind;               /* 1 state, 2 call, 3 linked, 4 terminated, 5 amd, 6 channel, 100 word,
@@ -581,10 +595,14 @@ int radiod_api_ale_stop(void);
  * 4G call's or sounding's, "deep" or "fast", or NULL or "" for
  * ale:wale_waveform; RADIOD_API_EINVAL if given for a 2G one. */
 int radiod_api_ale_call(const char *to, const char *amd, const char *generation,
-                        const char *waveform);   /* amd may be NULL */
-int radiod_api_ale_accept(void);
-int radiod_api_ale_reject(void);
-int radiod_api_ale_terminate(void);
+                        const char *waveform, uint64_t *id);   /* amd may be NULL */
+int radiod_api_ale_accept(uint64_t expected);
+bool radiod_api_ale_wale_mapped(const char *peer);
+size_t radiod_api_ale_history(station_call *out, size_t max);
+int radiod_api_ale_reject(uint64_t expected);
+int radiod_api_ale_terminate(uint64_t expected);
+int radiod_api_ale_rank(const char *to, const char *waveform, wale_plan *out);
+int radiod_api_ale_lqa(const char *to, const char *waveform, const wale_selection *channels, uint64_t *id);
 int radiod_api_ale_sound(bool twas, const char *generation, const char *waveform);   /* TWAS: "here, not taking calls" */
 
 /* ── station ── */

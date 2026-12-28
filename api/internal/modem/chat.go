@@ -78,6 +78,9 @@ func (h handlers) cmdChatSend(_ context.Context, _ *api.Conn, args jsontext.Valu
 	case errors.Is(err, rad.ErrNoLink):
 		return nil, api.Errf(api.CodeNoLink, "no ARQ session is up")
 	case errors.Is(err, rad.ErrBusy):
+		if *a.Plane == "broadcast" {
+			return nil, api.Errf(api.CodeBusy, "ALE owns the radio")
+		}
 		return nil, api.Errf(api.CodeQueueFull, "the ARQ session's queue is full")
 	case errors.Is(err, rad.ErrTooLong):
 		return nil, api.Errf(api.CodeOutOfRange, "text: longer than one broadcast frame in the listen mode")

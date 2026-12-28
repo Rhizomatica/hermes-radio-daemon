@@ -197,6 +197,7 @@ const (
 // go on the air, files received appear in RxDir) and the file on the air.
 type Broadcast struct {
 	Running, Connected bool
+	ALEHold            bool
 	Mode               int
 	ModeName           string
 	TxDir, RxDir       string
@@ -292,26 +293,61 @@ const (
 	LogError  LogLevel = 4
 )
 
-// Radio is what the API layer may do with the daemon. Every method is safe
-// from any goroutine.
+// WalePlan is a read-only preview in call order, for one peer and waveform.
+type WalePlan struct {
+	Mapped   bool
+	Waveform string
+	Channels []WaleChannel
+}
+
+type WaleChannel struct {
+	Waveform               string
+	Hz                     uint32
+	USB                    bool
+	Quality                string
+	RXDB, PeerDB           float32
+	RXMs, PeerMs, MissedMs int64
+	NoiseDB                float32
+	NoiseMS, ObservedMS    int64
+	NoiseDBFS              bool
+	Dwells, OccupancyPct   uint8
+}
+
+// AleSession follows one call across channels until it ends.
+type AleSession struct {
+	ID                                           uint64
+	StartedMs, LinkedMs, EndedMs                 int64
+	Peer, Generation, Service, VoiceMode, Reason string
+	FrequencyHz                                  uint32
+	Incoming                                     bool
+	WaleWaveform                                 string
+	WaleAttempt, WaleChannels                    uint8
+	WaleRXValid, WalePeerValid                   bool
+	WaleRXDB                                     float32
+	WalePeerDB                                   int
+}
+
 // AleState is ALE's state (radiod_api_ale_state).
 type AleState struct {
-	Running        bool
-	Mode           string // monitor, listen, scan
-	State          string // OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR
-	Self           string
-	Peer           string // "" for none
-	FrequencyHz    uint32
-	USB            bool
-	Transmitting   bool
-	LinkSeconds    uint32
-	Votes          int
-	Channels       int
-	Owner          string    // none, ale, ale_channel
-	Handoff        string    // none, voice, data: what the link up now went to
-	ChannelHeard   time.Time // others last heard using the channel; zero never
-	AutoRespond    bool
-	SamplesDropped uint64
+	Call                                    AleSession
+	VoiceReady, Ending, ARQActive, RadeSync bool
+	RadeSNRdB                               float32
+	Running                                 bool
+	Mode                                    string // monitor, listen, scan
+	State                                   string // OFF, IDLE, SCANNING, CALLING, HANDSHAKE, LINKED, SOUNDING, ERROR
+	Self                                    string
+	Peer                                    string // "" for none
+	FrequencyHz                             uint32
+	USB                                     bool
+	Transmitting                            bool
+	LinkSeconds                             uint32
+	Votes                                   int
+	Channels                                int
+	Owner                                   string    // none, ale, ale_channel
+	Handoff                                 string    // none, voice, data: what the link up now went to
+	ChannelHeard                            time.Time // others last heard using the channel; zero never
+	AutoRespond                             bool
+	SamplesDropped                          uint64
 	// Generation is whose state this is: "2g", or "4g" while 4G (WALE)
 	// has the channel (its states: IDLE, CAPTURED, LBT, CALLING, WAITING,
 	// RINGING, CONFIRMING, ANSWERING, LINKED, TERMINATING, SOUNDING).
@@ -324,6 +360,7 @@ type AleState struct {
 
 // AleEvent is one of ALE's events (radiod_api_ale_event).
 type AleEvent struct {
+	CallID      uint64
 	Seq         uint64
 	TimeMs      int64
 	Kind        string // word, state, call, linked, terminated, amd, channel, sounding, wale_pdu
@@ -356,6 +393,8 @@ var AleOwners = []string{"none", "ale", "ale_channel"}
 // AleHandoffs are what a link goes to, by number (ALE_HANDOFF_*).
 var AleHandoffs = []string{"none", "voice", "data"}
 
+// Radio is the daemon interface used by the API. Its methods are safe
+// to call from concurrent goroutines.
 type Radio interface {
 	State() State
 	ProfileCount() int
@@ -381,6 +420,7 @@ type Radio interface {
 	// ErrProtection with the SWR protection tripped, ErrBusy while another
 	// client holds PTT. Off: ErrNoPTT when conn does not hold it.
 	PTT(conn int64, on bool) error
+	ReleasePTT(conn int64)
 
 	Settings() Settings
 	SetDefaultProfile(n int) error
@@ -403,6 +443,11 @@ type Radio interface {
 
 	// AleState is ALE's state; Running false without ALE.
 	AleState() AleState
+	AleHistory() []AleSession
+	AleRank(peer, waveform string) (WalePlan, error)
+	// AleLQA transmits a 4G measurement call on each selected frequency.
+	AleLQA(peer, waveform string, channels []uint32) (uint64, error)
+	AleWaleMapped(peer string) bool
 	// AleEvents returns up to max events after seq `after`, oldest first,
 	// and the newest seq: ErrNotSupported without ALE.
 	AleEvents(after uint64, max int) ([]AleEvent, uint64, error)
@@ -415,10 +460,10 @@ type Radio interface {
 	// "fast"; "" for ale:wale_waveform), which is ErrInvalid for a 2G one.
 	AleStart(mode string) error
 	AleStop() error
-	AleCall(to, amd, generation, waveform string) error
-	AleAccept() error
-	AleReject() error
-	AleTerminate() error
+	AleCall(to, amd, generation, waveform string) (uint64, error)
+	AleAccept(id uint64) error
+	AleReject(id uint64) error
+	AleTerminate(id uint64) error
 	AleSound(twas bool, generation, waveform string) error // TWAS: "here, but not taking calls"
 
 	DigiSettings() DigiSettings
@@ -506,7 +551,8 @@ type Radio interface {
 	// (ErrInvalid out of range). SetBeaconEmergency sets the code (1..30)
 	// or clears it (0), with or without the broadcast plane (without it no
 	// beacon goes on the air); BeaconSendNow sends one, ErrDown while the
-	// plane is not running. BeaconFrame is the compact beacon the station
+	// plane is not running, ErrBusy while ALE owns the radio.
+	// BeaconFrame is the compact beacon the station
 	// would send now with code (0..31), for the SOS over UUCP or NNCP:
 	// ErrNoPosition without a callsign or a position, ErrRange for a
 	// position the beacon cannot carry. BeaconStations is the stations

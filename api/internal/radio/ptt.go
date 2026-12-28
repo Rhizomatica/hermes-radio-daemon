@@ -40,9 +40,7 @@ func registerPTT(rt *api.Router) {
 // running then, which would otherwise leave the transmitter keyed by a
 // connection that no longer exists.
 func (p *ptt) closed(c *api.Conn) {
-	if p.r.PTT(c.ID, false) == nil {
-		p.log.Info("radio.tx off: the connection closed holding PTT", "user", c.User, "conn", c.ID)
-	}
+	p.r.ReleasePTT(c.ID)
 }
 
 func (p *ptt) cmd(_ context.Context, c *api.Conn, args jsontext.Value) (any, *api.CmdError) {

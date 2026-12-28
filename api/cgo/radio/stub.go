@@ -52,6 +52,7 @@ type Stub struct {
 	ale             AleState // off (Running false) until SetAle
 	aleEvents       []AleEvent
 	aleSounds       []bool // AleSound's: true for TWAS
+	aleNextID       uint64
 	aleLastAmd      string // AleCall's
 	aleLastGen      string // AleCall's generation
 	aleLastWaveform string // AleCall's or AleSound's waveform
@@ -538,6 +539,7 @@ func (s *Stub) AleStop() error {
 	return s.aleAct(func(a *AleState) error {
 		a.Mode, a.State, a.Owner, a.Peer, a.Transmitting = "monitor", "OFF", "none", "", false
 		a.CallWaiting = false
+		a.Call = AleSession{}
 		return nil
 	})
 }
@@ -545,24 +547,82 @@ func (s *Stub) AleStop() error {
 // aleArgsValid: a generation and a waveform the radio takes.
 func aleArgsValid(generation, waveform string) bool {
 	return (generation == "" || generation == "2g" || generation == "4g") &&
-		(waveform == "" || waveform == "deep" || waveform == "fast")
+		(waveform == "" || waveform == "deep" || waveform == "fast" || waveform == "auto")
 }
 
-func (s *Stub) AleCall(to, amd, generation, waveform string) error {
-	if !aleArgsValid(generation, waveform) {
-		return ErrInvalid
+func (s *Stub) AleWaleMapped(string) bool { return false }
+func (s *Stub) AleHistory() []AleSession  { return nil }
+
+func (s *Stub) AleRank(peer, waveform string) (WalePlan, error) {
+	st := s.AleState()
+	if !st.Running || st.Mode == "monitor" {
+		return WalePlan{}, ErrNotSupported
 	}
-	return s.aleAct(func(a *AleState) error {
+	if waveform == "" {
+		waveform = "deep"
+	}
+	actual := waveform
+	if actual == "auto" {
+		actual = "deep"
+	}
+	return WalePlan{Mapped: s.AleWaleMapped(peer), Waveform: waveform, Channels: []WaleChannel{
+		{Hz: st.FrequencyHz, USB: st.USB, Quality: "unknown", Waveform: actual},
+	}}, nil
+}
+
+func (s *Stub) AleCall(to, amd, generation, waveform string) (uint64, error) {
+	return s.placeALE(to, amd, generation, waveform, false, nil)
+}
+
+func (s *Stub) AleLQA(to, waveform string, channels []uint32) (uint64, error) {
+	return s.placeALE(to, "", "4g", waveform, true, channels)
+}
+
+func (s *Stub) placeALE(to, amd, generation, waveform string, lqa bool, channels []uint32) (uint64, error) {
+	if !aleArgsValid(generation, waveform) && generation != "auto" {
+		return 0, ErrInvalid
+	}
+	var id uint64
+	err := s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
 		}
 		if a.State != "IDLE" && a.State != "SCANNING" {
 			return ErrBusy
 		}
+		if lqa && a.Mode == "listen" && len(channels) > 0 && (len(channels) != 1 || channels[0] != a.FrequencyHz) {
+			return ErrInvalid
+		}
 		a.State, a.Peer, a.Transmitting = "CALLING", to, true
+		s.aleNextID++
+		id = s.aleNextID
+		a.Call = AleSession{ID: id, Peer: to, StartedMs: time.Now().UnixMilli(), Generation: a.Generation, Service: "none"}
+		if a.Call.Generation == "" {
+			a.Call.Generation = "2g"
+		}
+		if generation == "2g" || generation == "4g" {
+			a.Call.Generation = generation
+		}
+		if a.Call.Generation == "4g" {
+			a.Call.WaleWaveform = waveform
+			if waveform == "" || waveform == "auto" {
+				a.Call.WaleWaveform = "deep"
+			}
+			a.Call.WaleAttempt, a.Call.WaleChannels = 1, 1
+			if a.Mode == "scan" && a.Channels > 0 {
+				a.Call.WaleChannels = uint8(a.Channels)
+			}
+			if lqa {
+				a.Call.Service = "lqa"
+				if len(channels) > 0 {
+					a.Call.WaleChannels = uint8(len(channels))
+				}
+			}
+		}
 		s.aleLastAmd, s.aleLastGen, s.aleLastWaveform = amd, generation, waveform
 		return nil
 	})
+	return id, err
 }
 
 // AleLastGeneration is the generation the last call asked for ("" for
@@ -588,25 +648,40 @@ func (s *Stub) AleLastAmd() string {
 	return s.aleLastAmd
 }
 
-func (s *Stub) aleFrom(want, to string) error {
+func (s *Stub) aleFrom(id uint64, want, to string) error {
 	return s.aleAct(func(a *AleState) error {
 		if a.Mode == "monitor" {
 			return ErrNotSupported
 		}
-		if a.State != want {
+		allowed := a.State == want
+		if want == "HANDSHAKE" && a.State == "RINGING" {
+			allowed = true
+		}
+		if want == "LINKED" && a.Call.ID != 0 && !a.Call.Incoming && !a.Ending {
+			switch a.State {
+			case "LBT", "CALLING", "HANDSHAKE", "WAITING", "TERMINATING":
+				allowed = true
+			}
+		}
+		if !allowed || (id != 0 && a.Call.ID != id) {
 			return ErrBusy
 		}
 		a.State, a.CallWaiting = to, false
 		if to != "LINKED" {
+			if a.Mode == "scan" {
+				a.State = "SCANNING"
+			}
+			a.Transmitting, a.Ending = false, false
+			a.Call = AleSession{}
 			a.Peer = ""
 		}
 		return nil
 	})
 }
 
-func (s *Stub) AleAccept() error    { return s.aleFrom("HANDSHAKE", "LINKED") }
-func (s *Stub) AleReject() error    { return s.aleFrom("HANDSHAKE", "IDLE") }
-func (s *Stub) AleTerminate() error { return s.aleFrom("LINKED", "IDLE") }
+func (s *Stub) AleAccept(id uint64) error    { return s.aleFrom(id, "HANDSHAKE", "LINKED") }
+func (s *Stub) AleReject(id uint64) error    { return s.aleFrom(id, "HANDSHAKE", "IDLE") }
+func (s *Stub) AleTerminate(id uint64) error { return s.aleFrom(id, "LINKED", "IDLE") }
 func (s *Stub) AleSound(twas bool, generation, waveform string) error {
 	if !aleArgsValid(generation, waveform) {
 		return ErrInvalid
@@ -1078,6 +1153,8 @@ func (s *Stub) ChatSend(plane, text string) error {
 		return ErrInvalid
 	case plane == "arq" && !s.link:
 		return ErrNoLink
+	case plane == "broadcast" && s.aleHoldsRadio():
+		return ErrBusy
 	case plane == "broadcast" && len(text) > stubBcastMax:
 		return ErrTooLong
 	case plane != "arq" && plane != "broadcast":
@@ -1175,10 +1252,17 @@ func (s *Stub) SetBroadcast(b Broadcast, err error) {
 	s.mu.Unlock()
 }
 
+// Caller holds s.mu.
+func (s *Stub) aleHoldsRadio() bool {
+	return s.ale.Owner != "" && s.ale.Owner != "none"
+}
+
 func (s *Stub) Broadcast() (Broadcast, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.bcast, s.bcastErr
+	b := s.bcast
+	b.ALEHold = s.aleHoldsRadio()
+	return b, s.bcastErr
 }
 
 func (s *Stub) BroadcastFramesPerPass(name string, n uint64) int64 {
@@ -1270,6 +1354,9 @@ func (s *Stub) BeaconSendNow() error {
 	defer s.mu.Unlock()
 	if !s.beacon.Running {
 		return ErrDown
+	}
+	if s.aleHoldsRadio() {
+		return ErrBusy
 	}
 	s.beaconSends++
 	return nil

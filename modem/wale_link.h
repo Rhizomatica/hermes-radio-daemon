@@ -1,6 +1,6 @@
 /* wale_link - the 4G ALE (WALE) link layer: asynchronous two-way
- * point-to-point link setup, MIL-STD-188-141D Appendix G.5.5.5, and
- * soundings (G.5.5.10.1). Phase 3 of docs/WALE-PLAN.md.
+ * point-to-point link setup, MIL-STD-188-141D Appendix G.5.5.5,
+ * soundings (G.5.5.10.1) and LQA exchange (G.5.5.10.2).
  *
  * A state machine on one channel, with no radio and no clock of its own:
  * the host feeds it what the receiver (wale_rx.h) decodes, tells it the
@@ -19,6 +19,11 @@
  *    waveform, and the link is up. A request for another station sends it
  *    back to idle; so does a probe with no request after it.
  *  - either side ends the link with LSU_Term(NO_MORE_TRAFFIC).
+ *
+ * An LQA responder listens for other activity until it confirms. The
+ * caller allows for radio turnaround and ends the link automatically.
+ * The host records the measurements without handing off to a service.
+ * WALE_END_LQA lets the host continue on the next selected channel.
  *
  * A call may carry a text message (2G's AMD): Text_Msg PDUs after the
  * LSU_Req, whose M bit is set (G.5.6). The station called reads the whole
@@ -42,7 +47,7 @@
  * and Called fields of an LSU_Term are the link's, whoever sends it.
  *
  * Not here: synchronous scanning, point-to-multipoint and one-way calls,
- * wideband channels (radiod's are 3 kHz), LQA exchanges, sending binary or
+ * wideband channels (radiod's are 3 kHz), sending binary or
  * stand-alone messages.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -124,6 +129,8 @@ typedef enum {
     WALE_END_REFUSED,       /* the station called refused our call */
     WALE_END_REFUSED_BY_US, /* we refused a call (wale_link_answer) */
     WALE_END_NOT_ANSWERED,  /* a ringing call was not answered in time */
+    WALE_END_LQA,           /* request confirmed and NO_MORE_TRAFFIC sent */
+    WALE_END_LQA_TIMEOUT,   /* responder did not hear the final termination */
 } wale_end;
 
 typedef struct {
@@ -203,6 +210,8 @@ bool wale_link_call(wale_link *l, uint16_t to, uint8_t traffic, const char *text
                     uint32_t capture_ms, int64_t now_ms);
 /* Answer the ringing call: confirm it, or refuse it. */
 bool wale_link_answer(wale_link *l, bool accept, int64_t now_ms);
+/* For CALLING, first stop the audio. If the peer could have heard
+ * LSU_Req, report tx_done before terminating so it gets LSU_Term. */
 bool wale_link_terminate(wale_link *l, int64_t now_ms);
 bool wale_link_sound(wale_link *l, uint8_t status, int waveform, uint32_t capture_ms, int64_t now_ms);
 /* Back to idle at once, sending nothing (the host stops, or retunes). */

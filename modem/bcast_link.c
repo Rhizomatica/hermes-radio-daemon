@@ -167,19 +167,26 @@ static int connect_mercury(void)
     return fd;
 }
 
-/* One whole KISS frame, or -1 when the socket is down. */
+bool bcast_link_tx_allowed(void)
+{
+    return atomic_load(&g_started) && (!g_ops.tx_allowed || g_ops.tx_allowed(g_ops.user));
+}
+
+/* One whole KISS frame, ENOTCONN when down or EBUSY when reserved. */
 static int send_frame(const uint8_t *frame, size_t len)
 {
     uint8_t wire[2 * BCAST_FILE_MAX_FRAME + 8];
     size_t n = bcast_kiss_encode(KISS_CMD_MODEM_FRAME, frame, len, wire, sizeof wire);
     if (!n)
-        return -1;
+        return EINVAL;
 
     pthread_mutex_lock(&g_write_lock);
     pthread_mutex_lock(&g_fd_lock);
     int fd = g_fd;
     pthread_mutex_unlock(&g_fd_lock);
-    int rc = fd < 0 ? -1 : 0;
+    /* Ownership can change while a beacon waits for the writer. Once
+     * started, finish a KISS frame so the stream remains well formed. */
+    int rc = fd < 0 ? ENOTCONN : !bcast_link_tx_allowed() ? EBUSY : 0;
     for (size_t off = 0; rc == 0 && off < n; )
     {
         ssize_t w = send(fd, wire + off, n - off, MSG_NOSIGNAL);
@@ -188,7 +195,7 @@ static int send_frame(const uint8_t *frame, size_t len)
         else if (w < 0 && errno == EINTR)
             continue;
         else
-            rc = -1;
+            rc = ENOTCONN;
     }
     pthread_mutex_unlock(&g_write_lock);
     return rc;
@@ -323,6 +330,11 @@ static void *tx_thread(void *arg)
             tx_finish_locked(BCAST_TX_DONE);
             continue;
         }
+        if (!bcast_link_tx_allowed())
+        {
+            tx_finish_locked(BCAST_TX_STOPPED);
+            continue;
+        }
         int n = bcast_file_tx_next(g_tx, frame, sizeof frame);
         if (n <= 0)
         {
@@ -433,6 +445,8 @@ static void *host_thread(void *arg)
                 else if (!g_host_end && g_stats.frames_limit > 0 &&
                          (int64_t) hs.frames_sent >= g_stats.frames_limit)
                     g_host_end = BCAST_TX_DONE;
+                else if (!g_host_end && !bcast_link_tx_allowed())
+                    g_host_end = BCAST_TX_STOPPED;
                 stop = g_host_end != 0;
             }
             else
@@ -600,7 +614,7 @@ int bcast_link_send_object(const char *name, const uint8_t *data, size_t len,
         return EAGAIN;             /* the link is not up yet (or any more) */
     int mode = bcast_link_mode(g_cfg.mode);
     pthread_mutex_lock(&g_tx_lock);
-    if (g_tx || g_host_on_air)
+    if (g_tx || g_host_on_air || !bcast_link_tx_allowed())
     {
         pthread_mutex_unlock(&g_tx_lock);
         return EBUSY;
@@ -677,7 +691,9 @@ int bcast_link_send_station_frame(const uint8_t *frame, size_t len)
         return EINVAL;
     if (!atomic_load(&g_connected))
         return ENOTCONN;
+    if (!bcast_link_tx_allowed())
+        return EBUSY;
     if (g_cfg.in_process)
         return g_cfg.in_process->station_frame(frame, len, BCAST_LINK_BEACON_MODE);
-    return send_frame(frame, len) == 0 ? 0 : ENOTCONN;
+    return send_frame(frame, len);
 }

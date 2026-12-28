@@ -22,9 +22,14 @@ type handlers struct {
 
 func Register(rt *api.Router) {
 	h := handlers{r: rt.Radio(), log: logging.New(rt.Radio(), "api.queue")}
+	rt.Op("listStations", h.stations)
+	rt.Op("getStation", h.stations)
 	rt.Op("listQueue", h.list)
 	rt.Op("cancelJob", h.cancel)
 	rt.Op("callNow", h.call)
+	rt.Op("listTransfers", func(w http.ResponseWriter, _ *http.Request) {
+		api.JSON(w, http.StatusOK, map[string]any{"data": transport.Transfers()})
+	})
 	rt.Op("stopCalls", h.stop)
 }
 
@@ -112,7 +117,7 @@ func (h handlers) call(w http.ResponseWriter, r *http.Request) {
 		api.Invalid(w, r, api.Fields{"station": {"a station's UUCP name"}})
 		return
 	}
-	called, err := h.layer().Call(req.Station, via)
+	called, ids, err := h.layer().CallTracked(req.Station, via)
 	switch {
 	case errors.Is(err, transport.ErrBusy):
 		api.Problem(w, r, http.StatusConflict, "busy", err.Error(), nil)
@@ -132,7 +137,10 @@ func (h handlers) call(w http.ResponseWriter, r *http.Request) {
 		if req.Station != "" {
 			station = &req.Station
 		}
-		api.JSON(w, http.StatusAccepted, map[string]any{"station": station, "transports": called})
+		if ids == nil {
+			ids = []string{}
+		}
+		api.JSON(w, http.StatusAccepted, map[string]any{"station": station, "transports": called, "transfer_ids": ids})
 	}
 }
 
