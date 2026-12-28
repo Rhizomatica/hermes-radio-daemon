@@ -207,11 +207,34 @@ static void test_passband_cadence_and_resolution(void)
     enable_fft = false;
 }
 
+static void test_passband_fast_tuning(void)
+{
+    memset(&rig, 0, sizeof rig);
+    rig.audio_sample_rate = 48000;
+    rig.profiles[0].mode = MODE_USB;
+    enable_fft = true;
+    TEST_ASSERT_TRUE(radio_media_init(&rig));
+    int16_t pcm[480] = {0};
+    /* Twenty dial steps per second, each shorter than an 85 ms window. */
+    for (unsigned step = 0; step < 20; step++) {
+        rig.profiles[0].freq = 7000000 + 100 * step;
+        for (unsigned period = 0; period < 5; period++)
+            spectrum_accumulate(&rig, false, pcm, 480);
+    }
+    TEST_ASSERT_EQUAL_UINT32(22, rig.rx_spectrum_seq);
+    rig.tx_generation++;
+    spectrum_accumulate(&rig, false, pcm, 480);
+    TEST_ASSERT_EQUAL_UINT32(480, spectrum_buffers[0].count);
+    radio_media_shutdown(&rig, NULL, NULL);
+    enable_fft = false;
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_embedded_media_lifetime);
     RUN_TEST(test_passband_cadence_and_resolution);
+    RUN_TEST(test_passband_fast_tuning);
     RUN_TEST(test_rekey_and_rates);
     RUN_TEST(test_release_during_reserve_and_rapid_rekey);
     return UNITY_END();

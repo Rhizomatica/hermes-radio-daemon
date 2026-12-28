@@ -55,7 +55,7 @@ static float spectrum_window[MAX_SPECTRUM_FFT];
 static struct spectrum_buffer {
     int16_t samples[MAX_SPECTRUM_FFT];
     size_t count;
-    uint32_t dial, generation;
+    uint32_t profile, generation;
     uint16_t mode;
 } spectrum_buffers[2];
 
@@ -878,22 +878,22 @@ void radio_media_shutdown(radio *radio_h, pthread_t *capture_tid, pthread_t *pla
     pthread_mutex_unlock(&g_spectrum_plan_mutex);
 }
 
-/* A capture period can be much shorter than a window. Keep RX and TX
- * independent and discard the overlap on a retune or sideband change. */
+/* Keep RX and TX independent. A dial step can be shorter than one
+ * window, so keep collecting audio during tuning. Reset the overlap
+ * when the profile, sideband/mode or TX generation changes. */
 static void spectrum_accumulate(radio *r, bool tx, const int16_t *samples, size_t nsamples)
 {
     pthread_mutex_lock(&g_spectrum_plan_mutex);
     struct spectrum_buffer *acc = &spectrum_buffers[tx];
-    const radio_profile *p = &r->profiles[r->profile_active_idx];
-    uint32_t dial = p->freq;
-    uint16_t mode = p->mode;
+    uint32_t profile = r->profile_active_idx;
+    uint16_t mode = r->profiles[profile].mode;
     uint32_t generation = r->tx_generation;
-    if (acc->mode != mode || acc->dial != dial || acc->generation != generation)
+    if (acc->mode != mode || acc->profile != profile || acc->generation != generation)
     {
         acc->count = 0;
         acc->generation = generation;
         acc->mode = mode;
-        acc->dial = dial;
+        acc->profile = profile;
     }
     while (g_spectrum_plan_ready && nsamples)
     {
