@@ -62,6 +62,7 @@ typedef struct radio_backend_ops {
      * enough for the status broadcast, which runs several times a second. */
     uint32_t (*last_fwd_power)(radio *radio_h);
     uint32_t (*last_ref_power)(radio *radio_h);
+    uint32_t (*last_swr)(radio *radio_h); /* SWR x 10, no device I/O */
 
     /* ── generic named controls ───────────────────────────────────────
      * Named with the Hamlib token names (see radio_controls.h). The
@@ -254,6 +255,7 @@ void radio_backend_reset_protection(radio *radio_h);
 /* The last power readings in watts x 10, without radio I/O (see the ops). */
 uint32_t radio_backend_last_fwd_power(radio *radio_h);
 uint32_t radio_backend_last_ref_power(radio *radio_h);
+uint32_t radio_backend_last_swr(radio *radio_h);
 
 /* Generic named controls. See radio_controls.h for the vocabulary. */
 int radio_backend_get_level(radio *radio_h, const char *name, double *out);

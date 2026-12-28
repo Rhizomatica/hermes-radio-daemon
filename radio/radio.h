@@ -287,7 +287,7 @@
 #define AUDIO_DEVICE_NAME_MAX 256
 #define WEBSOCKET_URL_MAX     256
 #define RECORDING_PATH_MAX    512
-#define WATERFALL_BINS        128
+#define WATERFALL_BINS        256
 #define RADIO_MESSAGE_MAX     128
 #define CONFIG_PATH_MAX       512
 #define BACKEND_PATH_MAX      512

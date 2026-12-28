@@ -160,6 +160,9 @@ static void test_swr_fallback_uses_measured_ratio(void)
     meter_swr = 3.0f;
     TEST_ASSERT_EQUAL_UINT32(30, get_swr(&local));
     TEST_ASSERT_EQUAL_UINT32(25, local.ref_power);
+    meter_swr = 1.1f;  /* a fresh CAT read would change the published ratio */
+    TEST_ASSERT_EQUAL_UINT32(30, radio_backend_last_swr(&local));
+    TEST_ASSERT_EQUAL_UINT32(25, local.ref_power);
     meter_swr = 0;  /* the next CAT read fails */
     TEST_ASSERT_EQUAL_UINT32(30, get_swr(&local));
 

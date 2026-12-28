@@ -472,7 +472,7 @@ static void build_status_json(radio *radio_h, char *json, size_t json_len)
          radio_h->profiles[active].operating_mode,
          radio_h->profiles[active].filter_width,
          radio_backend_last_fwd_power(radio_h), radio_backend_last_ref_power(radio_h),
-         radio_backend_get_swr(radio_h),
+         radio_backend_last_swr(radio_h),
          (int) radio_h->s_meter_db,
          radio_h->rx_recording.active ? "true" : "false",
          radio_h->tx_recording.active ? "true" : "false",

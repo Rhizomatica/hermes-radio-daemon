@@ -902,6 +902,12 @@ uint32_t radio_backend_last_ref_power(radio *radio_h)
     return radio_h ? radio_h->ref_power : 0;
 }
 
+uint32_t radio_backend_last_swr(radio *radio_h)
+{
+    const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
+    return ops && ops->last_swr ? ops->last_swr(radio_h) : 10;
+}
+
 uint32_t radio_backend_get_swr(radio *radio_h)
 {
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
