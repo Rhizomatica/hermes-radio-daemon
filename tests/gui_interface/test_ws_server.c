@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -362,6 +363,45 @@ static const char *tls_request(const char *raw)
 }
 
 /* REST and the hermes.v1 upgrade work the same over HTTPS. */
+/* The server's end of client fd: this process holds both. */
+static int server_end(int fd)
+{
+    struct sockaddr_in me, peer;
+    socklen_t n = sizeof(me);
+    TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *) &me, &n));
+    for (int i = 0; i < 1024; i++)
+    {
+        n = sizeof(peer);
+        if (i != fd && getpeername(i, (struct sockaddr *) &peer, &n) == 0 &&
+            peer.sin_family == AF_INET && peer.sin_port == me.sin_port)
+            return i;
+    }
+    return -1;
+}
+
+/* A client that vanishes without FIN or RST must not hold its connection,
+ * and PTT with it, until TCP gives up by itself. */
+static void test_dead_link_is_noticed(void)
+{
+    int fd = ws_open(UPGRADE("/", "")), s = server_end(fd);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, s);
+    static const struct { int level, name, max; const char *what; } opt[] = {
+        { SOL_SOCKET, SO_KEEPALIVE, 1, "SO_KEEPALIVE" },
+        { IPPROTO_TCP, TCP_KEEPIDLE, 5, "TCP_KEEPIDLE" },
+        { IPPROTO_TCP, TCP_KEEPINTVL, 2, "TCP_KEEPINTVL" },
+        { IPPROTO_TCP, TCP_KEEPCNT, 3, "TCP_KEEPCNT" },
+        { IPPROTO_TCP, TCP_USER_TIMEOUT, 10000, "TCP_USER_TIMEOUT" },
+    };
+    for (size_t i = 0; i < sizeof(opt) / sizeof(opt[0]); i++)
+    {
+        int v = 0;
+        socklen_t n = sizeof(v);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, getsockopt(s, opt[i].level, opt[i].name, &v, &n), opt[i].what);
+        TEST_ASSERT_TRUE_MESSAGE(v > 0 && v <= opt[i].max, opt[i].what);
+    }
+    close(fd);
+}
+
 static void test_https_rest_and_upgrade(void)
 {
     tls_request("GET /api/v2/radio?x=1 HTTP/1.1\r\nHost: x\r\nX-Test: tls\r\n\r\n");
@@ -405,6 +445,7 @@ int main(void)
     RUN_TEST(test_static_pages_and_head);
     RUN_TEST(test_upgrade_routing_and_classes);
     RUN_TEST(test_close_conn_from_another_thread);
+    RUN_TEST(test_dead_link_is_noticed);
     RUN_TEST(test_https_rest_and_upgrade);
     int failed = UNITY_END();
     ws_server_stop(srv);
