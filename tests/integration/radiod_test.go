@@ -231,6 +231,9 @@ func TestShippedUserINI(t *testing.T) {
 	if r := ws.call("set_profile", map[string]any{"profile": 2}); r.OK {
 		t.Error("set_profile 2 succeeded; the shipped user.ini has two profiles")
 	}
+	if got := regexp.MustCompile(`(?m)^noise_reduction[ \t]*=[ \t]*OFF[ \t]*$`).FindAll(b, -1); len(got) != 2 {
+		t.Error("both factory profiles should start with receive noise reduction off")
+	}
 	if !regexp.MustCompile(`(?m)^default_profile_fallback_timeout\s*=\s*-1\s*$`).Match(b) {
 		t.Error("the shipped user.ini falls back to the default profile; the fallback is off (-1)")
 	}
