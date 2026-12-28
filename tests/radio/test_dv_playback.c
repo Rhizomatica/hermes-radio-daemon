@@ -30,7 +30,7 @@ static void feed(int16_t value, size_t ms)
 {
     size_t n = rig.audio_sample_rate * ms / 1000;
     for (size_t i = 0; i < n; ++i)
-        ring_push(queue, &value, 1);
+        media_ring_push(queue, &value, 1, NULL);
 }
 
 static void rekey(void)
@@ -147,7 +147,7 @@ static void test_embedded_media_lifetime(void)
         TEST_ASSERT_EQUAL(0, rig.tx_audio_ring.count);
         queue = &rig.tx_audio_ring;
         int16_t sample = 42;
-        ring_push(queue, &sample, 1);
+        media_ring_push(queue, &sample, 1, NULL);
         TEST_ASSERT_EQUAL(1, queue->count);
         radio_media_shutdown(&rig, NULL, NULL);
         TEST_ASSERT_FALSE(rig.media_rings_ready);

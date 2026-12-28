@@ -33,7 +33,6 @@ void radio_webrtc_push_rx(const int16_t *samples, size_t n) { (void) samples; (v
 #include <opus/opus.h>
 #include <rtc/rtc.h>
 
-#include "radio_backend.h"
 #include "radio_media.h"
 #include "radiod_log.h"
 #include "webrtc_sdp.h"
@@ -175,8 +174,8 @@ static void on_track_message(int tr, const char *message, int size, void *ptr)
     }
     pthread_mutex_unlock(&s_lock);
 
-    if (n > 0 && radio_backend_holds_ptt(s_radio, PTT_SRC_WEBSOCKET, conn))
-        radio_media_push_tx_audio(s_radio, pcm, (size_t) n);
+    if (n > 0)
+        radio_media_push_web_audio(s_radio, conn, pcm, (size_t) n);
 }
 
 /* Delete what the table no longer holds a live session for. With s_neg.

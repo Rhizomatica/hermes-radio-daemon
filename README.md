@@ -1243,9 +1243,14 @@ The audio bridge streams RX/TX audio over websocket and works with **both backen
   taps — same call pattern as the existing 48→96 kHz loopback path in
   `dsp/sbitx_dsp.c`), so the rig native rate can differ from the daemon
   ring rate.
-- **hfsignals/sBitx**: DSP control thread pushes RX audio (96 kHz mono int16)
-  through the same `audio_bridge` (configured pass-through, native==ring rate)
-  into `rx_audio_ring`; pulls TX from `tx_audio_ring`.
+- **hfsignals/sBitx** uses the same bridge to resample 96 kHz DSP audio
+  to the configured ring rate on receive and back to 96 kHz on transmit.
+  Recordings and spectrum data use the ring rate.
+
+Both WebRTC and legacy binary audio require the sending WebSocket connection
+to hold PTT while the radio is in TX. Key and send on the same connection.
+The sBitx clears queued microphone audio on release. Its optional local
+headset cannot refill that queue during receive.
 
 Enable with `enable_audio_bridge = 1` in `core.ini`. Common knobs:
 
@@ -1425,7 +1430,7 @@ Binary frames for audio and waterfall:
 | Type | Direction | Payload |
 |------|-----------|---------|
 | `0x01` | server → client | RX audio, mono S16_LE at `audio_sample_rate` |
-| `0x01` | client → server | TX audio, mono S16_LE at `audio_sample_rate` |
+| `0x01` | client → server | TX audio, whole mono S16_LE samples at `audio_sample_rate`, PTT owner only |
 | `0x02` | server → client | RX spectrum: u32 sample_rate, u16 bins, float32[bins] |
 | `0x03` | server → client | TX spectrum: u32 sample_rate, u16 bins, float32[bins] |
 | `0x04` | server → client | Mercury's spectrum, as its own websocket sends it (below) |

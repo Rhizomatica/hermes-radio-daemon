@@ -18,6 +18,7 @@
 
 #include "unity.h"
 #include "audio_bridge.h"
+#include "radio_media.h"
 
 /* Stubs for the rings the bridge feeds: sink is the listening ring,
  * digi the decoders'. */
@@ -249,12 +250,39 @@ static void test_no_noise_reduction_off_or_digital(void)
     TEST_ASSERT_EQUAL_INT16_ARRAY_MESSAGE(digi, sink, nsink, "a data profile is not denoised");
 }
 
+static void test_headset_cannot_refill_tx_in_receive(void)
+{
+    int16_t buf[1024], pcm[1024] = { 1 };
+    audio_ring_buffer *q = &r.tx_audio_ring;
+    r.backend_kind = RADIO_BACKEND_HFSIGNALS;
+    q->samples = buf;
+    q->capacity = 1024;
+    pthread_mutex_init(&q->mutex, NULL);
+    pthread_cond_init(&q->cond, NULL);
+    for (int rate = 48000; rate <= 96000; rate *= 2) {
+        audio_bridge b;
+        TEST_ASSERT_TRUE(audio_bridge_init(&b, rate, 48000));
+        r.txrx_state = IN_TX;
+        audio_bridge_push_tx_native(&b, &r, pcm, 1024);
+        TEST_ASSERT_TRUE(q->count > 0);
+        r.txrx_state = IN_RX;
+        media_clear_queue(q);
+        audio_bridge_push_tx_native(&b, &r, pcm, 1024);
+        TEST_ASSERT_EQUAL(0, q->count);
+        TEST_ASSERT_EQUAL(0, b.pend_up_len);
+        audio_bridge_shutdown(&b);
+    }
+    pthread_cond_destroy(&q->cond);
+    pthread_mutex_destroy(&q->mutex);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_noise_reduction_listening_only);
     RUN_TEST(test_no_noise_reduction_off_or_digital);
     RUN_TEST(test_sbitx_bridge_clock);
+    RUN_TEST(test_headset_cannot_refill_tx_in_receive);
     RUN_TEST(test_capture_48k_to_8k);
     RUN_TEST(test_playback_8k_to_48k);
     return UNITY_END();

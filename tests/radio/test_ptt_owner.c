@@ -241,6 +241,38 @@ static void test_holds_only_while_keyed(void)
     TEST_ASSERT_FALSE(radio_backend_holds_ptt(&radio_h, PTT_SRC_NONE, 0));
 }
 
+static void test_only_live_web_owner_can_queue_audio(void)
+{
+    int16_t buf[4], pcm[] = {1, 2, 3, 4, 5, 6};
+    audio_ring_buffer *q = &radio_h.tx_audio_ring;
+    q->samples = buf;
+    q->capacity = 4;
+    pthread_mutex_init(&q->mutex, NULL);
+    pthread_cond_init(&q->cond, NULL);
+    TEST_ASSERT_FALSE(radio_backend_queue_web_audio(&radio_h, 7, pcm, 1));
+    TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    TEST_ASSERT_FALSE(radio_backend_queue_web_audio(&radio_h, 8, pcm, 1));
+    TEST_ASSERT_EQUAL(0, q->count);
+    TEST_ASSERT_TRUE(radio_backend_queue_web_audio(&radio_h, 7, pcm, 3));
+    TEST_ASSERT_TRUE(radio_backend_queue_web_audio(&radio_h, 7, pcm + 3, 2));
+    TEST_ASSERT_EQUAL(4, q->count);
+    TEST_ASSERT_EQUAL(2, buf[q->read_pos]);
+    TEST_ASSERT_TRUE(radio_backend_queue_web_audio(&radio_h, 7, pcm, 6));
+    for (size_t i = 0; i < 4; ++i)
+        TEST_ASSERT_EQUAL(pcm[i+2], buf[(q->read_pos + i) % 4]);
+    radio_h.txrx_state = IN_RX; /* protection trip while PTT is still owned */
+    media_clear_queue(q);
+    TEST_ASSERT_FALSE(radio_backend_queue_web_audio(&radio_h, 7, pcm, 1));
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7);
+    TEST_ASSERT_FALSE(radio_backend_queue_web_audio(&radio_h, 7, pcm, 1));
+    TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_MODEM, 7));
+    TEST_ASSERT_FALSE(radio_backend_queue_web_audio(&radio_h, 7, pcm, 1));
+    TEST_ASSERT_EQUAL(0, q->count);
+    radio_backend_end_ptt(&radio_h, PTT_SRC_MODEM, 7);
+    pthread_cond_destroy(&q->cond);
+    pthread_mutex_destroy(&q->mutex);
+}
+
 /* ── the transmit timeout ── */
 
 /* A client's transmission is cut tx_timeout_s after its key-up: the client
@@ -332,6 +364,7 @@ int main(void)
     RUN_TEST(test_keyed_by_someone_else_or_the_daemon);
     RUN_TEST(test_disconnect_releases_the_claim);
     RUN_TEST(test_holds_only_while_keyed);
+    RUN_TEST(test_only_live_web_owner_can_queue_audio);
     RUN_TEST(test_ale_owner_refuses_others);
     RUN_TEST(test_late_ptt_off_does_not_stop_ale);
     RUN_TEST(test_ale_channel_owner_frees_ptt_only);

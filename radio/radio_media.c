@@ -31,6 +31,7 @@
 #include <unistd.h>
 
 #include "radio_media.h"
+#include "radio_backend.h"
 #include "media_play.h"
 #include "radio_pipeline.h"
 #include "audio_bridge.h"
@@ -132,27 +133,6 @@ static void ring_destroy(audio_ring_buffer *ring)
     ring->count = 0;
     pthread_mutex_destroy(&ring->mutex);
     pthread_cond_destroy(&ring->cond);
-}
-
-static void ring_push(audio_ring_buffer *ring, const int16_t *samples, size_t nsamples)
-{
-    if (!ring->samples || !ring->capacity || !samples || !nsamples)
-        return;
-
-    pthread_mutex_lock(&ring->mutex);
-    for (size_t i = 0; i < nsamples; i++)
-    {
-        if (ring->count == ring->capacity)
-        {
-            ring->read_pos = (ring->read_pos + 1) % ring->capacity;
-            ring->count--;
-        }
-        ring->samples[ring->write_pos] = samples[i];
-        ring->write_pos = (ring->write_pos + 1) % ring->capacity;
-        ring->count++;
-    }
-    pthread_cond_signal(&ring->cond);
-    pthread_mutex_unlock(&ring->mutex);
 }
 
 static size_t ring_pop(audio_ring_buffer *ring, int16_t *samples, size_t max_samples)
@@ -897,13 +877,8 @@ void radio_media_shutdown(radio *radio_h, pthread_t *capture_tid, pthread_t *pla
     pthread_mutex_unlock(&g_spectrum_plan_mutex);
 }
 
-void radio_media_push_tx_audio(radio *radio_h, const int16_t *samples, size_t nsamples)
+static void tap_queued_tx(radio *radio_h, const int16_t *samples, size_t nsamples)
 {
-    if (!radio_pipeline_supports_websocket_tx_audio(radio_h))
-        return;
-
-    ring_push(&radio_h->tx_audio_ring, samples, nsamples);
-
     /* The embedded bridge taps the recording and spectrum as it takes
      * these samples for the DSP. Do not record each WebRTC packet twice. */
     if (radio_h->backend_kind == RADIO_BACKEND_HFSIGNALS && radio_h->enable_audio_bridge)
@@ -915,6 +890,22 @@ void radio_media_push_tx_audio(radio *radio_h, const int16_t *samples, size_t ns
         if (nsamples >= SPECTRUM_FFT_SIZE)
             compute_spectrum(radio_h, true, samples, nsamples);
     }
+}
+
+void radio_media_push_tx_audio(radio *r, const int16_t *samples, size_t n)
+{
+    if (radio_pipeline_supports_websocket_tx_audio(r) &&
+        media_ring_push(&r->tx_audio_ring, samples, n, NULL))
+        tap_queued_tx(r, samples, n);
+}
+
+bool radio_media_push_web_audio(radio *r, long conn, const int16_t *samples, size_t n)
+{
+    if (!radio_pipeline_supports_websocket_tx_audio(r) ||
+        !radio_backend_queue_web_audio(r, conn, samples, n))
+        return false;
+    tap_queued_tx(r, samples, n);
+    return true;
 }
 
 size_t radio_media_pop_rx_audio(radio *radio_h, int16_t *samples, size_t max_samples)

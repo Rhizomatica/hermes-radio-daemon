@@ -367,25 +367,6 @@ static size_t pop_ring_to_buf(audio_ring_buffer *ring,
     return got;
 }
 
-static void push_buf_to_ring(audio_ring_buffer *ring,
-                             const int16_t *samples, size_t n)
-{
-    if (!ring || !ring->samples || !ring->capacity || !samples || !n)
-        return;
-    pthread_mutex_lock(&ring->mutex);
-    for (size_t i = 0; i < n; i++) {
-        if (ring->count == ring->capacity) {
-            ring->read_pos = (ring->read_pos + 1) % ring->capacity;
-            ring->count--;
-        }
-        ring->samples[ring->write_pos] = samples[i];
-        ring->write_pos = (ring->write_pos + 1) % ring->capacity;
-        ring->count++;
-    }
-    pthread_cond_signal(&ring->cond);
-    pthread_mutex_unlock(&ring->mutex);
-}
-
 size_t audio_bridge_pop_rx_native(audio_bridge *b, radio *radio_h,
                                   int16_t *out, size_t n_native)
 {
@@ -420,13 +401,20 @@ void audio_bridge_push_tx_native(audio_bridge *b, radio *radio_h,
     if (!b || !radio_h || !samples || !n_native)
         return;
 
+    /* Full-duplex Hamlib rigs may use VOX. Only gate the paths that
+     * stop consuming microphone samples in receive. */
+    const radio *keyed = (radio_h->backend_kind == RADIO_BACKEND_HFSIGNALS ||
+                          radio_h->audio_half_duplex) ? radio_h : NULL;
     if (b->native_rate == b->dsp_rate) {
-        push_buf_to_ring(&radio_h->tx_audio_ring, samples, n_native);
+        media_ring_push(&radio_h->tx_audio_ring, samples, n_native, keyed);
         return;
     }
 
-    size_t n_out = resample_up(b, samples, n_native);
-    if (!n_out)
+    if (keyed && keyed->txrx_state != IN_TX) {
+        b->state_up = (rational_resampler_ff_t) { 0 };
+        b->pend_up_len = 0;
         return;
-    push_buf_to_ring(&radio_h->tx_audio_ring, b->scratch_i16, n_out);
+    }
+    size_t n_out = resample_up(b, samples, n_native);
+    media_ring_push(&radio_h->tx_audio_ring, b->scratch_i16, n_out, keyed);
 }

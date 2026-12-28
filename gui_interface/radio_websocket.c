@@ -543,11 +543,10 @@ static void handle_ws_command(radio *radio_h, ws_conn_t *c,
         else if (radio_h->txrx_state == IN_TX)           send_cmd_result(c, cmd, false, "NOK");
         else if (!radio_backend_ptt_free(radio_h, PTT_SRC_WEBSOCKET, ws_conn_id(c)))
                                                          send_cmd_result(c, cmd, false, "busy: ALE owns the radio");
+        else if (radio_backend_claim_ptt(radio_h, PTT_SRC_WEBSOCKET, ws_conn_id(c)) != 0)
+            send_cmd_result(c, cmd, false, "NOK");
         else
-        {
-            radio_backend_set_ptt(radio_h, IN_TX, PTT_SRC_WEBSOCKET, ws_conn_id(c));
             send_cmd_result(c, cmd, true, "OK");
-        }
         return;
     }
     if (!strcmp(cmd, "ptt_off"))
@@ -1712,11 +1711,18 @@ static void on_ws_message(ws_conn_t *c, const void *data, size_t len,
     }
     else if (len > 1 && p[0] == WS_STREAM_AUDIO)
     {
-        if (!radio_pipeline_supports_websocket_tx_audio(ctx->radio_h))
+        /* The stream tag leaves PCM unaligned. Copy complete samples only. */
+        int16_t block[2048];
+        if ((len - 1) % sizeof(*block))
             return;
-        size_t nsamples = (len - 1) / sizeof(int16_t);
-        radio_media_push_tx_audio(ctx->radio_h,
-                                  (const int16_t *) (p + 1), nsamples);
+        for (size_t pos = 1; pos < len; ) {
+            size_t bytes = len - pos < sizeof(block) ? len - pos : sizeof(block);
+            memcpy(block, p + pos, bytes);
+            if (!radio_media_push_web_audio(ctx->radio_h, ws_conn_id(c), block,
+                                            bytes / sizeof(*block)))
+                break;
+            pos += bytes;
+        }
     }
 }
 

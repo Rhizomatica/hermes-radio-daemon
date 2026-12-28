@@ -203,6 +203,8 @@ int radio_backend_claim_ptt(radio *radio_h, ptt_source src, long id);
 bool radio_backend_unkey_ptt(radio *radio_h, ptt_source src, long id);
 /* True while (src, id) holds PTT and the radio transmits. */
 bool radio_backend_holds_ptt(radio *radio_h, ptt_source src, long id);
+/* Recheck the connection and queue its PCM as one operation with respect to PTT. */
+bool radio_backend_queue_web_audio(radio *r, long conn, const int16_t *samples, size_t n);
 void radio_backend_set_bfo(radio *radio_h, uint32_t frequency);
 void radio_backend_set_reflected_threshold(radio *radio_h, uint32_t ref_threshold);
 /* The transmit timeout, seconds (0: none; else at least TX_TIMEOUT_MIN_S,
