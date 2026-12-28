@@ -275,6 +275,28 @@ static bool ends_only_its_own(ptt_source src, long id)
     return own || src == PTT_SRC_MODEM;
 }
 
+/* When each client last sent microphone audio, keyed or not, under ptt_lock.
+ * Connection ids count up, so two live clients rarely share a slot; if they
+ * do, the over's first packet decides instead. */
+#define WEB_MIC_SLOTS    16
+#define WEB_MIC_LIVE_MS  500    /* a browser sends a packet every 20 ms */
+static struct { bool used; long conn; int64_t ms; } web_mic[WEB_MIC_SLOTS];
+
+static void web_mic_heard(long conn)
+{
+    unsigned long i = (unsigned long) conn % WEB_MIC_SLOTS;
+    web_mic[i].used = true;
+    web_mic[i].conn = conn;
+    web_mic[i].ms = mono_ms();
+}
+
+static bool web_mic_live(long conn)
+{
+    unsigned long i = (unsigned long) conn % WEB_MIC_SLOTS;
+    return web_mic[i].used && web_mic[i].conn == conn &&
+           mono_ms() - web_mic[i].ms < WEB_MIC_LIVE_MS;
+}
+
 /* Under ptt_lock, with the owner already updated: keying records its owner
  * first, unkeying clears it first. */
 static void ptt_apply(radio *radio_h, bool txrx_state)
@@ -283,6 +305,12 @@ static void ptt_apply(radio *radio_h, bool txrx_state)
      * take radio_h for possibly NULL here (-Wstringop-overflow) */
     if (txrx_state == IN_TX && radio_h->txrx_state == IN_RX)
         ptt_keyups++;
+    /* Before the backend keys: its DSP asks from the first block on, and the
+     * browser's packets wait for ptt_lock until the key-up is done. A client
+     * that sends no audio (the station's own screen) means the station's
+     * microphone. */
+    if (txrx_state == IN_TX)
+        radio_h->tx_web_audio = ptt_owner_src == PTT_SRC_WEBSOCKET && web_mic_live(ptt_owner_id);
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
     if (ops && ops->set_txrx_state)
         ops->set_txrx_state(radio_h, txrx_state);
@@ -455,8 +483,11 @@ bool radio_backend_holds_ptt(radio *radio_h, ptt_source src, long id)
 bool radio_backend_queue_web_audio(radio *r, long conn, const int16_t *samples, size_t n)
 {
     pthread_mutex_lock(&ptt_lock);
+    web_mic_heard(conn);
     bool queued = holds_ptt_locked(r, PTT_SRC_WEBSOCKET, conn) &&
                   media_ring_push(&r->tx_audio_ring, samples, n, r);
+    if (queued)
+        r->tx_web_audio = true;
     pthread_mutex_unlock(&ptt_lock);
     return queued;
 }

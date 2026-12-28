@@ -1441,16 +1441,15 @@ void *control_thread(void *device_ptr)
             if (bridge_ok && radio_h_snd->enable_audio_bridge && !modem_keyed)
             {
                 static int16_t bridge_tx_buf[1024];
-                /* Pulls from tx_audio_ring + taps TX recording. */
-                size_t got = audio_bridge_pop_tx_native(&bridge, radio_h_snd,
+                /* Pulls from tx_audio_ring + taps TX recording. A late
+                 * browser packet leaves silence, not the station's mic. */
+                size_t got = audio_bridge_pop_tx_speech(&bridge, radio_h_snd,
                                                        bridge_tx_buf, block_size);
                 if (got > 0)
                 {
                     static int32_t tx_samples[1024];
                     for (size_t k = 0; k < got; k++)
                         tx_samples[k] = (int32_t) bridge_tx_buf[k] * 65536;
-                    if (got < block_size)
-                        memset(tx_samples + got, 0, (block_size - got) * sizeof(int32_t));
                     signal_to_tx = (uint8_t *) tx_samples;
                 }
             }

@@ -250,6 +250,35 @@ static void test_no_noise_reduction_off_or_digital(void)
     TEST_ASSERT_EQUAL_INT16_ARRAY_MESSAGE(digi, sink, nsink, "a data profile is not denoised");
 }
 
+/* A gap between two browser packets is silence. Without a browser the
+ * caller keeps the station's microphone (0). */
+static void test_empty_queue_is_silence_in_a_web_over(void)
+{
+    audio_bridge b;
+    int16_t out[1024];
+    TEST_ASSERT_TRUE(audio_bridge_init_for_radio(&b, 96000, &r));
+    TEST_ASSERT_EQUAL_size_t(0, audio_bridge_pop_tx_speech(&b, &r, out, 1024));
+
+    r.tx_web_audio = true;
+    memset(out, 0x55, sizeof(out));
+    TEST_ASSERT_EQUAL_size_t(1024, audio_bridge_pop_tx_speech(&b, &r, out, 1024));
+    TEST_ASSERT_EACH_EQUAL_INT16(0, out, 1024);
+
+    for (nsrc = 0; nsrc < 960; nsrc++)      /* one 20 ms packet, then a gap */
+        src[nsrc] = 8000;
+    TEST_ASSERT_EQUAL_size_t(1024, audio_bridge_pop_tx_speech(&b, &r, out, 1024));
+    TEST_ASSERT_INT_WITHIN(200, 8000, out[500]);
+    memset(out, 0x55, sizeof(out));
+    TEST_ASSERT_EQUAL_size_t(1024, audio_bridge_pop_tx_speech(&b, &r, out, 1024));
+    TEST_ASSERT_EQUAL_INT16(0, out[1023]);  /* the block's missing end */
+    memset(out, 0x55, sizeof(out));
+    TEST_ASSERT_EQUAL_size_t(1024, audio_bridge_pop_tx_speech(&b, &r, out, 1024));
+    TEST_ASSERT_EACH_EQUAL_INT16(0, out, 1024);
+    r.tx_web_audio = false;
+    TEST_ASSERT_EQUAL_size_t(0, audio_bridge_pop_tx_speech(&b, &r, out, 1024));
+    audio_bridge_shutdown(&b);
+}
+
 static void test_headset_cannot_refill_tx_in_receive(void)
 {
     int16_t buf[1024], pcm[1024] = { 1 };
@@ -282,6 +311,7 @@ int main(void)
     RUN_TEST(test_noise_reduction_listening_only);
     RUN_TEST(test_no_noise_reduction_off_or_digital);
     RUN_TEST(test_sbitx_bridge_clock);
+    RUN_TEST(test_empty_queue_is_silence_in_a_web_over);
     RUN_TEST(test_headset_cannot_refill_tx_in_receive);
     RUN_TEST(test_capture_48k_to_8k);
     RUN_TEST(test_playback_8k_to_48k);

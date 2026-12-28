@@ -35,10 +35,13 @@ int radio_daemon_core_run(const radio_backend_selection *selection,
 #define S_TO_MS(s)         ((int64_t) (s) * 1000)
 
 static int keyings;
+static bool web_audio_at_key_up;    /* what the backend's DSP sees first */
 
 static void stub_set_txrx_state(radio *radio_h, bool state)
 {
     radio_h->txrx_state = state;
+    if (state == IN_TX)
+        web_audio_at_key_up = radio_h->tx_web_audio;
     keyings++;
 }
 
@@ -308,6 +311,53 @@ static void test_only_live_web_owner_can_queue_audio(void)
     pthread_mutex_destroy(&q->mutex);
 }
 
+/* Whose speech an over carries while the browser's queue is empty: the
+ * browser's from the key-up on if it was sending its microphone, else the
+ * station's until a packet comes. */
+static void test_web_audio_over(void)
+{
+    int16_t buf[4], pcm[] = {1, 2};
+    audio_ring_buffer *q = &radio_h.tx_audio_ring;
+    q->samples = buf;
+    q->capacity = 4;
+    pthread_mutex_init(&q->mutex, NULL);
+    pthread_cond_init(&q->cond, NULL);
+
+    /* the station's screen keys, and sends no audio */
+    TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 21));
+    TEST_ASSERT_FALSE(web_audio_at_key_up);
+    /* another browser's microphone changes nothing */
+    TEST_ASSERT_FALSE(radio_backend_queue_web_audio(&radio_h, 22, pcm, 2));
+    TEST_ASSERT_FALSE(radio_h.tx_web_audio);
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 21);
+
+    /* 22 was sending in receive */
+    TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22));
+    TEST_ASSERT_TRUE(web_audio_at_key_up);
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22);
+
+    /* the next over is the station's again */
+    TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 21));
+    TEST_ASSERT_FALSE(web_audio_at_key_up);
+    /* its microphone is allowed late: the first packet decides */
+    TEST_ASSERT_TRUE(radio_backend_queue_web_audio(&radio_h, 21, pcm, 2));
+    TEST_ASSERT_TRUE(radio_h.tx_web_audio);
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 21);
+
+    /* the same number from another kind of client is not that browser */
+    TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_RIGCTLD, 22));
+    TEST_ASSERT_FALSE(web_audio_at_key_up);
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_RIGCTLD, 22);
+
+    /* a microphone closed for a while no longer counts */
+    web_mic[22 % WEB_MIC_SLOTS].ms -= WEB_MIC_LIVE_MS;
+    TEST_ASSERT_EQUAL(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22));
+    TEST_ASSERT_FALSE(web_audio_at_key_up);
+    radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 22);
+    pthread_cond_destroy(&q->cond);
+    pthread_mutex_destroy(&q->mutex);
+}
+
 /* ── the transmit timeout ── */
 
 /* A client's transmission is cut tx_timeout_s after its key-up: the client
@@ -400,6 +450,7 @@ int main(void)
     RUN_TEST(test_disconnect_releases_the_claim);
     RUN_TEST(test_holds_only_while_keyed);
     RUN_TEST(test_only_live_web_owner_can_queue_audio);
+    RUN_TEST(test_web_audio_over);
     RUN_TEST(test_ale_owner_refuses_others);
     RUN_TEST(test_late_ptt_off_does_not_stop_ale);
     RUN_TEST(test_ale_channel_owner_frees_ptt_only);
