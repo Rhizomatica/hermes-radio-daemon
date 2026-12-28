@@ -150,8 +150,8 @@ Each phase is measured before the next.
 | 2 | **RX, both waveforms:** the shared detector, synchronisation, Deep's Walsh demodulation, Fast's channel estimate and equaliser, Viterbi, CRC. Loopback through `utils/hf_channel.c`, which already has MIL-STD-188-110D's channels. | Tables G-III and G-IV met in simulation (Deep 50 % at −8 dB AWGN, −5 good, −2 poor; Fast at +1, +5, +5). **Done** 2026-12-12: §11 |
 | 3 | **Link layer:** asynchronous scanning with the capture probe, LSU_Req/Conf/Term, timeouts, addresses, `wale_waveform`, hand-off; both engines listening. | two sBitx on dummy loads link with WALE, scanning three channels, in each waveform, and run a data call over it. **Done** 2026-12-12: §12 (and the IC-7100 over Hamlib) |
 | 4 | **A peer.** A WALE-capable radio (Falcon III, Collins) to call and be called by, or recordings of real WALE calls to decode. | linked with a radio we didn't write |
-| 5 | **Link quality and the channels' noise:** 4G measurements into the 2G store, best-first calling for both generations, a noise floor per channel, the two-way LQA exchange, `GET /ale/lqa` (§17). | the tests of §17.5, and on air the call going first to the channel that worked |
-| 6 | Later, as needed: `wale_waveform = auto` and re-linking on a fading link (both from phase 5), synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
+| 5 | **Link quality and channel noise** (§17) covers shared measurements, best-first calling, local noise, two-way LQA exchange and `wale_waveform = auto`. The REST report is pending. | the tests of §17.5, and on air the call going first to the channel that worked |
+| 6 | Re-linking on a fading link, synchronous scanning (with GPS or the band clock), point-to-multipoint. | |
 
 Phases 0–2 need no radio and settle whether our reading of the standard is right; phase 4 is
 the only real proof of interoperability.
@@ -680,7 +680,7 @@ longest AMD; ringing calls accepted at the end of the window in each waveform, r
 answered; a stand-alone message), `test_wale_rx` (21: a spoiled message PDU stepped over, in each
 waveform), `test_ale_handoff` (the tokens left out). Not yet on the air.
 
-## 17. Phase 5: link quality and the channel noise floor (plan)
+## 17. Phase 5: link quality and the channel noise floor (in progress)
 
 ITU-R's tutorial on adaptive HF (Handbook HDB-64, 2022) puts link quality analysis at the
 centre of an adaptive system: a memory of how well each station was heard on each channel, kept
@@ -698,83 +698,122 @@ channels as it can.
   channels best first (`ALEController::initiate_call`). `ale:auto_sounding` sounds the channels
   whose entries are stale.
 - **4G:** the receiver measures every PDU's SNR in 3 kHz (`wale_rx`), and the confirm carries the
-  SNR of the request (`wale_snr_field`). Nothing keeps either: a 4G call tries the channels in list
-  order from the last one tried.
-- **Noise:** the receivers see the noise on every channel they dwell on, and on a Hamlib radio
-  radiod already reads the S-meter over CAT (`RIG_LEVEL_STRENGTH`, `s_meter_db`). Nothing records
-  either per channel.
+  SNR of the request (`wale_snr_field`). The daemon now records receive SNR for
+  decoded message headers, requests, confirms and soundings with a known sender in PC-ALE's
+  station database. A decoded PDU counts as one successful word. Termination alone
+  cannot identify the sender. The 4G caller freezes its order through retries.
+  Listen mode stays on the dial.
+  The current call and its history expose the waveform, outgoing attempt number
+  and both setup SNRs when available under `call.wale`. The peer's measurement
+  comes from a matching confirm. It stays separate from the local receive history.
+  The read-only WebSocket command `ale.rank` previews the same selection routine.
+  The preview reserves nothing. Measurements or the scanning dial can change before a call.
+- **Noise and occupancy** are local to the station. The scanner records them
+  separately from a peer's SNR and exposes both via `ale.rank`.
 
 ### 17.1 One link quality store for both generations
 
-The 4G side writes to PC-ALE's store instead of keeping a second one (one store, one file, one
-ranking). The key is the station's ALE address, which 4G already maps from its 16-bit number
-through `ale:wale_address_file`, so a station called in 2G one day and in 4G the next has a single
-history.
+Both generations key measurements by ALE address and frequency. WALE resolves the
+16-bit number through `ale:wale_address_file`. PC-ALE keeps its ordinary local
+measurements and 2G selector. The ALE worker keeps an additional 4G history for up
+to 10,000 station/frequency pairs. Each new sample gets half the weight in its
+direction. The first sample after expiry starts a fresh average.
 
-- **What is recorded, and when** (the time comes with each entry):
-  - **SNR here:** every 4G PDU this station decodes from another (a call, a confirm, a sounding, a
-    message, a terminate), against that station and the channel it came on;
-  - **SNR there:** the SNR field of every confirm we receive, which is how well the other station
-    heard our request (G.5.5.2).
-  - **Failures:** a call not answered on a channel also counts, with no SNR. A channel that never
-    answers drops down the order, though nothing was ever measured on it.
-- **The two directions are kept apart.** PC-ALE's entry has one SNR; it gains a second for the SNR
-  reported by the far end, which 2G's LQA reports would fill as well (a change to PC-ALE).
-- **The score of a channel for a station is the worse of the two directions,** each time-weighted:
-  a link that hears well one way only fails all the same. The handbook adds the two sides' scores
-  instead, but with SNR in dB the sum hides a direction that doesn't close.
-- **Age:** entries older than `ale:lqa_max_age_h` (default 24 hours, one full turn of propagation)
-  no longer rank. They stay in the file, as last seen.
+The local SNR, the peer SNR from a matching confirm (G.5.5.2) and the last
+unanswered attempt each have their own UTC timestamp. Each expires after
+`ale:lqa_max_age_h` (1–720 hours, default 24). A matching confirm or
+later reception from the same peer on the same frequency clears the
+unanswered flag. A cancellation, busy channel or refusal to key does not set it.
+
+On link engine shutdown, radiod writes the counted PC-ALE v1 database and an
+optional length-tagged `WALE-LQA1` trailer to a temporary file, then renames
+it to `ale:lqa_file`. PC-ALE readers stop after the counted entries. Older
+writers discard the extension on their next save. A legacy file starts with
+no directional WALE history. Extending 2G reports with reverse SNR is future work.
 
 ### 17.2 Calling on the best channel first
 
-A 4G call orders its channels as a 2G call does, best score first, with three groups:
+The score is the lower of the two recent SNRs, or the only measured direction.
+The waveform threshold is −5 dB for Deep and +5 dB for Fast (Tables G-III and
+G-IV). The caller and `ale.rank` use the following order.
 
-1. channels known good for that station: a recent score at or above the waveform's 50 % point
-   (Tables G-III and G-IV; −5 dB for Deep WALE on a fading channel, +5 dB for Fast WALE);
-2. channels with no recent entry, in list order;
-3. channels known poor, then channels whose noise is high (§17.3), best first.
+1. **Good** channels meet the threshold, highest score first.
+2. **Unknown** channels have no recent WALE SNR. Recent PC-ALE composite
+   scores break ties here only. A composite score is never displayed as dB.
+3. **Weak** channels fall below the threshold, highest score first.
+4. **Noisy** channels exceed the local margin below. A strong older SNR
+   cannot move them ahead of quieter channels.
+5. **Unanswered** channels come last. They retain their SNR order, with
+   measured paths ahead of those without a recent WALE measurement.
 
-So a station with no history behaves exactly as today, and an untried channel isn't buried below
-one known not to work. A 2G call gets the same three groups, so the two generations choose alike.
+Ties keep the scan list order starting at the current channel. With no
+history, the station still tries every channel. With `wale_waveform = auto`
+the ranking uses the Deep threshold. Each good channel with fresh measurements
+of at least +10 dB in both directions gets Fast. All others get Deep.
+The caller freezes both order and waveform choices before listening for a
+clear channel. The top-level `ale.rank` waveform is the policy and each row
+contains the waveform the station would actually use.
 
 ### 17.3 The noise floor of each channel
 
-While scanning, each dwell with nothing decoded measures the channel's noise floor, and how often
-something is heard that isn't for this station (G.4.2.1's channel record keeps both: "recent
-occupancy").
+The ALE worker tracks the last 16 receive dwells per scan entry in memory.
+The measurement starts after the receiver settles. Each retune ends the
+previous measurement. The meter uses a different epoch for each dwell so a
+CAT response arriving after a frequency change cannot update the new channel.
+A call, a transmission or an interrupted scan can invalidate a dwell.
 
-- **Where it is measured:**
-  - **on the sBitx,** on radiod's own receive chain ahead of its AGC (`dsp/sbitx_dsp.c`), in dB
-    relative to full scale;
-  - **on a Hamlib radio,** from the S-meter read over CAT at the end of the dwell. Its audio has
-    already been through the radio's AGC, which lifts a quiet channel's noise to the same audio
-    level as a noisy one's, so the audio can't measure it.
-  Both are relative to the station's own receiver. That suits comparing one station's channels,
-  which is all this uses them for.
-- **How it is used:** a channel whose floor is more than `ale:noise_margin_db` (default 10 dB) above
-  the median of the channel list moves to group 3 for calls. It isn't dropped: it stays in the
-  scan, since another station may still reach us there, and the list is never emptied. Noise
-  changes faster than propagation, so a floor older than `ale:noise_max_age_min` (default 30
-  minutes) no longer counts.
-- **Kept in memory only:** a floor from before a restart says little about the channel now.
+- **sBitx** supplies the last filtered SSB audio block before noise reduction
+  and AGC. RMS is relative to full scale (dBFS), accounting for the half
+  amplitude of the selected sideband. A full-scale sine gives −3.01 dBFS.
+- **Hamlib** supplies the last successful RX S-meter reading in the dwell
+  (`RIG_LEVEL_STRENGTH`, dB relative to S9). This uses the existing CAT poll.
+  There is no extra rig access in the scanner. A missing reading stays unknown.
+
+The floor is the median of the available dwell levels with no ALE decode.
+This includes persistent interference. Activity detected by energy, a 2G word
+or a WALE detection counts towards occupancy. Occupancy is the percentage
+of observed dwells with activity, rounded to the nearest percent. It can be
+available even without a meter. The time limit applies to each observation
+independently. `ale:noise_max_age_min` defaults to 30 minutes (1–1440).
+
+WALE compares each floor with the median of the measured channels on this
+receiver. A channel more than `ale:noise_margin_db` (default 10 dB, 0–120)
+above that median is tried late. Missing floors have no influence. No
+channel is removed. Occupancy is informational. Listen mode stays on the dial.
+The scanner discards this history when ALE relinquishes the radio.
 
 ### 17.4 Keeping it current, and seeing it
 
 - **Soundings:** a 4G sounding (LSU_Status) received is recorded like any PDU (G.5.5.10.1), and
   `ale:auto_sounding` covers 4G channels as well as 2G ones.
-- **The two-way LQA exchange (G.5.5.10.2):** a call with Traffic Type = LQA Exchange, which the
-  called station answers with the SNR it measured, and which the caller ends at once
-  (LSU_Term, NO_MORE_TRAFFIC). Both stations record both directions. Through the API:
-  `POST /ale/lqa-exchange` with the station and, optionally, the channels (default all, one call a
-  channel; this transmits, like `/ale/call`).
-- **`GET /ale/lqa`:** for each station and channel, the SNR each way, the score, when it was last
+- **Two-way LQA exchange (G.5.5.10.2)** uses LSU_Req with traffic type 62.
+  The responder listens before replying and reports the measured request SNR
+  in LSU_Conf. The caller measures the confirm, records both directions and
+  sends LSU_Term (NO_MORE_TRAFFIC) after the configured turnaround
+  (`wale_tune_ms` plus 100 ms). The responder has only its local measurement.
+  A lost termination releases the responder on timeout. When a caller misses
+  the confirmation it prefixes NO_RESPONSE with a capture probe. The responder
+  allows one capture window from the first such probe heard before timeout.
+  Subsequent probes cannot prolong that wait. No service takes over.
+  Operators can request a sweep using `ale.lqa_exchange` or
+  `POST /api/v2/ale/lqa-exchange`. One call ID covers all selected channels.
+  During the sweep the link state and SNR describe the current attempt.
+  In a completed record, `linked_at` is the latest successful contact
+  anywhere in the sweep. Frequency, SNR and reason describe the last
+  attempt, which may have failed.
+  The live demo sends an explicit list. Omitting it selects the full plan.
+  Cancelling stops further attempts. A refusal to key the final packet
+  also stops the sweep, even after an unanswered request.
+- **Planned REST report** (`GET /ale/lqa`) for each station and channel, the SNR each way, the score, when it was last
   measured and the number of measurements; and for each channel its noise floor, its occupancy and
-  their time. An `lqa` event on `ale.events` reports each new measurement.
-- **What it allows next:** `wale_waveform = auto` (Fast WALE where both directions are at or above
-  its 95 % point, Deep otherwise), and a link that fades re-linking on the next channel in the order.
+  their time. Dedicated measurement events and automatic re-linking on a
+  fading link remain future work.
 
 ### 17.5 Done when
+
+The two-station audio tests in `test_wale_audio` exercise Fast and Deep
+with both sBitx and Hamlib transmit tails. They stream 8 kHz samples between
+independent receivers and link controllers. See §17.6 for the first bench results.
 
 - **Unit tests:** measurements in, the order out: the three groups, the worse direction ruling,
   aged entries and floors ignored, a high-noise channel moved down but kept, the list never
@@ -788,3 +827,235 @@ occupancy").
 **Sources added:** ITU-R Handbook *A tutorial on frequency adaptive communication systems in the
 HF bands* (HDB-64, 2022), §1.2.1 and §2.1.2; Recommendations ITU-R F.1110 and F.1778; 141D
 G.4.1.5, G.4.2.1, G.4.2.3, G.5.4.1, G.5.5.2 and G.5.5.10.
+
+### 17.6 Two-way LQA bench, 27 December 2026 UTC
+
+The IC-7100 (10% power setting) and sBitx (5%) ran the code in `6dd68a6`
+on dummy loads at 6.978 MHz. Each operator request selected one frequency.
+Auto chose Deep for all six attempts. The sBitx used D-Star as its configured
+voice codec and RADE as the default ALE voice mode. It refused explicit and
+default RADE calls in both generations before keying, while allowing LQA.
+
+| Caller | Scan, LSB | Listen, USB | Requests decoded by peer |
+| --- | ---: | ---: | ---: |
+| IC-7100 | 0/1 complete | 1/2 complete | 1/3 |
+| sBitx | 0/1 complete | 0/2 complete | 3/3 |
+
+At 00:37:24 the IC-7100 initiated the successful exchange. It measured
+−0.4 dB on the confirm. The sBitx reported −6 dB for the request and decoded
+NO_MORE_TRAFFIC. In the other direction the IC-7100 confirmed all three
+requests, but the sBitx decoded none of the confirms. In both USB failures
+the IC-7100 logged its termination timeout about 0.6 seconds before decoding
+the caller's NO_RESPONSE with its capture probe.
+
+This small sample demonstrates the exchange and exposes a weak return path.
+It cannot separate scan timing from sideband effects, establish a success
+rate for field use or validate Fast selection on hardware. Repeat with
+controlled coupling, holding sideband constant across modes, and check
+the responder's timeout against the duration of a probed termination.
+
+### 17.7 Recorded LQA exchanges, 27 December 2026, 01:03–01:06 UTC
+
+The same radios on dummy loads ran `461d150` with temporary 8 kHz PCM
+recording at the WALE input and output. Both used 6.978 MHz USB throughout,
+with the same 10% and 5% settings. Auto chose Deep every time. Each mode
+had two calls per direction, alternating callers. None of the eight
+exchanges completed.
+
+| Receiver | Requests decoded | Confirms decoded | NO_RESPONSE decoded live |
+| --- | ---: | ---: | ---: |
+| IC-7100 | 4/4 | none sent by peer | 2/4, both after timeout |
+| sBitx | 0/4 | 0/4 | 0/4 |
+
+**Receiver observations.** Replaying individual transmissions and comparing
+the decoded bytes with the transmit references recovered 8/8 packets at the
+IC-7100 and 0/12 at the sBitx. One sBitx preamble measured −7.2 dB and
+the packet failed its CRC. Correcting the carrier offset, the estimated
+435 ppm relative sample clock error, or both recovered no additional packets.
+In a separate white-noise check at −6 dB, all 50 Deep packets decoded for
+each of the two opposite combinations of 19 Hz and 435 ppm offsets.
+
+Fitting the known transmitted waveform to the recorded preamble and payload
+gave a median signal-to-residual ratio near −13 dB at the sBitx and +1 dB at
+the IC-7100. The estimate used a complex filter fitted on alternating 64 ms
+blocks and evaluated on the other blocks, with clock and carrier correction.
+These are approximate audio measurements. They include channel distortion
+and cannot establish absolute RF sensitivity. The imbalance appears in
+both modes. Quantifying the cause requires a controlled, attenuated path
+and a measured noise floor at each receiver.
+
+**Termination timing.** In all four sBitx calls the IC-7100 heard the
+probe preceding NO_RESPONSE. The original link layer timed out during
+that transmission. In listen mode it logged the packet separately, while
+in scan mode it missed it. Replaying the IC-7100 audio through the decoder
+and feeding its events and recorded transmit end times to both link versions
+reproduced four timeouts on `461d150`. With `30f6a3c` all four ended with
+“the peer heard no response”. The change corrects the reason for the
+failure. The underlying exchange still failed. The patched daemon has
+only been tested offline in this comparison.
+
+### 17.8 Locating the receive loss, 27 December 2026, 01:22–01:25 UTC
+
+The two radios ran `01ecc62` with temporary recording taps on the local
+dummy loads. The IC-7100 stayed at 10% and the sBitx at 5%. Each test used
+Deep WALE with one explicit scan channel. We checked the dial and sideband
+at both ends before each exchange. The sequence was 7.050 LSB, 7.050 USB,
+6.978 USB, 6.978 LSB and then 7.050 LSB again.
+
+| MHz | Sideband | Completed / keyed calls | IC-7100 packets decoded by sBitx | Idle noise, dBFS | Received signal, dBFS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 7.050 | LSB | 4/4 | 6/6 | −98.8 | −103.2 |
+| 7.050 | USB | 2/2 | 3/3 | −98.1 | −101.3 |
+| 6.978 | USB | 0/1 | 0/2 | −90.8 | −102.2 |
+| 6.978 | LSB | 0/2 | 0/3 | −96.4 | −103.9 |
+
+Two additional sBitx attempts on 6.978 USB stopped before keying because
+the channel was busy. On 6.978 LSB at 01:24:49 UTC the IC-7100 heard the
+probed NO_RESPONSE and reported the correct end reason. This verifies
+the timeout change on hardware.
+
+Levels are medians relative to the sBitx ADC, measured over 300–3300 Hz
+on the selected side of its 24 kHz IF. Idle estimates use 320 ms windows
+with neither radio keyed and Hann-windowed spectra. The signal estimate
+uses the recorded transmit reference and the fit in §17.7. Comparing the
+two frequencies on each sideband, the received signal changed by less
+than 1 dB. Idle noise rose by 7.3 dB on USB and 2.4 dB on LSB. On 6.978
+USB the 10th and 90th percentiles were −94.5 and −86.4 dBFS.
+
+An independent quadrature demodulator on the 96 kHz ADC recording and
+radiod's 8 kHz output gave the same decode result for all 14 IC-7100
+packets. Their signal-to-residual estimates differed by at most 0.21 dB.
+The excess noise is present before radiod's audio processing. Its physical
+source remains unknown.
+
+**Noise replay.** One identical Deep confirmation, at −103 dBFS with a
+19 Hz shift and 435 ppm time stretch, decoded in 12/12 idle segments on
+7.050 LSB, 3/3 on 7.050 USB, 3/4 on 6.978 LSB and 0/9 on 6.978 USB.
+Raising only the synthetic signal by 6 dB recovered 8/9 on 6.978 USB.
+These are short, non-overlapping samples of the bench conditions.
+Keep the recorded 7.050 MHz audio as the offline reference and the
+6.978 MHz audio as the noise stress case.
+
+**Receiver experiment, offline only.** Scaling the input by the reciprocal
+of its trailing 5 ms RMS before resampling recovered 13/14 packets instead
+of 9/14 on continuous sBitx replay. Both paths scored 0/12 in §17.7.
+The IC-7100 replays stayed at 11/11 and 8/8. In paired white-noise trials
+with alternating ±19 Hz and ±435 ppm offsets the same change reduced
+Deep at −10 dB from 21/50 to 14/50, left Deep at −8 dB at 49/50 and
+reduced Fast at 0 dB from 50/50 to 49/50. We kept the original input levels.
+
+### 17.9 Deep receiver retry, 27 December 2026
+
+The receiver keeps the first result whenever its CRC passes. If the
+first Deep PDU fails and a 64-symbol group has at least twice the mean
+group energy, it runs Viterbi once more. Each above-average group gets
+its four soft bits scaled by mean energy divided by group energy. This
+reduces the influence of a short loud burst without boosting fades or
+changing the RAKE, scrambler or Fast path. The retry must pass CRC and
+parse as a known LSU with M clear. A call carrying AMD (M set) receives
+no second decode. The 6.978 LSB confirmation had a
+damaged preamble M bit. The protected LSU M bit correctly ended it.
+
+We replayed both continuous bench captures on the sBitx Pi against
+`faba9b6`, feeding 80 samples at a time at 8 kHz. All 28 baseline packets
+kept their sample positions and bytes. The three additions matched the
+opposite station's transmit recordings byte for byte.
+
+| Receive recording | Baseline | With retry |
+| --- | ---: | ---: |
+| §17.8 sBitx 7.050 MHz | 9/9 | 9/9 |
+| §17.8 sBitx 6.978 MHz USB | 0/2 | 1/2 |
+| §17.8 sBitx 6.978 MHz LSB | 0/3 | 2/3 |
+| §17.7 sBitx | 0/12 | 0/12 |
+| Both IC-7100 recordings | 19/19 | 19/19 |
+
+Two §17.8 packets produced no PDU to retry. The recordings measure
+packet recovery only. A successful two-way call still needs a live test.
+
+With GCC `-Ofast` on the Pi, four retries took 0.79–0.81 ms each in
+thread CPU time. Reusing the 80 carrier-corrected samples shared by the
+17 taps of each Deep group also reduces work on successful packets.
+The largest observed CPU time for one resample/feed call on §17.8 sBitx
+fell from 38.30 to 6.24 ms. On §17.7 it fell from 38.85 to 32.40 ms.
+A failed packet can still trigger a long search within one feed call.
+Live scheduling and buffering can change those times.
+
+In 100 paired single-LSU trials per condition with alternating ±19 Hz
+offset, adding a 167 ms noise burst at −21 dB SNR to the data raised
+correct decodes from 0 to 87 at −4 dB background SNR and from 0 to 79
+at −6 dB. With steady white noise, both versions decoded 100 at −8 dB
+and 55 at −10 dB. Each version also rejected all 100 transmissions with
+deliberately bad CRCs and all 100 with the data replaced by silence and
+a noise burst. Both read the same two of 100 reserved-protocol packets.
+No incorrect payloads were observed in these trials. The extra CRC trial
+still carries some false-accept risk. The burst and damaged header
+regression cases are in `tests/modem/test_wale_rx.c`.
+
+### 17.10 Live Deep LQA on the local dummy loads, 27 December 2026, 22:33–22:36 UTC
+
+We ran `d2dfea4` on temporary builds with 8 kHz recording taps, an
+additional 7 W sBitx cutoff and a single scan channel at 6.978 MHz.
+Both radios returned to stock after the test. The IC-7100 at 10% peaked
+at 8.9 W and the sBitx at 5% at 0.5 W on the sampled meters. The highest
+observed SWR was 1:1 on both.
+
+| Caller | Sideband | Completed / keyed | Result at the other station |
+| --- | --- | ---: | --- |
+| IC-7100 | LSB | 0/1 | sBitx missed the request |
+| sBitx | LSB | 0/1 | IC-7100 answered, sBitx missed the confirmation |
+| IC-7100 | USB | 0/1 | sBitx missed the request |
+| sBitx | USB | 1/2 | IC-7100 answered both, sBitx missed the second confirmation |
+
+On the completed call the sBitx measured −4.3 dB and the IC-7100
+reported +1 dB. The IC-7100 decoded all six sBitx packets. The sBitx
+logged two of seven packets live and no failed data CRCs. The matched
+audio signal-to-residual estimates for the two USB confirmations were
+−5.3 dB and −10.2 dB respectively. The sBitx logged one TX underrun per
+transmission, including the successful call.
+
+Continuous replay of the same audio with both `faba9b6` and `d2dfea4`
+gave six of six at the IC-7100 and three of seven at the sBitx. All
+decoded bytes matched the transmit files. Replay recovered one additional
+LSB termination that the live scanner missed. This sample demonstrates
+a two-way exchange but provides no evidence of a gain from the retry.
+
+**One-channel scanning.** The sBitx heard no capture probe ahead of
+the missed LSB termination. PC-ALE calls the tuning callback every dwell
+even with one channel. Resetting the receiver each time interrupts a
+1.52 s Deep packet. To isolate this, we replayed the first 44 seconds of
+the recording for receiver history, then the next 11 seconds with
+784 ms dwells and 100 ms settling. All 16 starting offsets spaced 49 ms
+apart missed the termination with periodic resets. Continuous reception
+recovered it byte for byte. The original timing of the scanner was not
+recorded, so this reproduces a failure mechanism without establishing the
+exact live sequence.
+
+The worker now starts a new survey interval without retuning an already
+settled, unchanged one-channel scan. Entry to scan, a different dial or
+sideband, and returning from transmission still require settling. This
+change was tested offline after the live run.
+
+## 18. Upstream review, 26 December 2026
+
+The daemon pins [Rhizomatica/PC-ALE at 0d66d44d](https://github.com/Rhizomatica/PC-ALE/commit/0d66d44dad76ef913e1fabffc404da0af393771a).
+Its history includes [upstream main at 8061faf3](https://github.com/Alex-Pennington/PC-ALE/commit/8061faf3)
+and the [damaged address fix](https://github.com/Rhizomatica/PC-ALE/pull/5).
+[Upstream PR 6](https://github.com/Alex-Pennington/PC-ALE/pull/6) carries the
+on-air fixes back upstream. There is no missing upstream main commit to import.
+
+The [PC-ALE 2 feature audit](https://github.com/Alex-Pennington/pc-ale-2/blob/main/docs/pcale-feature-audit.md)
+and [mARScom index](https://github.com/Alex-Pennington/mARScom) are the places
+to follow the successor projects. Their terminal, station and DSP changes
+belong to different components from the C++ PC-ALE library radiod embeds.
+
+| Change | Relevance to radiod |
+| --- | --- |
+| [PC-ALE 2 #11](https://github.com/Alex-Pennington/pc-ale-2/pull/11) | Collective calls, active LQA polling, best channel, scan hold and tuner controls. Keep the read-only preview separate from any poll that transmits. |
+| [mARScom-link #10](https://github.com/Alex-Pennington/mARScom-link/pull/10) | Parallel evaluation of the eight 2G Goertzel tones. A candidate for a CPU and decode comparison against our 2G receiver. |
+| [mARScom-modem #86](https://github.com/Alex-Pennington/mARScom-modem/pull/86) | Interference measurements for STANAG 4415. The results describe a different waveform. |
+| [mARScom-station #109](https://github.com/Alex-Pennington/mARScom-station/pull/109) and [suite #56](https://github.com/Alex-Pennington/mARScom/pull/56) | Station test sequencing and release pins. Our browser test runs on Hamlib dummy with null audio. |
+| [mARScom-web #34](https://github.com/Alex-Pennington/mARScom-web/pull/34) | NET screen action keys and visibility tests. The demo checks role and state before enabling station actions. |
+
+Keep the current submodule revision. Compare any proposed 2G decoder changes
+on the same recordings for false detections, sensitivity and CPU time before
+changing the station receiver.

@@ -66,7 +66,7 @@ TEST_BINS += tests/modem/test_bcast_link tests/modem/test_bcast_host tests/modem
 endif
 # The ALE receiver is PC-ALE's decoder: its test needs the submodule.
 ifeq ($(HAVE_ALE),1)
-TEST_BINS += tests/modem/test_ale_engine tests/modem/test_ale_handshake
+TEST_BINS += tests/modem/test_ale_engine tests/modem/test_ale_handshake tests/modem/test_ale_survey tests/modem/test_ale_calls
 endif
 # Browser audio end to end, against a real libdatachannel peer: only where
 # radiod itself builds with WebRTC.
@@ -238,14 +238,14 @@ tests/modem/test_rtp_audio: tests/modem/test_rtp_audio.c modem/rtp_audio.c modem
 	$(CC) $(TEST_CFLAGS) $< modem/rtp_audio.c modem/modem_audio.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
 
 # C++ (the engine and PC-ALE) under the same sanitizer as the test.
-tests/modem/test_ale_handshake: tests/modem/test_ale_handshake.c $(ALE_SRCS) modem/ale_engine.h
+tests/modem/test_ale_handshake: tests/modem/test_ale_handshake.c $(ALE_SRCS) modem/ale_engine.h modem/wale_history.hpp radio/wale_rank.h
 	$(CC) $(TEST_CFLAGS) -c $< -o $@.o
 	$(CC) $(TEST_CFLAGS) -c $(UNITY_SRC) -o $@.unity.o
 	$(CXX) -O1 -g -std=c++17 -w $(SAN_FLAGS) -pthread $(ALE_CXXFLAGS_INC) \
 	    $@.o $@.unity.o $(ALE_SRCS) -o $@ -lm
 	rm -f $@.o $@.unity.o
 
-tests/modem/test_ale_engine: tests/modem/test_ale_engine.c $(ALE_SRCS) modem/ale_engine.h
+tests/modem/test_ale_engine: tests/modem/test_ale_engine.c $(ALE_SRCS) modem/ale_engine.h modem/wale_history.hpp radio/wale_rank.h
 	$(CC) $(TEST_CFLAGS) -c $< -o $@.o
 	$(CC) $(TEST_CFLAGS) -c $(UNITY_SRC) -o $@.unity.o
 	$(CXX) -O1 -g -std=c++17 -Wall $(SAN_FLAGS) -pthread $(ALE_CXXFLAGS_INC) \
@@ -271,10 +271,16 @@ tests/dsp/test_stream_resampler: tests/dsp/test_stream_resampler.c dsp/stream_re
 tests/dsp/test_band_clock: tests/dsp/test_band_clock.c dsp/band_clock.c dsp/band_clock.h
 	$(CC) $(TEST_CFLAGS) -Idsp $< dsp/band_clock.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
 
+tests/modem/test_ale_survey: tests/modem/test_ale_survey.c modem/ale_survey.c modem/ale_survey.h radio/scan_meter.h radio/wale_rank.h
+	$(CC) $(TEST_CFLAGS) $< modem/ale_survey.c $(UNITY_SRC) -lfftw3 -lm -o $@
+
 tests/modem/test_ale_sounding: tests/modem/test_ale_sounding.c modem/ale_sounding.c modem/ale_sounding.h modem/ale_engine.h
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_sounding.c $(UNITY_SRC) -o $@
 
-tests/modem/test_ale_handoff: tests/modem/test_ale_handoff.c modem/ale_handoff.c modem/ale_handoff.h
+tests/modem/test_ale_calls: tests/modem/test_ale_calls.c modem/ale_link.c modem/ale_link.h modem/ale_handoff.c modem/ale_survey.c modem/wale_link.h radio/station_call.h
+	$(CC) $(TEST_CFLAGS) -ffunction-sections -fdata-sections $< modem/ale_handoff.c modem/ale_survey.c $(UNITY_SRC) $(HERMES_LOG_SRC) -Wl,--gc-sections -lm -o $@
+
+tests/modem/test_ale_handoff: tests/modem/test_ale_handoff.c modem/ale_handoff.c modem/ale_handoff.h modem/wale_pdu.h
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/ale_handoff.c $(UNITY_SRC) -o $@ -lm
 
 tests/modem/test_wale_tables: tests/modem/test_wale_tables.c modem/wale_tables.c modem/wale_tables.h
@@ -289,8 +295,8 @@ tests/modem/test_wale_rx: tests/modem/test_wale_rx.c modem/wale_rx.c modem/wale_
 tests/modem/test_wale_link: tests/modem/test_wale_link.c modem/wale_link.c modem/wale_link.h modem/wale_pdu.c modem/wale_pdu.h modem/wale_tx.c modem/wale_tx.h modem/wale_rx.h modem/wale_tables.c modem/wale_tables.h
 	$(CC) $(TEST_CFLAGS) -Imodem $< modem/wale_link.c modem/wale_pdu.c modem/wale_tx.c modem/wale_tables.c $(UNITY_SRC) -lm -o $@
 
-tests/modem/test_wale_audio: tests/modem/test_wale_audio.c modem/wale_audio.c modem/wale_audio.h modem/wale_rx.c modem/wale_rx.h modem/wale_pdu.c modem/wale_pdu.h modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
-	$(CC) $(TEST_CFLAGS) -Imodem $< modem/wale_audio.c modem/wale_rx.c modem/wale_pdu.c modem/wale_tx.c modem/wale_tables.c $(UNITY_SRC) -lm -o $@
+tests/modem/test_wale_audio: tests/modem/test_wale_audio.c radio/radio.h modem/wale_link.c modem/wale_link.h modem/wale_audio.c modem/wale_audio.h modem/wale_rx.c modem/wale_rx.h modem/wale_pdu.c modem/wale_pdu.h modem/wale_tx.c modem/wale_tx.h modem/wale_tables.c modem/wale_tables.h
+	$(CC) $(TEST_CFLAGS) -Imodem $< modem/wale_link.c modem/wale_audio.c modem/wale_rx.c modem/wale_pdu.c modem/wale_tx.c modem/wale_tables.c $(UNITY_SRC) -lm -o $@
 
 tests/utils/test_hf_channel: tests/utils/test_hf_channel.c utils/hf_channel.c utils/hf_channel.h
 	$(CC) $(TEST_CFLAGS) -Iutils $< utils/hf_channel.c $(UNITY_SRC) -o $@ -lm

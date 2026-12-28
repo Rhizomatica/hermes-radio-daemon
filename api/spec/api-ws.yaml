@@ -463,7 +463,8 @@ components:
       summary: |
         The broadcast plane and its queue (GET /broadcasts), the file on the air first:
         an event when a file joins or leaves the queue, goes on the air, or sends frames.
-        Offered while the broadcast plane runs.
+        Offered while the broadcast plane runs. During an ALE hold the queue waits
+        and the receiver stays connected.
       payload:
         allOf:
           - $ref: "#/components/schemas/EventEnvelope"
@@ -475,6 +476,7 @@ components:
                 properties:
                   running: { type: boolean }
                   connected: { type: boolean }
+                  ale_hold: { type: boolean }
                   mode: { type: [string, "null"] }
                   queue:
                     type: array
@@ -622,6 +624,8 @@ components:
         - rtc.offer
         - rtc.close
         - modem.chat.send
+        - ale.rank
+        - ale.lqa_exchange
         - ale.start
         - ale.stop
         - ale.call
@@ -649,16 +653,46 @@ components:
             - $ref: "#/components/schemas/RecordingArgs"
             - $ref: "#/components/schemas/RtcOfferArgs"
             - $ref: "#/components/schemas/ChatSendArgs"
+            - $ref: "#/components/schemas/AleRankArgs"
+            - $ref: "#/components/schemas/AleExchangeArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleStartArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleCallArgs"
+            - $ref: "api-rest.yaml#/components/schemas/AleActionArgs"
             - $ref: "api-rest.yaml#/components/schemas/AleSoundArgs"
             - type: object
               maxProperties: 0
               description: |
                 For `radio.reset_protection`, `rtc.close`, `rig.controls` (readonly; its
                 reply is `RigControls`), and `ale.stop`, `ale.accept`, `ale.reject`,
-                `ale.terminate` (operator; each as its `/ale` REST operation, replying with
+                `ale.terminate` (operator, the last three also take `AleActionArgs`, replying with
                 ALE's state). `ale.sound` takes this too, or `AleSoundArgs`.
+    AleExchangeArgs:
+      title: ale.lqa_exchange (operator)
+      description: |
+        Transmits a two-way 4G measurement exchange. Takes AleExchangeArgs as in
+        POST /ale/lqa-exchange. Omit channels for the whole plan, or give unique
+        frequencies in Hz. Returns AleState with one cancellable call ID.
+      $ref: "api-rest.yaml#/components/schemas/AleExchangeArgs"
+    AleRankArgs:
+      type: object
+      title: ale.rank (readonly)
+      description: |
+        Preview a 4G call while listening or scanning. No tuning or transmission.
+        Returns `to`, `mapped`, `waveform` and `channels` in call order. The top-level
+        waveform is the policy. Each channel has a resolved `waveform` (fast or deep) and
+        includes `frequency_hz`, `sideband`, `quality` (good, unknown, weak, noisy or unanswered),
+        `rx_snr_db` and `peer_snr_db` in 3 kHz, with UTC timestamps `rx_at`, `peer_at`
+        and `unanswered_at`. Missing or expired measurements and dates are null.
+        Scan adds local `noise_db`, `noise_unit` (dBFS on sBitx, dB_S9 on Hamlib) and
+        `noise_at` for the latest eligible level. `occupancy_pct` is the percent of recent
+        completed receive dwells with activity. `dwells` is the sample count (0 to 16)
+        and `observed_at` the latest dwell time. Unavailable readings are null.
+        An unmapped peer cannot be called in 4G. Listen returns only the dial.
+      additionalProperties: false
+      required: [to]
+      properties:
+        to: {type: string, pattern: '^[A-Z0-9@?]{1,15}$'}
+        waveform: {type: string, enum: [deep, fast, auto]}
     RadioSetArgs:
       type: object
       title: radio.set (operator)
@@ -793,6 +827,7 @@ components:
       title: modem.chat.send (user)
       description: |
         The broadcast plane sends in the station's listen mode (`modem.config.listen_mode`).
+        A broadcast returns `busy` while ALE holds the channel, including a data link.
         The `arq` plane needs an ARQ session up; without one the reply is `no_link`.
       required: [plane, text]
       properties:

@@ -1,6 +1,7 @@
 package ale_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -54,8 +55,11 @@ func TestStartCallStop(t *testing.T) {
 	if r := e.Cmd("ale.call", `{"to":"SAM"}`); errCode(r) != "busy" {
 		t.Fatalf("second call = %v, want busy", r)
 	}
+	if r := e.Do("POST", "/ale/terminate", ""); r.Status != 200 || r.JSON(t)["state"] != "SCANNING" {
+		t.Fatalf("cancel outgoing call = %d %s", r.Status, r.Body)
+	}
 	if r := e.Do("POST", "/ale/terminate", ""); r.Status != 409 {
-		t.Fatalf("terminate while calling = %d, want 409", r.Status)
+		t.Fatalf("terminate while idle = %d, want 409", r.Status)
 	}
 	r = e.Do("POST", "/ale/stop", "")
 	if r.Status != 200 || r.JSON(t)["mode"] != "monitor" || r.JSON(t)["owner"] != "none" {
@@ -209,6 +213,8 @@ func TestCallHandoffTokens(t *testing.T) {
 	for _, body := range []string{
 		`{"to":"SAM","handoff":"fax"}`,
 		`{"to":"SAM","handoff":"voice","voice_mode":"am"}`,
+		`{"to":"SAM","handoff":"voice","amd":"^D"}`,
+		`{"to":"SAM","handoff":"data","amd":"^V:RADE"}`,
 		`{"to":"SAM","voice_mode":"rade"}`,
 	} {
 		if r := e.Do("POST", "/ale/call", body); r.Status != 422 {
@@ -268,6 +274,7 @@ func TestWaveform(t *testing.T) {
 	for _, c := range []struct{ body, wf string }{
 		{`{"to":"SAM","generation":"4g","waveform":"fast"}`, "fast"},
 		{`{"to":"SAM","generation":"4g","waveform":"deep"}`, "deep"},
+		{`{"to":"SAM","generation":"4g","waveform":"auto"}`, "auto"},
 		{`{"to":"SAM","generation":"4g"}`, ""},
 	} {
 		if r := e.Do("POST", "/ale/start", `{"mode":"listen"}`); r.Status != 200 {
@@ -310,5 +317,145 @@ func TestWaveform(t *testing.T) {
 	}
 	if got := e.Radio.AleLastWaveform(); got != "deep" {
 		t.Errorf("call asked for %q, want deep", got)
+	}
+}
+
+func TestSessionGuardsAndReadiness(t *testing.T) {
+	e := testapi.New(t)
+	st := rad.AleState{Running: true, Mode: "listen", State: "HANDSHAKE", Peer: "SAM", CallWaiting: true,
+		Call: rad.AleSession{ID: 91, Incoming: true, Peer: "SAM", Generation: "2g", Service: "voice", VoiceMode: "rade", StartedMs: 1000}}
+	e.Radio.SetAle(st)
+	s := e.Do("GET", "/ale", "").JSON(t)
+	if c := s["call"].(map[string]any); c["phase"] != "ringing" || c["id"] != "91" || s["voice_ready"] != false || s["rade_snr_db"] != nil {
+		t.Fatalf("incoming %v", s)
+	}
+	for _, x := range []string{"null", `"0"`, `""`, `"091"`, "91"} {
+		if r := e.Do("POST", "/ale/accept", `{"call_id":`+x+`}`); r.Status != 422 {
+			t.Fatalf("invalid ID %s: %d %s", x, r.Status, r.Body)
+		}
+	}
+	if r := e.Do("POST", "/ale/reject", `{"call_id":"90"}`); r.Status != 409 {
+		t.Fatalf("stale reject: %d %s", r.Status, r.Body)
+	}
+	if r := e.Cmd("ale.accept", `{"call_id":"91"}`); r["ok"] != true {
+		t.Fatalf("accept: %v", r)
+	}
+	st.State, st.CallWaiting, st.VoiceReady, st.Call.LinkedMs = "LINKED", false, true, 2000
+	e.Radio.SetAle(st)
+	s = e.Do("GET", "/ale", "").JSON(t)
+	if s["voice_ready"] != true || s["rade_sync"] != false || s["rade_snr_db"] != nil {
+		t.Fatalf("ready without sync %v", s)
+	}
+	st.RadeSync, st.RadeSNRdB = true, -1.5
+	e.Radio.SetAle(st)
+	s = e.Do("GET", "/ale", "").JSON(t)
+	if s["rade_snr_db"] != -1.5 || s["rade_sync"] != true {
+		t.Fatalf("SNR %v", s)
+	}
+	if r := e.Cmd("ale.terminate", `{"call_id":"90"}`); errCode(r) != "busy" {
+		t.Fatalf("stale hangup %v", r)
+	}
+	if r := e.Do("POST", "/ale/terminate", `{"call_id":"91"}`); r.Status != 200 {
+		t.Fatalf("hangup %d %s", r.Status, r.Body)
+	}
+}
+
+func TestRank(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	if r := e.Cmd("ale.rank", `{"to":"SAM"}`); errCode(r) != "not_supported" {
+		t.Fatalf("monitor %v", r)
+	}
+	e.Cmd("ale.start", `{"mode":"listen"}`)
+	for _, invalid := range []string{`{}`, `{"to":"bad"}`, `{"to":"SAM","waveform":"unknown"}`, `{"to":"SAM","ptt":true}`} {
+		if r := e.Cmd("ale.rank", invalid); r["ok"] != false {
+			t.Fatalf("accepted %s", invalid)
+		}
+	}
+	r := e.Cmd("ale.rank", `{"to":"SAM","waveform":"deep"}`)
+	p, _ := r["data"].(map[string]any)
+	if p["to"] != "SAM" || p["mapped"] != false || p["waveform"] != "deep" || e.Radio.AleState().Call.ID != 0 {
+		t.Fatalf("preview %v", r)
+	}
+}
+
+func TestWaleSetup(t *testing.T) {
+	e := testapi.New(t)
+	st := rad.AleState{Running: true, Mode: "scan", State: "TERMINATING", Generation: "4g",
+		Call: rad.AleSession{ID: 67, Generation: "4g", Peer: "SAM", WaleWaveform: "deep", WaleAttempt: 2, WaleChannels: 3}}
+	read := func() map[string]any {
+		t.Helper()
+		e.Radio.SetAle(st)
+		return e.Do("GET", "/ale", "").JSON(t)["call"].(map[string]any)
+	}
+	// A timeout termination ends only this attempt. A cancellation
+	// ends the entire call and disables the operator's cancel control.
+	c := read()
+	w := c["wale"].(map[string]any)
+	if c["phase"] != "calling" || w["attempt"] != 2.0 || w["channels"] != 3.0 || w["rx_snr_db"] != nil || w["peer_snr_db"] != nil {
+		t.Fatalf("retry %v", c)
+	}
+	st.Ending = true
+	if c := read(); c["phase"] != "ending" {
+		t.Fatalf("cancel %v", c)
+	}
+	st.Ending, st.State, st.Call.LinkedMs = false, "LINKED", 1000
+	st.Call.WaleRXValid, st.Call.WaleRXDB = true, -2.5
+	st.Call.WalePeerValid, st.Call.WalePeerDB = true, 0
+	w = read()["wale"].(map[string]any)
+	if w["rx_snr_db"] != -2.5 || w["peer_snr_db"] != 0.0 {
+		t.Fatalf("setup SNR %v", w)
+	}
+	st.Call.Incoming = true
+	st.Call.WaleRXDB = float32(math.NaN())
+	w = read()["wale"].(map[string]any)
+	if w["attempt"] != nil || w["channels"] != nil || w["rx_snr_db"] != nil || w["peer_snr_db"] != nil {
+		t.Fatalf("incoming %v", w)
+	}
+	st.Call.Generation = "2g"
+	if c := read(); c["wale"] != nil {
+		t.Fatalf("2G %v", c)
+	}
+}
+
+func TestWebRTCIsNotAVoiceMode(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	if r := e.Do("POST", "/ale/call", `{"to":"SAM","handoff":"voice","voice_mode":"webrtc"}`); r.Status != 422 {
+		t.Fatalf("unexpected result %d %s", r.Status, r.Body)
+	}
+}
+
+func TestLQAExchange(t *testing.T) {
+	e := testapi.New(t)
+	running(e)
+	e.Cmd("ale.start", `{"mode":"listen"}`)
+	for _, body := range []string{
+		`{}`,
+		`{"to":"bad"}`,
+		`{"to":"SAM","waveform":"slow"}`,
+		`{"to":"SAM","amd":"HI"}`,
+		`{"to":"SAM","handoff":"data"}`,
+		`{"to":"SAM","channels":[]}`,
+		`{"to":"SAM","channels":null}`,
+		`{"to":"SAM","channels":[7050000,7050000]}`,
+		`{"to":"SAM","channels":[0]}`,
+		`{"to":"SAM","channels":[-1]}`,
+		`{"to":"SAM","channels":[4294967296]}`,
+		`{"to":"SAM","channels":[7050000,7060000]}`,
+	} {
+		if r := e.Cmd("ale.lqa_exchange", body); r["ok"] != false || e.Radio.AleState().Call.ID != 0 {
+			t.Fatalf("invalid request %s: %v", body, r)
+		}
+	}
+	r := e.Cmd("ale.lqa_exchange", `{"to":"SAM","waveform":"auto","channels":[7050000]}`)
+	c := e.Radio.AleState().Call
+	if r["ok"] != true || c.Service != "lqa" || c.WaleWaveform != "deep" || e.Radio.AleLastWaveform() != "auto" {
+		t.Fatalf("exchange %v", r)
+	}
+	e.Cmd("ale.stop", `{}`)
+	e.Cmd("ale.start", `{"mode":"listen"}`)
+	if r := e.Do("POST", "/ale/lqa-exchange", `{"to":"SAM"}`); r.Status != 200 {
+		t.Fatalf("REST %d %s", r.Status, r.Body)
 	}
 }

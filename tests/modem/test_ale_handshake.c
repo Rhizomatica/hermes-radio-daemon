@@ -99,6 +99,7 @@ static void st_event(const ale_link_event *ev, void *user)
 /* A channel list both stations scan (config/ale-channels.ale's three). */
 #define CHANNEL_LIST "7050000 USB a\n7060000 USB b\n7070000 USB c\n"
 static char channel_file[64];
+static const char *history_file;
 /* As stations scan (radio.h ALE_SCAN_DWELL_MS_DEFAULT): two word periods. */
 #define SCAN_DWELL_MS 784
 
@@ -121,6 +122,7 @@ static void start_on(station *s, const char *name, bool manual_accept, const cha
     strcpy(cfg.self, name);
     cfg.manual_accept = manual_accept;
     cfg.channel_file = channels;
+    cfg.lqa_file = history_file;
     if (channels)
         cfg.scan_dwell_ms = SCAN_DWELL_MS;
     cfg.accept_timeout_ms = 20000;
@@ -223,8 +225,172 @@ void setUp(void)
 }
 void tearDown(void)
 {
+    history_file = NULL;
     ale_engine_destroy(sam.e);
     ale_engine_destroy(bob.e);
+    sam.e = bob.e = NULL;
+}
+
+static wale_plan plan_for(const char *peer, bool fast, int64_t now)
+{
+    wale_plan plan = { .count = 4, .fast = fast, .channels = {
+        { .hz = 9100000 }, { .hz = 11100000 }, { .hz = 5100000 }, { .hz = 7100000, .usb = true }
+    }};
+    ale_engine_rank(sam.e, peer, &plan, now);
+    return plan;
+}
+
+static void test_wale_uses_peer_lqa_without_reordering_ties(void)
+{
+    start(&sam, "SAM", false);
+    const int64_t t = 1800000000000LL;
+    ale_engine_record_rx(sam.e, "BOB", 5100000, 5, t);
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 20, t);
+    wale_plan p = plan_for("ALICE", true, t);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[0].hz);
+    p = plan_for("BOB", true, t);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[0].hz);
+    TEST_ASSERT_TRUE(p.channels[0].usb);
+    TEST_ASSERT_EQUAL_UINT(5100000, p.channels[1].hz);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[2].hz);
+    TEST_ASSERT_EQUAL_UINT(11100000, p.channels[3].hz);
+
+    ale_engine_record_confirm(sam.e, "BOB", 7100000, -5, t);
+    p = plan_for("BOB", true, t);
+    TEST_ASSERT_EQUAL_UINT(5100000, p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_UNKNOWN, p.channels[1].quality);
+    TEST_ASSERT_EQUAL_UINT(WALE_WEAK, p.channels[3].quality);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[3].hz);
+    TEST_ASSERT_EQUAL_FLOAT(20, p.channels[3].rx_db);
+    TEST_ASSERT_EQUAL_FLOAT(-5, p.channels[3].peer_db);
+    p = plan_for("BOB", false, t);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[1].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_GOOD, p.channels[1].quality);
+    ale_engine_record_miss(sam.e, "BOB", 9100000, t);
+    p = plan_for("BOB", false, t);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[3].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[3].quality);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[3].rx_ms);
+    ale_engine_record_confirm(sam.e, "BOB", 9100000, 0, t+1);
+    p = plan_for("BOB", false, t+1);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[1].hz);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[1].missed_ms);
+}
+
+static void test_wale_unanswered_sweep_keeps_ranking(void)
+{
+    start(&sam, "SAM", false);
+    const int64_t t = 1800000000000LL;
+    const uint32_t hz[] = {7100000, 5100000, 11100000, 9100000};
+    const float db[] = {18, 9, 3, -6};
+    for (unsigned i = 0; i < 4; i++)
+    {
+        ale_engine_record_rx(sam.e, "BOB", hz[i], db[i], t);
+        ale_engine_record_miss(sam.e, "BOB", hz[i], t+1);
+    }
+    wale_plan p = plan_for("BOB", false, t+2);
+    for (unsigned i = 0; i < 4; i++)
+    {
+        TEST_ASSERT_EQUAL_UINT(hz[i], p.channels[i].hz);
+        TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[i].quality);
+    }
+    ale_engine_record_rx(sam.e, "BOB", hz[1], 9, t+3600000);
+    p = plan_for("BOB", false, t+3600000);
+    TEST_ASSERT_EQUAL_UINT(hz[1], p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_GOOD, p.channels[0].quality);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[0].missed_ms);
+    TEST_ASSERT_EQUAL_UINT(hz[0], p.channels[1].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[1].quality);
+}
+
+static void test_wale_noisy_channel_is_tried_late(void)
+{
+    start(&sam, "SAM", false);
+    const int64_t t = 1800000000000LL;
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 20, t);
+    ale_engine_record_rx(sam.e, "BOB", 9100000, -8, t);
+    wale_plan p = { .count = 4, .noise_margin_db = 10, .channels = {
+        { .hz = 7100000, .survey = { .noise_ms = t, .noise_db = -25 } },
+        { .hz = 9100000, .survey = { .noise_ms = t, .noise_db = -60 } },
+        { .hz = 5100000, .survey = { .noise_ms = t, .noise_db = -50 } },
+        { .hz = 11100000 }
+    }};
+    ale_engine_rank(sam.e, "BOB", &p, t);
+    TEST_ASSERT_EQUAL_UINT(4, p.count);
+    TEST_ASSERT_EQUAL_UINT(5100000, p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT(WALE_UNKNOWN, p.channels[1].quality);
+    TEST_ASSERT_EQUAL_UINT(WALE_WEAK, p.channels[2].quality);
+    TEST_ASSERT_EQUAL_UINT(WALE_NOISY, p.channels[3].quality);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[3].hz);
+    TEST_ASSERT_EQUAL_FLOAT(-25, p.channels[3].survey.noise_db);
+    p.channels[3].survey.noise_db = -40; /* exactly at the margin */
+    ale_engine_rank(sam.e, "BOB", &p, t);
+    TEST_ASSERT_EQUAL_UINT(WALE_GOOD, p.channels[0].quality);
+    ale_engine_record_miss(sam.e, "BOB", 7100000, t);
+    p.channels[0].survey.noise_db = -25;
+    ale_engine_rank(sam.e, "BOB", &p, t);
+    TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[3].quality);
+}
+
+static void test_auto_waveform_per_attempt(void)
+{
+    start(&sam, "SAM", false);
+    const int64_t t = 1800000000000LL;
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 10, t);
+    ale_engine_record_confirm(sam.e, "BOB", 7100000, 10, t);
+    ale_engine_record_rx(sam.e, "BOB", 9100000, 15, t);
+    ale_engine_record_rx(sam.e, "BOB", 5100000, 15, t);
+    ale_engine_record_confirm(sam.e, "BOB", 5100000, 9, t);
+    wale_plan p = plan_for("BOB", false, t);
+    p.auto_waveform = true;
+    ale_engine_rank(sam.e, "BOB", &p, t);
+    for (unsigned i = 0; i < p.count; i++)
+        TEST_ASSERT_EQUAL_INT(p.channels[i].hz == 7100000, p.channels[i].fast);
+    ale_engine_record_miss(sam.e, "BOB", 7100000, t);
+    ale_engine_rank(sam.e, "BOB", &p, t);
+    for (unsigned i = 0; i < p.count; i++)
+        TEST_ASSERT_FALSE(p.channels[i].fast);
+    ale_engine_record_confirm(sam.e, "BOB", 7100000, 15, t + 1);
+    ale_engine_rank(sam.e, "BOB", &p, t + 86400000);
+    for (unsigned i = 0; i < p.count; i++)
+        TEST_ASSERT_FALSE(p.channels[i].fast);
+}
+
+static void test_wale_age_and_restart(void)
+{
+    char path[] = "/tmp/wale-lqa-XXXXXX";
+    int fd = mkstemp(path);
+    TEST_ASSERT_TRUE(fd >= 0);
+    close(fd);
+    unlink(path);
+    history_file = path;
+    start(&sam, "SAM", false);
+    const int64_t t = 1800000000000LL, day = 86400000;
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 10, t);
+    ale_engine_record_confirm(sam.e, "BOB", 7100000, -8, t);
+    ale_engine_record_miss(sam.e, "BOB", 5100000, t);
+    ale_engine_record_rx(sam.e, "BOB", 7100000, 20, t + 1000);
+    ale_engine_link_stop(sam.e);
+    ale_engine_destroy(sam.e);
+    start(&sam, "SAM", false);
+    unlink(path);
+    wale_plan p = plan_for("BOB", false, t + 1000);
+    TEST_ASSERT_EQUAL_UINT(WALE_MISSED, p.channels[3].quality);
+    TEST_ASSERT_EQUAL_UINT(WALE_WEAK, p.channels[2].quality);
+    TEST_ASSERT_EQUAL_FLOAT(15, p.channels[2].rx_db);
+    TEST_ASSERT_EQUAL_FLOAT(-8, p.channels[2].peer_db);
+    p = plan_for("BOB", false, t + day);
+    TEST_ASSERT_EQUAL_UINT(7100000, p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[0].peer_ms);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[3].missed_ms);
+    p = plan_for("BOB", false, t + day + 1000);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[0].hz);
+    TEST_ASSERT_EQUAL_UINT64(0, p.channels[3].rx_ms);
+    p = plan_for("BOB", false, t + (1LL << 32) + 1001);
+    TEST_ASSERT_EQUAL_UINT(9100000, p.channels[0].hz);
+    ale_engine_record_rx(sam.e, "BOB", 7100000, -9, t + day + 1001);
+    p = plan_for("BOB", false, t + day + 1001);
+    TEST_ASSERT_EQUAL_FLOAT(-9, p.channels[3].rx_db);
 }
 
 static void test_call_links_and_terminates(void)
@@ -477,6 +643,26 @@ static void test_manual_accept_waits_then_links(void)
     TEST_ASSERT_TRUE_MESSAGE(run_until_both("LINKED", CALL_SECONDS * 1000), "no link after accept");
 }
 
+static void test_decline_unsupported_voice_silently(void)
+{
+    start(&sam, "SAM", false);
+    start(&bob, "BOB", true);
+    run(1000);
+    TEST_ASSERT_TRUE(ale_engine_call(sam.e, "BOB", "^V:RADE"));
+    for (unsigned t = 0; t < CALL_SECONDS * 1000 && !find(&bob, ALE_EV_CALL); t += 100)
+        run(100);
+    TEST_ASSERT_TRUE(waiting(&bob));
+    const ale_link_event *amd = find(&bob, ALE_EV_AMD);
+    TEST_ASSERT_NOT_NULL(amd);
+    TEST_ASSERT_TRUE(amd < find(&bob, ALE_EV_CALL));
+    TEST_ASSERT_EQUAL_STRING("^V:RADE", amd->text);
+    TEST_ASSERT_TRUE(ale_engine_cancel(bob.e, false));
+    run(1000);
+    TEST_ASSERT_FALSE(waiting(&bob));
+    TEST_ASSERT_EQUAL_UINT64(0, bob.txq_max);
+    TEST_ASSERT_NULL(find(&bob, ALE_EV_LINKED));
+}
+
 static void test_reject_gives_no_link(void)
 {
     start(&sam, "SAM", false);
@@ -532,6 +718,11 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_bad_addresses_and_text_are_refused);
+    RUN_TEST(test_wale_uses_peer_lqa_without_reordering_ties);
+    RUN_TEST(test_wale_unanswered_sweep_keeps_ranking);
+    RUN_TEST(test_wale_age_and_restart);
+    RUN_TEST(test_wale_noisy_channel_is_tried_late);
+    RUN_TEST(test_auto_waveform_per_attempt);
     RUN_TEST(test_call_links_and_terminates);
     RUN_TEST(test_shared_prefix_link_and_terminate);
     RUN_TEST(test_no_empty_keyups);
@@ -544,6 +735,7 @@ int main(void)
     RUN_TEST(test_link_held_while_handed_over);
     RUN_TEST(test_manual_accept_waits_then_links);
     RUN_TEST(test_reject_gives_no_link);
+    RUN_TEST(test_decline_unsupported_voice_silently);
     RUN_TEST(test_a_call_answered_by_itself_does_not_wait);
     return UNITY_END();
 }

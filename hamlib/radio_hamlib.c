@@ -1555,8 +1555,13 @@ static void hamlib_poll_s_meter(radio *radio_h)
     if (!rig)
         return;
 
+    uint64_t ticket = atomic_load(&radio_h->ale_meter);
     if (hamlib_read_level_int(rig, RIG_LEVEL_STRENGTH, &strength))
+    {
         radio_h->s_meter_db = strength;
+        if (ticket && radio_h->txrx_state == IN_RX)
+            scan_meter_publish(&radio_h->ale_meter, ticket, strength);
+    }
 }
 
 /* Close and reopen a CAT port that stopped answering (see CAT_LOST_MS), from

@@ -450,6 +450,67 @@ static void test_fast_noisy_preamble(void)
     TEST_ASSERT_EQUAL_INT(found, good);
 }
 
+/* A 167 ms burst over the data makes several wrong Walsh words dominate
+ * the first Viterbi pass. Optionally set the preamble M bit in error. */
+static void deep_data_burst(const uint8_t pdu[WALE_PDU_OCTETS], bool bad_header, events *e)
+{
+    audio a = {0};
+    srand(SEED);
+    audio_silence(&a, GAP_S);
+    size_t start = a.n;
+    damage_dibit = bad_header ? 1 : -1;
+    damage_value = 1;
+    audio_transmission(&a, WALE_WAVEFORM_DEEP, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu, 1, "awgn", -19.0);
+    damage_dibit = -1;
+    audio_silence(&a, GAP_S);
+    audio_noise(&a, TX_POWER, DEEP_SNR_DB);
+    audio burst = { .x = a.x + start + WALE_RX_RATE * 3 / 4, .n = WALE_RX_RATE / 6 };
+    audio_noise(&burst, TX_POWER, -21.0);
+    receive(&a, e);
+    free(a.x);
+    TEST_ASSERT_EQUAL_INT(1, e->n);
+    TEST_ASSERT_EQUAL_INT(bad_header, e->ev[0].more);
+}
+
+static const wale_lsu burst_req = { .type = WALE_LSU_REQ, .caller = 1, .called = 2,
+                                    .code = WALE_TRAFFIC_LQA, .vec_a = WALE_SUBCH_3KHZ };
+
+static void test_deep_data_burst(void)
+{
+    uint8_t pdu[WALE_PDU_OCTETS];
+    TEST_ASSERT_TRUE(wale_lsu_pack(&burst_req, pdu));
+    for (int bad_header = 0; bad_header <= 1; bad_header++)
+    {
+        events e;
+        deep_data_burst(pdu, bad_header, &e);
+        TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu, e.ev[0].pdu, WALE_PDU_OCTETS);
+    }
+}
+
+/* The same retry can read these bytes, but only a stand-alone LSU with
+ * a valid CRC may replace the failed primary result. */
+static void test_deep_burst_rejects_other_pdus(void)
+{
+    uint8_t pdu[WALE_PDU_OCTETS];
+    events e;
+    wale_lsu l = burst_req;
+    l.more = true;
+    TEST_ASSERT_TRUE(wale_lsu_pack(&l, pdu));
+    deep_data_burst(pdu, false, &e);
+    TEST_ASSERT_FALSE(e.ev[0].crc_ok);
+
+    pdu[0] = TEST_PROTO << WALE_PDU_PROTO_SHIFT;
+    wale_crc_fill(pdu);
+    deep_data_burst(pdu, false, &e);
+    TEST_ASSERT_FALSE(e.ev[0].crc_ok);
+
+    TEST_ASSERT_TRUE(wale_lsu_pack(&burst_req, pdu));
+    pdu[WALE_PDU_CRC_OCTET] ^= 1;
+    deep_data_burst(pdu, false, &e);
+    TEST_ASSERT_FALSE(e.ev[0].crc_ok);
+}
+
 /* The receiver times itself on the strongest path in the preamble, here
  * the later one; when that one fades and the earlier one takes over, the
  * data must still decode, and nothing else be reported. */
@@ -749,6 +810,8 @@ int main(void)
     RUN_TEST(test_fast_weak);
     RUN_TEST(test_fast_weak_paths);
     RUN_TEST(test_fast_noisy_preamble);
+    RUN_TEST(test_deep_data_burst);
+    RUN_TEST(test_deep_burst_rejects_other_pdus);
     RUN_TEST(test_deep_handover);
     RUN_TEST(test_fast_handover);
     RUN_TEST(test_fast_late_handover);

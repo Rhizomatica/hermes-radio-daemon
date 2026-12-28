@@ -99,6 +99,47 @@ func (binding) Recording(start bool, stream string) (bool, bool, error) {
 	return bool(rx), bool(tx), err
 }
 
+func session(c C.station_call) AleSession {
+	a := AleSession{ID: uint64(c.id), StartedMs: int64(c.started_ms), LinkedMs: int64(c.linked_ms), EndedMs: int64(c.ended_ms),
+		Peer: cstr(c.peer[:]), Generation: AleGenerations[int(c.generation)], Service: AleHandoffs[int(c.service)],
+		Reason: cstr(c.reason[:]), FrequencyHz: uint32(c.hz), Incoming: bool(c.incoming)}
+	if a.Generation == "4g" {
+		if bool(c.lqa) {
+			a.Service = "lqa"
+		}
+		a.WaleWaveform = "deep"
+		if bool(c.wale_fast) {
+			a.WaleWaveform = "fast"
+		}
+		a.WaleAttempt, a.WaleChannels = uint8(c.wale_attempt), uint8(c.wale_channels)
+		a.WaleRXValid, a.WaleRXDB = bool(c.wale_rx_valid), float32(c.wale_rx_db)
+		a.WalePeerValid, a.WalePeerDB = bool(c.wale_peer_valid), int(c.wale_peer_db)
+	}
+	if a.Service == "voice" {
+		a.VoiceMode = "ssb"
+		if bool(c.rade) {
+			a.VoiceMode = "rade"
+		}
+	}
+	return a
+}
+
+func (binding) AleWaleMapped(peer string) bool {
+	name := C.CString(peer)
+	defer C.free(unsafe.Pointer(name))
+	return bool(C.radiod_api_ale_wale_mapped(name))
+}
+
+func (binding) AleHistory() []AleSession {
+	var buf [C.STATION_CALL_HISTORY]C.station_call
+	n := int(C.radiod_api_ale_history(&buf[0], C.size_t(len(buf))))
+	out := make([]AleSession, n)
+	for i := range out {
+		out[i] = session(buf[i])
+	}
+	return out
+}
+
 func (binding) AleState() AleState {
 	var c C.radiod_api_ale_state
 	C.radiod_api_ale_state_get(&c)
@@ -121,6 +162,8 @@ func (binding) AleState() AleState {
 		Generation:      AleGenerations[int(c.generation)],
 		CallsGeneration: AleGenerations[int(c.calls_generation)],
 		CallWaiting:     bool(c.call_waiting),
+		Call:            session(c.call), VoiceReady: bool(c.voice_ready), Ending: bool(c.ending), ARQActive: bool(c.arq_active),
+		RadeSync: bool(c.rade_sync), RadeSNRdB: float32(c.rade_snr_db),
 	}
 	if int(c.mode) < len(AleModes) {
 		st.Mode = AleModes[c.mode]
@@ -151,7 +194,7 @@ func (binding) AleEvents(after uint64, max int) ([]AleEvent, uint64, error) {
 	for i := 0; i < n; i++ {
 		e := buf[i]
 		ev := AleEvent{
-			Seq:         uint64(e.seq),
+			Seq: uint64(e.seq), CallID: uint64(e.call_id),
 			TimeMs:      int64(e.time_ms),
 			Kind:        AleKinds[int(e.kind)],
 			Peer:        cstr(e.peer[:]),
@@ -174,10 +217,16 @@ func (binding) AleStart(mode string) error {
 	defer C.free(unsafe.Pointer(cs))
 	return codeErr(int(C.radiod_api_ale_start(cs)))
 }
-func (binding) AleStop() error      { return codeErr(int(C.radiod_api_ale_stop())) }
-func (binding) AleAccept() error    { return codeErr(int(C.radiod_api_ale_accept())) }
-func (binding) AleReject() error    { return codeErr(int(C.radiod_api_ale_reject())) }
-func (binding) AleTerminate() error { return codeErr(int(C.radiod_api_ale_terminate())) }
+func (binding) AleStop() error { return codeErr(int(C.radiod_api_ale_stop())) }
+func (binding) AleAccept(id uint64) error {
+	return codeErr(int(C.radiod_api_ale_accept(C.uint64_t(id))))
+}
+func (binding) AleReject(id uint64) error {
+	return codeErr(int(C.radiod_api_ale_reject(C.uint64_t(id))))
+}
+func (binding) AleTerminate(id uint64) error {
+	return codeErr(int(C.radiod_api_ale_terminate(C.uint64_t(id))))
+}
 func (binding) AleSound(twas bool, generation, waveform string) error {
 	cg := C.CString(generation)
 	defer C.free(unsafe.Pointer(cg))
@@ -185,7 +234,59 @@ func (binding) AleSound(twas bool, generation, waveform string) error {
 	defer C.free(unsafe.Pointer(cw))
 	return codeErr(int(C.radiod_api_ale_sound(C.bool(twas), cg, cw)))
 }
-func (binding) AleCall(to, amd, generation, waveform string) error {
+
+func (binding) AleRank(peer, waveform string) (WalePlan, error) {
+	ct := C.CString(peer)
+	defer C.free(unsafe.Pointer(ct))
+	cw := C.CString(waveform)
+	defer C.free(unsafe.Pointer(cw))
+	var p C.wale_plan
+	if err := codeErr(int(C.radiod_api_ale_rank(ct, cw, &p))); err != nil {
+		return WalePlan{}, err
+	}
+	out := WalePlan{Mapped: bool(p.mapped), Waveform: "deep"}
+	if bool(p.auto_waveform) {
+		out.Waveform = "auto"
+	} else if bool(p.fast) {
+		out.Waveform = "fast"
+	}
+	labels := [...]string{C.WALE_GOOD: "good", C.WALE_UNKNOWN: "unknown", C.WALE_WEAK: "weak", C.WALE_MISSED: "unanswered", C.WALE_NOISY: "noisy"}
+	for _, q := range p.channels[:p.count] {
+		wf := "deep"
+		if bool(q.fast) {
+			wf = "fast"
+		}
+		out.Channels = append(out.Channels, WaleChannel{
+			Waveform: wf,
+			Hz:       uint32(q.hz), USB: bool(q.usb), Quality: labels[q.quality],
+			RXDB: float32(q.rx_db), PeerDB: float32(q.peer_db),
+			RXMs: int64(q.rx_ms), PeerMs: int64(q.peer_ms), MissedMs: int64(q.missed_ms),
+			NoiseDB: float32(q.survey.noise_db), NoiseDBFS: bool(p.noise_dbfs), NoiseMS: int64(q.survey.noise_ms),
+			Dwells: uint8(q.survey.dwells), OccupancyPct: uint8(q.survey.occupancy_pct), ObservedMS: int64(q.survey.observed_ms),
+		})
+	}
+	return out, nil
+}
+
+func (binding) AleLQA(to, waveform string, channels []uint32) (uint64, error) {
+	var selected C.wale_selection
+	if len(channels) > len(selected.hz) {
+		return 0, ErrInvalid
+	}
+	selected.count = C.uint(len(channels))
+	for i, hz := range channels {
+		selected.hz[i] = C.uint32_t(hz)
+	}
+	ct := C.CString(to)
+	defer C.free(unsafe.Pointer(ct))
+	cw := C.CString(waveform)
+	defer C.free(unsafe.Pointer(cw))
+	var id C.uint64_t
+	err := codeErr(int(C.radiod_api_ale_lqa(ct, cw, &selected, &id)))
+	return uint64(id), err
+}
+
+func (binding) AleCall(to, amd, generation, waveform string) (uint64, error) {
 	ct := C.CString(to)
 	defer C.free(unsafe.Pointer(ct))
 	ca := C.CString(amd)
@@ -194,13 +295,19 @@ func (binding) AleCall(to, amd, generation, waveform string) error {
 	defer C.free(unsafe.Pointer(cg))
 	cw := C.CString(waveform)
 	defer C.free(unsafe.Pointer(cw))
-	return codeErr(int(C.radiod_api_ale_call(ct, ca, cg, cw)))
+	var id C.uint64_t
+	err := codeErr(int(C.radiod_api_ale_call(ct, ca, cg, cw, &id)))
+	return uint64(id), err
 }
 
 func (binding) DigiSend(text string) error {
 	ct := C.CString(text)
 	defer C.free(unsafe.Pointer(ct))
 	return codeErr(int(C.radiod_api_digi_send(ct)))
+}
+
+func (binding) ReleasePTT(conn int64) {
+	C.radiod_api_release_ptt(C.long(conn))
 }
 
 func (binding) PTT(conn int64, on bool) error {
@@ -617,7 +724,7 @@ func (binding) Broadcast() (Broadcast, error) {
 		return Broadcast{}, err
 	}
 	return Broadcast{
-		Running: bool(b.running), Connected: bool(b.connected),
+		Running: bool(b.running), Connected: bool(b.connected), ALEHold: bool(b.ale_hold),
 		Mode: int(b.mode), ModeName: cstr(b.mode_name[:]),
 		TxDir: cstr(b.tx_dir[:]), RxDir: cstr(b.rx_dir[:]),
 		State: BroadcastState(b.state), Path: cstr(b.path[:]), Name: cstr(b.name[:]),

@@ -221,7 +221,7 @@ ALE_CXXFLAGS_INC = -I$(PCALE_DIR)/include -Imodem
 ALE_CXXFLAGS = -O2 -std=c++17 -Wall -MMD -MP $(ALE_CXXFLAGS_INC)
 ifeq ($(HAVE_ALE),1)
 CFLAGS          += -DHAVE_ALE=1
-DAEMON_TOP_OBJS += modem/ale_link.o modem/ale_handoff.o modem/ale_sounding.o $(ALE_OBJS) $(WALE_OBJS)
+DAEMON_TOP_OBJS += modem/ale_link.o modem/ale_handoff.o modem/ale_sounding.o modem/ale_survey.o $(ALE_OBJS) $(WALE_OBJS)
 LDFLAGS         += -lstdc++
 $(ALE_OBJS): %.o: %.cpp
 	$(CXX) $(ALE_CXXFLAGS) $(ALE_WARN) -c $< -o $@
@@ -264,7 +264,7 @@ HAVE_GO_API ?= $(if $(shell command -v $(GO) 2>/dev/null),1,0)
 ifeq ($(HAVE_GO_API),1)
 CFLAGS += -DHAVE_GO_API=1
 GO_API_SRCS := $(shell find $(GO_API_DIR) -name '*.go' -o -name '*.yaml' -o -name '*.sql' -o -name go.mod -o -name go.sum)
-$(GO_API_LIB) $(GO_API_DIR)/libhermes_api.h &: $(GO_API_SRCS) api/radiod_api.h vendor/hermes_log/hermes_log.h
+$(GO_API_LIB) $(GO_API_DIR)/libhermes_api.h &: $(GO_API_SRCS) api/radiod_api.h radio/station_call.h radio/wale_rank.h vendor/hermes_log/hermes_log.h
 	cd $(GO_API_DIR) && CGO_ENABLED=1 CC="$(CC)" $(GO) build -tags radiod -buildmode=c-archive \
 	    -o libhermes_api.a ./cmd/hermesapi
 gui_interface/radio_websocket.o: $(GO_API_DIR)/libhermes_api.h
@@ -421,6 +421,7 @@ install: radio_daemon radio_client dec_beacon
 	install -m 644 gui_interface/web/map-prefixes.js $(DESTDIR)$(sysconfdir)/hermes/web/map-prefixes.js
 	install -m 644 gui_interface/web/tune.html $(DESTDIR)$(sysconfdir)/hermes/web/tune.html
 	install -m 644 gui_interface/web/ale.html $(DESTDIR)$(sysconfdir)/hermes/web/ale.html
+	install -m 644 gui_interface/web/ale-demo.html $(DESTDIR)$(sysconfdir)/hermes/web/ale-demo.html
 	install -D -m 644 config/avahi/hermes-radio.service \
 	  $(DESTDIR)$(sysconfdir)/hermes/avahi/hermes-radio.service
 	# One radio controller per station: on a real install (not a package

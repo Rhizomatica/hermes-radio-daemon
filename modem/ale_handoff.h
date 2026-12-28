@@ -39,6 +39,9 @@
 #define ALE_AMD_VOICE_RADE 2
 int ale_amd_voice(const char *amd);
 
+/* Resolve the codec requirement before accepting or placing a call. */
+bool ale_requires_rade(uint8_t traffic, bool default_rade);
+
 /* Whether the AMD text holds token as one of its words (space separated). */
 bool ale_amd_has_token(const char *amd, const char *token);
 
@@ -106,6 +109,8 @@ typedef struct
 {
     int64_t up_ms;               /* when the link was handed over */
     bool    started;             /* a frame was sent since */
+    bool    arq_active;
+    int64_t arq_last_ms;
     bool    end_asked;           /* the caller's call is over: end once quiet */
 } ale_data_session;
 
@@ -118,6 +123,9 @@ enum
 };
 
 void ale_data_begin(ale_data_session *s, int64_t now_ms);
+
+/* An in-process ARQ session spans receive turns with no local PTT. */
+void ale_data_arq(ale_data_session *s, bool active, int64_t now_ms);
 
 /* What to do now.  keyed: someone other than ALE has the radio keyed;
  * last_ms: when someone other than ALE last keyed or unkeyed it (any time

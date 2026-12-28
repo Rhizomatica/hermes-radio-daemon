@@ -7,7 +7,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	rad "github.com/Rhizomatica/hermes-radio-daemon/api/cgo/radio"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/testapi"
 	"github.com/Rhizomatica/hermes-radio-daemon/api/internal/transport"
 )
@@ -157,5 +159,56 @@ func TestCallNowAndStop(t *testing.T) {
 	}
 	if r := e.Do("POST", "/queue/stop", ""); r.Status != 204 {
 		t.Errorf("stop = %d", r.Status)
+	}
+}
+
+func TestQueueTransferFollowsTheCall(t *testing.T) {
+	e, _ := env(t)
+	e.Radio.SetAle(rad.AleState{Running: true, Mode: "listen", State: "IDLE", Generation: "2g"})
+	r := e.Do("POST", "/queue/call", `{"station":"B0AB","transport":"uucp"}`)
+	if r.Status != 202 {
+		t.Fatalf("call: %d %s", r.Status, r.Body)
+	}
+	ids, ok := r.JSON(t)["transfer_ids"].([]any)
+	if !ok || len(ids) != 1 {
+		t.Fatalf("transfer_ids: %s", r.Body)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	defer func() { e.Do("POST", "/queue/stop", "") }()
+	for time.Now().Before(deadline) {
+		st := e.Radio.AleState()
+		if st.State == "CALLING" {
+			st.State, st.Handoff = "LINKED", "data"
+			e.Radio.SetAle(st)
+		}
+		page := e.Do("GET", "/queue/transfers", "").JSON(t)
+		rows, _ := page["data"].([]any)
+		if len(rows) > 0 {
+			tr := rows[0].(map[string]any)
+			if tr["id"] == ids[0] && tr["phase"] == "completed" {
+				if tr["station"] != "B0AB" || tr["call_id"] != "1" {
+					t.Fatalf("transfer: %v", tr)
+				}
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no completed transfer")
+}
+
+func TestStationRoutesAndObservedCalls(t *testing.T) {
+	e, _ := env(t)
+	e.Radio.SetAle(rad.AleState{Running: true, Call: rad.AleSession{Peer: "B0AA", Generation: "4g", LinkedMs: 123456}})
+	page := e.Do("GET", "/stations", "").JSON(t)
+	if rows, ok := page["data"].([]any); !ok || len(rows) != 2 {
+		t.Fatalf("directory %v", page)
+	}
+	s := e.Do("GET", "/stations/gw", "").JSON(t)
+	if s["uucp_name"] != "B0AA" || s["ale_address"] != "B0AA" || len(s["transports"].([]any)) != 2 || s["linked_generations"].([]any)[0] != "4g" || s["last_contact_at"] == nil {
+		t.Fatalf("station %v", s)
+	}
+	if r := e.Do("GET", "/stations/unknown", ""); r.Status != 404 {
+		t.Fatalf("unknown station %v", r)
 	}
 }

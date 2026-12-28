@@ -82,6 +82,8 @@ bool modem_audio_tx_end_within(unsigned max_ms);
 
 /* Unkey now. `why` goes to the log ("ended", "unkeyed at shutdown", ...). */
 void modem_audio_tx_unkey(const char *why);
+/* As above, only if id still holds PTT under the key lock. */
+void modem_audio_tx_unkey_by(long id, const char *why);
 
 /* Finish a drained end. Call every few ms while keyed. Returns whether a
  * modem still holds PTT. */

@@ -93,6 +93,8 @@ static void test_wale_set_and_out_of_range(void)
     static const struct { const char *ini; uint8_t gen, wf; uint32_t resp, tune; } c[] = {
         { "[ale]\ngeneration = 4g\nwale_waveform = fast\nwale_response_ms = 6000\nwale_tune_ms = 0\n",
           ALE_GENERATION_4G, ALE_WALE_FAST, 6000, 0 },
+        { "[ale]\ngeneration = 4g\nwale_waveform = auto\n",
+          ALE_GENERATION_4G, ALE_WALE_AUTO, ALE_WALE_RESPONSE_MS_DEFAULT, ALE_WALE_TUNE_MS_DEFAULT },
         { "[ale]\ngeneration = 3g\nwale_waveform = slow\nwale_response_ms = 10\nwale_tune_ms = -1\n",
           ALE_GENERATION_2G, ALE_WALE_DEEP, ALE_WALE_RESPONSE_MS_DEFAULT, ALE_WALE_TUNE_MS_DEFAULT },
         { "[ale]\nwale_response_ms = 99999\nwale_tune_ms = 99999\n",

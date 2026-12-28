@@ -31,9 +31,6 @@
 #include "bcast_link.h"
 #include "radio.h"
 
-/* mercury's PTT id with modem_audio (an RTP modem's is its SSRC, >= 0). */
-#define MERCURY_LINK_PTT_ID (-1L)
-
 /* Start mercury.  Its threads run on `cpus` (the daemon's mask before -c
  * pinned it; NULL keeps the caller's), so the modem does not share the
  * daemon's DSP core.  Returns false if it could not be started; the radio

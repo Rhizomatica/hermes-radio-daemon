@@ -77,6 +77,8 @@
 #define ALE_VOICE_RADE    1
 #define ALE_PATH_MAX      256
 #define ALE_CHANNEL_FILE_DEFAULT "/etc/hermes/ale-channels.ale"
+#include "wale_rank.h"
+#include "scan_meter.h"
 #define ALE_LQA_FILE_DEFAULT     "/var/lib/hermes/ale-lqa.dat"
 /* ale:scan_dwell_ms: time on each channel while scanning.  A scanning call
  * gives each channel two word periods (2 x 392 ms, PC-ALE's C x 2 x Trw), and
@@ -127,6 +129,7 @@
  * the call's) */
 #define ALE_WALE_DEEP 0
 #define ALE_WALE_FAST 1
+#define ALE_WALE_AUTO 2
 /* A call or a sounding whose waveform the operator does not give: the one
  * ale:wale_waveform says */
 #define ALE_WALE_CONFIGURED (-1)
@@ -153,10 +156,12 @@
 /* Who may tune and key the radio (radio:owner): everyone, or ALE while it
  * runs.  ALE_FULL: ALE alone tunes and keys (listening, scanning, calling,
  * handshake); ALE_CHANNEL: ALE keeps the channel (frequency, mode, filter)
- * and others may key, as in a voice or data session the call handed over. */
+ * and permits voice PTT. ALE_DATA reserves PTT for Mercury. */
 #define RADIO_OWNER_NONE         0
 #define RADIO_OWNER_ALE_FULL     1
 #define RADIO_OWNER_ALE_CHANNEL  2
+#define RADIO_OWNER_ALE_DATA     3
+#define MERCURY_LINK_PTT_ID (-1L)  /* in-process Mercury, distinct from RTP SSRCs */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -570,6 +575,7 @@ typedef struct {
     /* RX signal strength (S-meter), dB relative to S9 (S9 = 0): S0 ~ -54,
      * each S-unit 6 dB, positive = over S9. -200 = no reading yet. */
     _Atomic int32_t  s_meter_db;
+    scan_meter ale_meter;
 
     /* Informational */
     _Atomic uint32_t serial_number;
@@ -664,6 +670,7 @@ typedef struct {
      * modem_audio; ale:stock_receiver runs PC-ALE's per-word receiver,
      * ale:combine the combining one at each K listed (ALE_COMBINE_MAX). */
     bool    enable_ale;
+    _Atomic uint64_t mercury_rtp_id; /* announced SSRC + 1, zero if unknown */
     _Atomic uint8_t owner;          /* RADIO_OWNER_* */
     /* A PTT off from someone else while ALE owns the radio: ALE stops
      * (radio_backend_set_ptt sets it, modem/ale_link.c clears it). */
@@ -686,6 +693,8 @@ typedef struct {
     char     ale_self[16];
     char     ale_channel_file[ALE_PATH_MAX];
     char     ale_lqa_file[ALE_PATH_MAX];
+    unsigned ale_lqa_max_age_h;
+    unsigned ale_noise_max_age_min, ale_noise_margin_db;
     uint32_t ale_scan_dwell_ms;
     bool     ale_auto_respond;
     uint32_t ale_accept_timeout_s;
@@ -971,6 +980,8 @@ typedef struct {
     _Atomic uint16_t dstar_rx_crypto;
     /* rade_vc_status of the RADE V2 over being received, the same codes. */
     _Atomic uint16_t rade_rx_crypto;
+    _Atomic int64_t rade_sync_ms;   /* last synced RX block, CLOCK_MONOTONIC */
+    _Atomic float rade_snr_db;      /* 3 kHz estimate for that block */
 } radio;
 
 /* digi_tx_queue helpers (defined in cfg_utils.c or radio_websocket.c). */
@@ -979,6 +990,13 @@ void digi_tx_queue_destroy(digi_tx_queue *q);
 bool digi_tx_queue_push(digi_tx_queue *q, const char *text);
 bool digi_tx_queue_pop(digi_tx_queue *q, char *out, size_t out_len);
 bool digi_tx_queue_pending(digi_tx_queue *q);   /* true if any text is queued */
+
+/* ALE may lend Mercury the channel for a data session. The broadcast
+ * plane uses the same modem, but is never part of that session. */
+static inline bool radio_broadcast_allowed(const radio *r)
+{
+    return r->owner == RADIO_OWNER_NONE;
+}
 
 /* Whether a modem may transmit on the active profile. On the sBitx, only on
  * a data profile. A Hamlib rig's profile may have no operating_mode set,

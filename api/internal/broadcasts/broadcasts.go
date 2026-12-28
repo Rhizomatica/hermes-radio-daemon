@@ -99,7 +99,7 @@ func (h handlers) topicState() (any, error) {
 			mode = &b.ModeName
 		}
 		c.v, c.err = map[string]any{"running": b.Running, "connected": b.Connected, "mode": mode,
-			"queue": h.queue(b)}, nil
+			"ale_hold": b.ALEHold, "queue": h.queue(b)}, nil
 	}
 	c.at = time.Now()
 	return c.v, c.err
@@ -210,7 +210,7 @@ func (h handlers) list(w http.ResponseWriter, r *http.Request) {
 		mode = &b.ModeName
 	}
 	api.JSON(w, http.StatusOK, map[string]any{
-		"running": b.Running, "connected": b.Connected, "mode": mode, "data": h.queue(b),
+		"running": b.Running, "connected": b.Connected, "mode": mode, "ale_hold": b.ALEHold, "data": h.queue(b),
 	})
 }
 

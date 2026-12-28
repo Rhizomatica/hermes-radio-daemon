@@ -517,7 +517,7 @@ bpf_high = 3000
 agc = SLOW
 compressor = ON
 tx_preemphasis = ON
-noise_reduction = ON
+noise_reduction = OFF
 digital_voice = 0
 enable_knob_volume = 1
 enable_knob_frequency = 1
@@ -647,7 +647,7 @@ enable_ptt = 1
 | `fm_squelch` | dB, 1-30 | FM voice squelch: opens at this signal-to-noise ratio in the RX filter; unset or 0: none. Voice profiles only (sBitx) |
 | `fm_ctcss_tx` | Hz, 67.0-254.1 | FM CTCSS tone sent with the voice (a repeater's access tone); unset or 0: none. Voice profiles only (sBitx) |
 | `fm_ctcss_rx` | Hz, 67.0-254.1 | FM tone squelch: the speaker opens only on this CTCSS tone; unset or 0: none. Voice profiles only (sBitx) |
-| `noise_reduction` | `OFF`, `ON` | libspecbleach adaptive spectral denoiser on the received audio, on every backend: what the browser, the websocket stream and the speaker play, on a voice profile (`operating_mode = 0`) in USB, LSB, AM, FM and CW (the modem's profile is never denoised, and the digital-mode decoders get the audio as it is); `core.ini`'s `rx_noise_reduction_db` and `rx_noise_reduction_strength` set how much |
+| `noise_reduction` | `OFF`, `ON` | Off by default. Optional libspecbleach adaptive spectral denoiser on the received audio, on every backend: what the browser, the websocket stream and the speaker play, on a voice profile (`operating_mode = 0`) in USB, LSB, AM, FM and CW (the modem's profile is never denoised, and the digital-mode decoders get the audio as it is); `core.ini`'s `rx_noise_reduction_db` and `rx_noise_reduction_strength` set how much |
 | `digital_voice` | `0`, `1` | Digital voice, in the codec `main:digital_voice_codec` selects |
 | `dv_restore_mode` | a `mode` | Mode D-STAR digital voice returns to when switched off (kept by the daemon) |
 | `power_level_percentage` | 0–100 | TX power, as a share of the transmitter's: on the sBitx of the PA's peak power on the band (see [sBitx TX power](#sbitx-tx-power)) |
@@ -1534,14 +1534,29 @@ step or type a frequency, or **Next / Prev station** to seek: it steps through t
 seen. Stations found are listed to go back to. With `rtc.offer`, **Listen** plays the receiver
 (receive only); with `noise_reduction` in the state, a switch turns the profile's on and off.
 
-`https://<station>:8080/ale.html` is ALE 2G on this API (`gui_interface/web/ale.html`): it
+`https://<station>:8080/ale.html` operates 2G ALE and 4G WALE on this API. It
 subscribes to `ale.state` and `ale.events`, shows the mode, the link layer's state, the peer,
 the channel and who may key the radio, and logs every event (each word decoded, with its
 receiver and votes, can be hidden). **Monitor**, **Listen** and **Scan** are `ale.stop` and
 `ale.start`; a call takes an address and an optional AMD message (`ale.call`); a call for the
 station, without `ale:auto_respond`, asks **Accept** or **Reject**; **Terminate link** and
 **Sound** are `ale.terminate` and `ale.sound`. The buttons follow the session's role and the state.
-The main page links the four pages.
+
+Open [ale-demo.html](gui_interface/web/ale-demo.html) locally to try the
+[interactive walkthrough](docs/ALE-USER-GUIDE.md#3-the-ale-page) with no radio.
+The installed page at `https://<station>:8080/ale-demo.html` starts in the same
+simulator. **Connect station** switches to `hermes.v1` for live operation.
+`ale.rank` gives read-only clients the current 4G channel order, both SNRs,
+the local noise floor and recent channel occupancy. In Scan, select
+**Noise & use** to see how interference affects channel selection.
+Choose **4G WALE → Waveform → Auto** to see the Fast or Deep decision
+for each frequency. **Test link** runs a two-way LQA exchange on the
+selected channel or list. On a live station this transmits and requires
+operator access (`ale.lqa_exchange` or `POST /api/v2/ale/lqa-exchange`).
+
+To run the optional browser test, install Playwright for Node and its Chromium,
+then run `ALE_DEMO_BROWSER=1 make integration-test`. Set `CHROMIUM` to the path
+of a system Chromium executable to use that instead.
 
 A daemon built without Go answers `/api/v2` with 503 (`not_supported`).
 Errors are RFC 9457 `application/problem+json` with a stable `code`, and every

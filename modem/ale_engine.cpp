@@ -5,7 +5,9 @@
  * window completes instead of over a recording. */
 
 #include "ale_engine.h"
+#include "wale_history.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -449,6 +451,7 @@ struct LinkHost : public pal::IAudioDriver, public pal::IRadio
     void *cb_user;
     ALEController ctrl;
     std::string lqa_file;
+    WaleHistory wale;
 
     /* TX: frames pulled from the controller's modulator, played in order */
     std::function<bool(uint8_t *)> source;
@@ -712,10 +715,12 @@ extern "C" int ale_engine_link_start(ale_engine *e, const ale_link_config *cfg,
         c.load_channels(cfg->channel_file);
         c.set_channel_file(cfg->channel_file);
     }
+    h->wale.max_age(cfg->lqa_max_age_h);
     if (cfg->lqa_file && *cfg->lqa_file)
     {
         h->lqa_file = cfg->lqa_file;
-        c.load_lqa(h->lqa_file);
+        if (c.load_lqa(h->lqa_file))
+            h->wale.load(h->lqa_file);
     }
     if (cfg->scan_dwell_ms)
         c.set_scan_dwell_ms(cfg->scan_dwell_ms);
@@ -764,14 +769,99 @@ extern "C" void ale_engine_link_stop(ale_engine *e)
         return;
     e->link->ctrl.emergency_stop();
     e->link->set_ptt(false);
-    if (!e->link->lqa_file.empty())
-        e->link->ctrl.save_lqa(e->link->lqa_file);
+    if (!e->link->lqa_file.empty() && !e->link->wale.save(e->link->lqa_file, e->link->ctrl))
+        e->link->event(ALE_EV_STATUS, "", "could not save LQA");
     e->link.reset();
 }
 
 extern "C" bool ale_engine_link_running(const ale_engine *e)
 {
     return e->link != nullptr;
+}
+
+extern "C" void ale_engine_record_rx(ale_engine *e, const char *peer, uint32_t hz, float db, int64_t now)
+{
+    if (!e->link || !hz || !ale_address_valid(peer) || !std::isfinite(db) || now <= 0)
+        return;
+    e->link->ctrl.lqa_analyzer().process_sounding(peer, hz, db, 0.0f, uint32_t(now));
+    e->link->wale.sample(peer, hz, db, now, false);
+}
+
+extern "C" void ale_engine_record_confirm(ale_engine *e, const char *peer, uint32_t hz, float db, int64_t now)
+{
+    if (e->link && hz && ale_address_valid(peer) && std::isfinite(db) && now > 0)
+        e->link->wale.sample(peer, hz, db, now, true);
+}
+
+extern "C" void ale_engine_record_miss(ale_engine *e, const char *peer, uint32_t hz, int64_t now)
+{
+    if (e->link && hz && ale_address_valid(peer) && now > 0)
+        e->link->wale.missed(peer, hz, now);
+}
+
+extern "C" void ale_engine_rank(ale_engine *e, const char *peer, wale_plan *plan, int64_t now)
+{
+    if (!e->link || !ale_address_valid(peer) || !plan || plan->count > WALE_CHANNELS_MAX)
+        return;
+    const auto &history = e->link->wale;
+    const auto legacy = e->link->ctrl.lqa_analyzer().rank_channels_for_station(peer);
+    const float threshold = plan->fast ? 5.0f : -5.0f;
+    float floors[WALE_CHANNELS_MAX];
+    unsigned n = 0;
+    for (unsigned i = 0; i < plan->count; ++i) {
+        const auto &s = plan->channels[i].survey;
+        if (s.noise_ms)
+            floors[n++] = s.noise_db;
+    }
+    std::sort(floors, floors + n);
+    const float median = n ? (floors[(n-1)/2] + floors[n/2]) / 2 : 0;
+    struct Ranked { wale_quality q; float score; };
+    Ranked rows[WALE_CHANNELS_MAX];
+    for (unsigned i = 0; i < plan->count; ++i) {
+        const auto &channel = plan->channels[i];
+        auto q = history.read(peer, channel.hz, now);
+        q.usb = channel.usb;
+        q.survey = channel.survey;
+        float score = 0;
+        if (q.rx_ms || q.peer_ms) {
+            score = q.rx_ms && q.peer_ms ? std::min(q.rx_db, q.peer_db) :
+                    q.rx_ms ? q.rx_db : q.peer_db;
+            q.quality = score >= threshold ? WALE_GOOD : WALE_WEAK;
+        } else {
+            // PC-ALE has a composite score, not a WALE SNR. Use recent
+            // 2G evidence only within the unmeasured group. Its clock wraps.
+            q.quality = WALE_UNKNOWN;
+            for (const auto &r : legacy) {
+                if (r.frequency_hz != q.hz) continue;
+                if (history.recent_legacy(peer, q.hz, r.last_update_ms, now) && std::isfinite(r.score))
+                    score = r.score;
+                break;
+            }
+        }
+        if (q.survey.noise_ms && q.survey.noise_db > median + plan->noise_margin_db)
+            q.quality = WALE_NOISY;
+        // A miss demotes the channel, but a whole unanswered sweep
+        // should still try the best measured path first next time.
+        if (q.missed_ms)
+            q.quality = WALE_MISSED;
+        // Auto ranks for Deep reach, then chooses Fast independently on
+        // each usable two-way path. The whole plan freezes before LBT.
+        q.fast = plan->auto_waveform ?
+            q.quality == WALE_GOOD && q.rx_ms && q.peer_ms && score >= WALE_AUTO_FAST_DB :
+            plan->fast;
+        rows[i] = {q, score};
+    }
+    std::stable_sort(rows, rows + plan->count, [](const Ranked &a, const Ranked &b) {
+        if (a.q.quality != b.q.quality)
+            return a.q.quality > b.q.quality;
+        // Keep legacy composite scores separate from SNR in mixed groups.
+        const bool measured_a = a.q.rx_ms || a.q.peer_ms, measured_b = b.q.rx_ms || b.q.peer_ms;
+        if (measured_a != measured_b)
+            return measured_a;
+        return a.score > b.score;
+    });
+    for (unsigned i = 0; i < plan->count; ++i)
+        plan->channels[i] = rows[i].q;
 }
 
 static bool idle_or_scanning(ale_engine *e)
@@ -830,6 +920,25 @@ extern "C" bool ale_engine_reject(ale_engine *e)
         return false;
     e->link->call_waiting = false;
     e->link->ctrl.reject_call();
+    return true;
+}
+
+extern "C" bool ale_engine_cancel(ale_engine *e, bool resume_scan)
+{
+    if (!e->link)
+        return false;
+    LinkHost &l = *e->link;
+    const auto state = l.ctrl.state();
+    if (state != ALEState::CALLING && state != ALEState::HANDSHAKE)
+        return false;
+    l.ctrl.emergency_stop();
+    l.set_ptt(false);
+    l.peer.clear();
+    l.call_waiting = false;
+    if (resume_scan)
+        l.ctrl.start_scanning();
+    else
+        l.ctrl.start_available();
     return true;
 }
 

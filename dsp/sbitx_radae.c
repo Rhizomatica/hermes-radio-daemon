@@ -927,6 +927,15 @@ static void *radae_rx_thread(void *arg)
         /* Log lock changes: without them a receiver that never locks and
          * one that locks but misses the end of over look the same. */
         bool synced = rade_sync(rx_rade) != 0;
+        if (synced && !has_eoo_out)
+        {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            ctx->radio_h->rade_snr_db = rade_snrdB_3k_est(rx_rade);
+            ctx->radio_h->rade_sync_ms = (int64_t) now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        }
+        else
+            ctx->radio_h->rade_sync_ms = 0;
         if (radae_debug && synced) {
             stats_samples += nin;
             if (stats_samples >= RADE_MODEM_SAMPLE_RATE / 2) {

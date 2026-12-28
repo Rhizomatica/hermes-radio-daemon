@@ -575,6 +575,47 @@ static bool start_transmission(wale_rx *rx, uint64_t t, int b)
 
 /* ── Deep data ─────────────────────────────────────────────────────── */
 
+/* A short noise burst can give the wrong Walsh word much more weight
+ * than the clean groups. On a failed first PDU, try Viterbi once
+ * more if a group's energy is at least twice the mean. Downweight loud
+ * groups by their excess power, never amplify a fade. Use the matched
+ * filter directly: carrier correction leaves the power unchanged. */
+static bool deep_retry(const wale_rx *rx, float soft[WALE_CODED_BITS], uint8_t pdu[WALE_PDU_OCTETS])
+{
+    double energy[DEEP_GROUPS], mean = 0, peak = 0;
+    uint64_t t = rx->t0 + WALE_DEEP_PREAMBLE_SYMBOLS * SPS;
+    for (int g = 0; g < DEEP_GROUPS; g++)
+    {
+        double e = 0;
+        for (int j = 0; j < DEEP_GROUP; j++, t += SPS)
+        {
+            float complex y = Y(rx, t);
+            e += crealf(y * conjf(y));
+        }
+        energy[g] = e;
+        mean += e;
+        if (e > peak)
+            peak = e;
+    }
+    mean /= DEEP_GROUPS;
+    if (mean <= 0 || peak < 2 * mean)
+        return false;
+    for (int g = 0; g < DEEP_GROUPS; g++)
+        if (energy[g] > mean)
+            for (int i = 0; i < 4; i++)
+                soft[4 * g + i] *= (float) (mean / energy[g]);
+
+    /* Accept only known stand-alone link setup PDUs. As in run(), a
+     * CRC-protected LSU M bit can end a transmission even if interference
+     * set M in the preamble. Keep the primary bytes on failure. */
+    uint8_t candidate[WALE_PDU_OCTETS];
+    wale_lsu l;
+    if (!wale_decode_soft(soft, candidate) || !wale_lsu_parse(candidate, &l) || l.more)
+        return false;
+    memcpy(pdu, candidate, sizeof(candidate));
+    return true;
+}
+
 static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
 {
     float soft[WALE_CODED_BITS];
@@ -586,6 +627,11 @@ static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
          * power against the noise in a group: the taps' phases come from past
          * decisions, and one fade that leaves them wrong would otherwise
          * keep every decision after it wrong. */
+        /* Adjacent taps share all but one sample. Correct each carrier
+         * phase once for both the Walsh search and the tap update. */
+        float complex z[DEEP_GROUP + RAKE_TAPS - 1];
+        for (int j = 0; j < DEEP_GROUP + RAKE_TAPS - 1; j++)
+            z[j] = Z(rx, n0 + j - RAKE_PRE);
         float complex sc[DEEP_GROUP];
         double m[WALE_DEEP_WALSH_LEN] = {0};
         int best = 0;
@@ -597,7 +643,7 @@ static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
             double w = pk / (pk + rx->noise / DEEP_GROUP);
             float complex v[WALE_DEEP_WALSH_LEN] = {0};
             for (int j = 0; j < DEEP_GROUP; j++)
-                v[j % WALE_DEEP_WALSH_LEN] += Z(rx, n0 + j + k - RAKE_PRE) * conjf(sc[j]);
+                v[j % WALE_DEEP_WALSH_LEN] += z[j + k] * conjf(sc[j]);
             for (int q = 0; q < WALE_DEEP_WALSH_LEN; q++)
             {
                 float complex c = 0;
@@ -629,12 +675,14 @@ static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
             for (int j = 0; j < DEEP_GROUP; j++)
             {
                 float complex x = sc[j] * (wale_deep_walsh[best][j % WALE_DEEP_WALSH_LEN] ? -1.0f : 1.0f);
-                e += Z(rx, n0 + j + k - RAKE_PRE) * conjf(x);
+                e += z[j + k] * conjf(x);
             }
             rx->rake[k] = (1.0f - (float) RAKE_ALPHA) * rx->rake[k] + (float) RAKE_ALPHA * e / (float) DEEP_GROUP;
         }
     }
-    return wale_decode_soft(soft, pdu);
+    if (wale_decode_soft(soft, pdu))
+        return true;
+    return rx->pdu_index == 0 && deep_retry(rx, soft, pdu);
 }
 
 /* ── Fast data ─────────────────────────────────────────────────────── */

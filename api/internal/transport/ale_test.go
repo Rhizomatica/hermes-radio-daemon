@@ -15,15 +15,19 @@ import (
 // fakeAle is ALE's link layer: a call is answered after linkPolls polls of
 // its state (or never, with answer false), and a terminate ends the link.
 type fakeAle struct {
-	mu        sync.Mutex
-	mode      string
-	state     string
-	peer      string
-	answer    bool
-	polls     int
-	linkPolls int
-	called    []string // "to amd"
-	ended     int
+	mu           sync.Mutex
+	handoff      string
+	ending       bool
+	closingPolls chan struct{}
+	id           uint64
+	mode         string
+	state        string
+	peer         string
+	answer       bool
+	polls        int
+	linkPolls    int
+	called       []string // "to amd"
+	ended        int
 }
 
 func newAle(mode string) *fakeAle {
@@ -31,7 +35,7 @@ func newAle(mode string) *fakeAle {
 	if mode == "monitor" {
 		idle = "OFF"
 	}
-	return &fakeAle{mode: mode, state: idle, answer: true, linkPolls: 2}
+	return &fakeAle{handoff: "data", mode: mode, state: idle, answer: true, linkPolls: 2}
 }
 
 func (a *fakeAle) AleState() rad.AleState {
@@ -47,24 +51,31 @@ func (a *fakeAle) AleState() rad.AleState {
 			}
 		}
 	}
-	return rad.AleState{Running: true, Mode: a.mode, State: a.state, Peer: a.peer}
+	if a.ending {
+		select {
+		case a.closingPolls <- struct{}{}:
+		default:
+		}
+	}
+	return rad.AleState{Call: rad.AleSession{ID: a.id}, Handoff: a.handoff, Ending: a.ending, Running: true, Mode: a.mode, State: a.state, Peer: a.peer}
 }
 
-func (a *fakeAle) AleCall(to, amd, generation, waveform string) error {
+func (a *fakeAle) AleCall(to, amd, generation, waveform string) (uint64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.state != "IDLE" && a.state != "SCANNING" {
-		return errors.New("busy")
+		return 0, errors.New("busy")
 	}
 	a.called = append(a.called, to+" "+amd)
 	a.state, a.peer, a.polls = "CALLING", to, 0
-	return nil
+	a.id++
+	return a.id, nil
 }
 
-func (a *fakeAle) AleTerminate() error {
+func (a *fakeAle) AleTerminate(id uint64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.state != "LINKED" {
+	if a.state != "LINKED" || id != a.id {
 		return errors.New("no link")
 	}
 	a.ended++
@@ -123,11 +134,15 @@ func TestCallOverAle(t *testing.T) {
 	busyDuring := false
 	f.callHook = func(context.Context) { busyDuring = l.Calling() }
 
-	kinds, err := l.Call("B0AB", "")
+	kinds, ids, err := l.CallTracked("B0AB", "")
 	if err != nil || !reflect.DeepEqual(kinds, []Kind{UUCP}) {
 		t.Fatalf("Call = %v %v", kinds, err)
 	}
 	waitIdle(t)
+	results := Transfers()
+	if len(ids) != 1 || len(results) == 0 || results[0].ID != ids[0] || results[0].CallID != "1" || results[0].Phase != "completed" {
+		t.Fatalf("transfers %v %v", ids, results)
+	}
 	called, ended := a.snapshot()
 	if !reflect.DeepEqual(called, []string{"B0AB ^D"}) || ended != 1 {
 		t.Errorf("ALE calls %q, %d links ended", called, ended)
@@ -261,5 +276,90 @@ func TestCallOverAleSOS(t *testing.T) {
 	waitIdle(t)
 	if called, _ := a.snapshot(); !reflect.DeepEqual(called, []string{"B0AA ^D ^Q:0 ^SOS"}) {
 		t.Errorf("ALE calls %q", called)
+	}
+}
+
+func TestNoTransferOnVoiceLink(t *testing.T) {
+	fastAle(t)
+	a := newAle("listen")
+	a.handoff = "voice"
+	l := New(Settings{}, newFake()).WithAle(a)
+	id, err := a.AleCall("B0AB", "^D", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.aleLink(context.Background(), "B0AB", id); err == nil {
+		t.Fatal("accepted a voice handoff")
+	}
+}
+
+func TestTransferDrainsOnARQRelease(t *testing.T) {
+	station(t, ptr(sysFile), nil)
+	fastAle(t)
+	f, a := newFake(), newAle("listen")
+	l := New(Settings{Prefer: UUCP}, f).WithAle(a)
+	a.closingPolls = make(chan struct{}, 2)
+	f.callHook = func(ctx context.Context) {
+		a.mu.Lock()
+		a.ending = true
+		a.mu.Unlock()
+		// The watcher must survive the first poll of the closing link.
+		for i := 0; i < 2; i++ {
+			select {
+			case <-a.closingPolls:
+			case <-ctx.Done():
+				t.Error("transport killed on ARQ release")
+				return
+			case <-time.After(time.Second):
+				t.Error("no poll of closing link")
+				return
+			}
+		}
+	}
+	if _, err := l.Call("B0AB", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t)
+	if _, ended := a.snapshot(); ended != 0 || Transfers()[0].Phase != "completed" {
+		t.Fatalf("terminated=%d transfer=%v", ended, Transfers()[0])
+	}
+	if err := l.aleLink(context.Background(), "B0AB", 1); err == nil {
+		t.Fatal("started new work on closing link")
+	}
+}
+
+func TestTransferStopsOnReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		result error
+		phase  string
+	}{{context.Canceled, "interrupted"}, {nil, "completed"}} {
+		t.Run(tc.phase, func(t *testing.T) {
+			station(t, ptr(sysFile), nil)
+			fastAle(t)
+			f, a := newFake(), newAle("listen")
+			f.err["uucico"] = tc.result
+			l := New(Settings{Prefer: UUCP}, f).WithAle(a)
+			stopped := false
+			f.callHook = func(ctx context.Context) {
+				a.mu.Lock()
+				a.id++ // a different call to the same station
+				a.mu.Unlock()
+				select {
+				case <-ctx.Done():
+					stopped = true
+				case <-time.After(time.Second):
+				}
+			}
+			if _, err := l.Call("B0AB", ""); err != nil {
+				t.Fatal(err)
+			}
+			waitIdle(t)
+			if _, ended := a.snapshot(); !stopped || ended != 0 {
+				t.Fatalf("stopped=%v terminated=%d", stopped, ended)
+			}
+			if got := Transfers()[0].Phase; got != tc.phase {
+				t.Fatalf("phase=%s want %s", got, tc.phase)
+			}
+		})
 	}
 }
