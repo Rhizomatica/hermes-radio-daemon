@@ -104,3 +104,48 @@ func TestRTCOfferTXNeedsOperator(t *testing.T) {
 		t.Fatalf("user receiving = %v", r)
 	}
 }
+
+// A dropped signaling connection releases both the microphone and the
+// PTT claim. Reconnecting starts with a new connection and no microphone.
+func TestRTCDropWhileKeyed(t *testing.T) {
+	e := testapi.New(t)
+	e.Radio.RTCMax = 2
+	a, b := e.Open(), e.Open()
+	for _, w := range []*testapi.WS{a, b} {
+		if r := rtcCmd(w, "offer", "rtc.offer", offerArgs(`,"tx":true`)); r["ok"] != true {
+			t.Fatalf("microphone offer = %v", r)
+		}
+	}
+	if r := ptt(a, "key", true); r["ok"] != true {
+		t.Fatalf("key = %v", r)
+	}
+	if r := ptt(b, "other", true); code(r) != "busy" {
+		t.Fatalf("competing operator = %v", r)
+	}
+	a.Close()
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		_, active := e.Radio.RTC(a.ID)
+		if !active && !e.Radio.State().TX {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("socket loss left microphone or PTT active")
+		}
+	}
+	if r := ptt(b, "next", true); r["ok"] != true {
+		t.Fatalf("next operator = %v", r)
+	}
+	c := e.Open()
+	if r := rtcCmd(c, "listen", "rtc.offer", offerArgs("")); r["ok"] != true {
+		t.Fatalf("reconnect = %v", r)
+	}
+	if session, ok := e.Radio.RTC(c.ID); !ok || !session.RX || session.TX {
+		t.Fatalf("reconnected session = %+v, %v", session, ok)
+	}
+	if r := ptt(c, "late", false); code(r) != "no_ptt" || !e.Radio.State().TX {
+		t.Fatalf("reconnected client unkeying another operator = %v", r)
+	}
+	if r := ptt(b, "off", false); r["ok"] != true || e.Radio.State().TX {
+		t.Fatalf("final unkey = %v", r)
+	}
+}

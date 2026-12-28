@@ -10,6 +10,8 @@
 #include "unity.h"
 #include "radio.h"
 #include "radio_backend.h"
+#include "radiod_api.h"
+#include "radiod_api_attach.h"
 
 _Atomic bool shutdown_ = false;
 _Atomic bool timer_reset = false;
@@ -261,6 +263,48 @@ static void test_disconnect_releases_the_claim(void)
     TEST_ASSERT_EQUAL_INT(IN_RX, radio_h.txrx_state);
 }
 
+/* The hermes.v1 contract follows the connection even on a station
+ * tuned to a broadcast mode. The transport and Go can both see close. */
+static void test_api_disconnect_ends_only_its_own_ptt(void)
+{
+    const uint16_t modes[] = { MODE_USB, MODE_AM, MODE_DRM };
+    radiod_api_attach(&radio_h);
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i)
+    {
+        radio_h.profiles[0].mode = modes[i];
+        radio_backend_web_mic(7, true);
+        TEST_ASSERT_EQUAL_INT(RADIOD_API_OK, radiod_api_ptt(7, true));
+        TEST_ASSERT_TRUE(radio_h.tx_web_audio);
+        radiod_api_release_ptt(8);
+        TEST_ASSERT_EQUAL_INT(IN_TX, radio_h.txrx_state);
+        radio_backend_web_mic(7, false);
+        radiod_api_release_ptt(7);
+        TEST_ASSERT_EQUAL_INT(IN_RX, radio_h.txrx_state);
+        TEST_ASSERT_FALSE(radio_h.tx_web_audio);
+
+        TEST_ASSERT_EQUAL_INT(RADIOD_API_OK, radiod_api_ptt(8, true));
+        TEST_ASSERT_FALSE(radio_h.tx_web_audio);
+        radiod_api_release_ptt(7);
+        TEST_ASSERT_EQUAL_INT(IN_TX, radio_h.txrx_state);
+        radiod_api_release_ptt(8);
+        TEST_ASSERT_EQUAL_INT(IN_RX, radio_h.txrx_state);
+    }
+    /* Physical keying has no socket owner. A delayed close cannot end it. */
+    radio_h.txrx_state = IN_TX;
+    TEST_ASSERT_EQUAL_INT(RADIOD_API_EBUSY, radiod_api_ptt(8, true));
+    radiod_api_release_ptt(8);
+    TEST_ASSERT_EQUAL_INT(IN_TX, radio_h.txrx_state);
+    radio_h.txrx_state = IN_RX;
+
+    /* Legacy broadcast sources keep their explicit off semantics. */
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 9));
+    TEST_ASSERT_FALSE(radio_backend_release_ptt(&radio_h, PTT_SRC_WEBSOCKET, 9, "disconnected"));
+    radiod_api_release_ptt(8);
+    TEST_ASSERT_EQUAL_INT(IN_TX, radio_h.txrx_state);
+    TEST_ASSERT_TRUE(radio_backend_unkey_ptt(&radio_h, PTT_SRC_WEBSOCKET, 10));
+    radiod_api_attach(NULL);
+}
+
 /* Whose microphone may transmit (radio_webrtc): only the holder's, and only
  * while the radio is keyed. */
 static void test_holds_only_while_keyed(void)
@@ -482,6 +526,7 @@ int main(void)
     RUN_TEST(test_unkey_only_by_the_holder);
     RUN_TEST(test_keyed_by_someone_else_or_the_daemon);
     RUN_TEST(test_disconnect_releases_the_claim);
+    RUN_TEST(test_api_disconnect_ends_only_its_own_ptt);
     RUN_TEST(test_holds_only_while_keyed);
     RUN_TEST(test_only_live_web_owner_can_queue_audio);
     RUN_TEST(test_web_audio_over);
