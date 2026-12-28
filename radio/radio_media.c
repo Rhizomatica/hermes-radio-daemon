@@ -897,6 +897,11 @@ void radio_media_push_tx_audio(radio *radio_h, const int16_t *samples, size_t ns
 
     ring_push(&radio_h->tx_audio_ring, samples, nsamples);
 
+    /* The embedded bridge taps the recording and spectrum as it takes
+     * these samples for the DSP. Do not record each WebRTC packet twice. */
+    if (radio_h->backend_kind == RADIO_BACKEND_HFSIGNALS && radio_h->enable_audio_bridge)
+        return;
+
     if (!daemon_audio_bridge_enabled(radio_h))
     {
         recording_write(&radio_h->tx_recording, samples, nsamples);
