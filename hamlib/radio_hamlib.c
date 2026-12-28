@@ -544,6 +544,17 @@ static void hamlib_update_reflected_from_swr(radio *radio_h, float swr)
                                            gamma * gamma);
 }
 
+/* Hamlib reports SWR directly. Reflected power is derived from it with
+ * rounding, and a later poll can refresh forward power alone. Keep the
+ * measured ratio so a failed read never divides two unrelated powers. */
+static uint32_t hamlib_record_swr(radio *radio_h, float swr)
+{
+    uint32_t x10 = (uint32_t) lrintf(swr * 10.0f);
+    hamlib_update_reflected_from_swr(radio_h, swr);
+    radio_h->hamlib_swr_x10 = radio_h->fwd_power ? x10 : 0;
+    return x10;
+}
+
 /* The trx_v1's last SWR x 10, from its two detectors (trxv1_swr_x10). */
 static _Atomic uint32_t trxv1_swr = TRXV1_SWR_SCALE;
 
@@ -606,7 +617,7 @@ static bool hamlib_update_measurements(radio *radio_h)
 
     if (hamlib_read_level_float(rig, RIG_LEVEL_SWR, &swr) && swr > 0.0f)
     {
-        hamlib_update_reflected_from_swr(radio_h, swr);
+        hamlib_record_swr(radio_h, swr);
         updated = true;
     }
 
@@ -1386,26 +1397,17 @@ static uint32_t get_swr(radio *radio_h)
     if (!radio_h->rig)
         return 10; /* 1.0 SWR */
 
+    /* Keep the read and its cache update together across PTT edges. */
+    RIG_LOCK();
     RIG *rig = (RIG *) radio_h->rig;
     float swr = 0.0f;
-
+    uint32_t x10;
     if (hamlib_read_level_float(rig, RIG_LEVEL_SWR, &swr) && swr > 0.0f)
-    {
-        hamlib_update_reflected_from_swr(radio_h, swr);
-        return (uint32_t) lrintf(swr * 10.0f);
-    }
-
-    /* Fallback: compute from fwd/ref voltages if available */
-    uint32_t vfwd = radio_h->fwd_power;
-    uint32_t vref = radio_h->ref_power;
-
-    if (vfwd == 0)
-        return 10;
-
-    if (vref >= vfwd)
-        return 100;
-
-    return (10 * (vfwd + vref)) / (vfwd - vref);
+        x10 = hamlib_record_swr(radio_h, swr);
+    else
+        x10 = radio_h->fwd_power ? radio_h->hamlib_swr_x10 : 0;
+    RIG_UNLOCK();
+    return x10 ? x10 : 10;
 }
 
 /* The trx_v1 latches its own SWR protection (trxv1_note_protection). */
@@ -1673,6 +1675,7 @@ static void *radio_io_thread(void *radio_h_v)
             {
                 radio_h->fwd_power = 0;
                 radio_h->ref_power = 0;
+                radio_h->hamlib_swr_x10 = 0;
             }
 
             /* Sync freq/mode from the rig ~every 200 ms (every 2nd 100 ms

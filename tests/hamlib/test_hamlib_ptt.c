@@ -60,7 +60,25 @@ void radio_pipeline_refresh(radio *radio_h) { (void) radio_h; }
 #include "radio/radio_controls.c"
 #define CAT_LOST_MS       300           /* not 5 s and 2 s: a quick test */
 #define CAT_REOPEN_MIN_MS 100
+/* Script a single meter without changing the loopback rig's capabilities. */
+static _Thread_local RIG *meter_rig;
+static float meter_swr;
+
+static int test_get_level(RIG *rig, vfo_t vfo, setting_t level, value_t *val)
+{
+    if (rig != meter_rig)
+        return rig_get_level(rig, vfo, level, val);
+    if (level != RIG_LEVEL_SWR || !meter_swr)
+        return -RIG_EIO;
+    val->f = meter_swr;
+    return RIG_OK;
+}
+
+#define rig_has_get_level(r, l) ((r) == meter_rig ? (l) : rig_has_get_level(r, l))
+#define rig_get_level test_get_level
 #include "hamlib/radio_hamlib.c"
+#undef rig_get_level
+#undef rig_has_get_level
 
 #define TEST_PORT 45331
 
@@ -123,6 +141,48 @@ static void init_local(radio *r)
     snprintf(r->rig_pathname, sizeof(r->rig_pathname), "127.0.0.1:%d", TEST_PORT);
     r->ptt_type = PTT_RIG;
     r->profiles_count = 0;
+}
+
+static void test_swr_fallback_uses_measured_ratio(void)
+{
+    radio local;
+    init_local(&local);
+    hl_serial_lock_init();
+    local.rig = meter_rig = rig_init(RIG_MODEL_DUMMY);
+    TEST_REQUIRE(meter_rig);
+    media_set_hamlib_ptt(&local, IN_TX);
+    local.fwd_power = 100;
+    meter_swr = 3.0f;
+    TEST_ASSERT_EQUAL_UINT32(30, get_swr(&local));
+    TEST_ASSERT_EQUAL_UINT32(25, local.ref_power);
+    meter_swr = 0;  /* the next CAT read fails */
+    TEST_ASSERT_EQUAL_UINT32(30, get_swr(&local));
+
+    /* A new forward reading alone cannot change the measured ratio. */
+    local.fwd_power = 25;
+    TEST_ASSERT_EQUAL_UINT32(30, get_swr(&local));
+
+    /* At low power the reflected reading can round all the way to zero.
+     * The grouped poll must still refresh the fallback. */
+    local.fwd_power = 1;
+    meter_swr = 2.7f;
+    TEST_ASSERT_TRUE(hamlib_update_measurements(&local));
+    TEST_ASSERT_EQUAL_UINT32(0, local.ref_power);
+    meter_swr = 0;
+    TEST_ASSERT_EQUAL_UINT32(27, get_swr(&local));
+    local.fwd_power = 0;
+    TEST_ASSERT_EQUAL_UINT32(10, get_swr(&local));
+
+    /* A quick re-key can happen before the idle poll clears the meters. */
+    local.fwd_power = 100;
+    meter_swr = 3.0f;
+    TEST_ASSERT_EQUAL_UINT32(30, get_swr(&local));
+    media_set_hamlib_ptt(&local, IN_RX);
+    media_set_hamlib_ptt(&local, IN_TX);
+    meter_swr = 0;
+    TEST_ASSERT_EQUAL_UINT32(10, get_swr(&local));
+    rig_cleanup(meter_rig);
+    meter_rig = NULL;
 }
 
 static void test_init_unkeys_a_keyed_rig(void)
@@ -418,6 +478,7 @@ int main(void)
     RUN_TEST(test_start_keeps_a_digital_mode);
     RUN_TEST(test_native_mode_changes);
     RUN_TEST(test_client_open_keeps_the_vfo);
+    RUN_TEST(test_swr_fallback_uses_measured_ratio);
     int failed = UNITY_END();
 
     rig_server_stop();

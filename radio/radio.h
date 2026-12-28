@@ -499,6 +499,7 @@ typedef struct {
     char hamlib_conf[256];            /* extra Hamlib settings, "key=value,..." (rigctl --set-conf) */
     int  hamlib_log_level;            /* Hamlib's own log, 0 (none) to 6 (cache), as rigctl -v counts */
     void *rig;                        /* hamlib RIG* (opaque) */
+    _Atomic uint32_t hamlib_swr_x10;   /* last measured ratio this TX, 0 if unavailable */
     /* With RADIO_MODEL_TRXV1, radiod's own CAT driver (hamlib/trx_v1.h,
      * a trxv1*) in place of libhamlib's, and rig stays NULL. */
     void *trxv1;
