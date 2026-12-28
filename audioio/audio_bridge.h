@@ -89,6 +89,13 @@ void audio_bridge_push_rx_native(audio_bridge *b, radio *radio_h,
 size_t audio_bridge_pop_tx_native(audio_bridge *b, radio *radio_h,
                                   int16_t *out, size_t n_native);
 
+/* What the sBitx sends in place of the station's microphone, for one block:
+ * tx_audio_ring's audio, filled up with silence. Returns n_native, or 0 when
+ * the ring is empty and the over is not a browser's (radio.tx_web_audio):
+ * the microphone's block then goes out. */
+size_t audio_bridge_pop_tx_speech(audio_bridge *b, radio *radio_h,
+                                  int16_t *out, size_t n_native);
+
 /* The encoded Hamlib queues carry ring-rate audio. Keep filter history
  * and excess output only within one transmission from the same queue. */
 void audio_bridge_reset_tx(audio_bridge *b);

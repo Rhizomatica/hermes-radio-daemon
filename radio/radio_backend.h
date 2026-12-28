@@ -205,6 +205,10 @@ int radio_backend_claim_ptt(radio *radio_h, ptt_source src, long id);
 bool radio_backend_unkey_ptt(radio *radio_h, ptt_source src, long id);
 /* True while (src, id) holds PTT and the radio transmits. */
 bool radio_backend_holds_ptt(radio *radio_h, ptt_source src, long id);
+/* A websocket connection negotiated a WebRTC microphone (on), or no longer has
+ * one. While it keys the sBitx, the station's microphone stays off the air. */
+#define RADIO_WEB_MICS_MAX 16
+void radio_backend_web_mic(long conn, bool on);
 /* Recheck the connection and queue its PCM as one operation with respect to PTT. */
 bool radio_backend_queue_web_audio(radio *r, long conn, const int16_t *samples, size_t n);
 void radio_backend_set_bfo(radio *radio_h, uint32_t frequency);

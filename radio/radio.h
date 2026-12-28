@@ -923,6 +923,12 @@ typedef struct {
     _Atomic uint32_t tx_generation;  /* changes on every Hamlib TX -> RX edge */
     audio_ring_buffer rx_audio_ring;
     audio_ring_buffer tx_audio_ring;
+    /* The over's speech comes from the browser that keyed it: the sBitx
+     * then sends silence, not the station's microphone, while
+     * tx_audio_ring is empty. Set at the key-up or with the first packet
+     * (radio_backend.c), cleared at every unkey: the station's own PTT keys
+     * the sBitx without radio_backend. */
+    _Atomic bool tx_web_audio;
     /* RADAE bypass rings (digital voice). When `digital_voice` is active
      * on a backend that doesn't do its own SDR IF processing (hamlib),
      * the RADAE pump consumes tx_audio_ring (browser speech) and produces

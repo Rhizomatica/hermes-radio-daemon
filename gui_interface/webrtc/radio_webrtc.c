@@ -33,13 +33,14 @@ void radio_webrtc_push_rx(const int16_t *samples, size_t n) { (void) samples; (v
 #include <opus/opus.h>
 #include <rtc/rtc.h>
 
+#include "radio_backend.h"
 #include "radio_media.h"
 #include "radiod_log.h"
 #include "webrtc_sdp.h"
 
 #define LOG_C "webrtc"
 
-#define SESSIONS_MAX      16
+#define SESSIONS_MAX      RADIO_WEB_MICS_MAX
 #define RTP_CLOCK         48000                 /* Opus's, whatever the input rate */
 #define FRAME_TICKS       (RTP_CLOCK / 50)      /* 20 ms */
 #define OPUS_BITRATE      32000
@@ -219,8 +220,10 @@ static void reap(void)
             dead = true;
         }
         pthread_mutex_unlock(&s_lock);
-        if (dead)
+        if (dead) {
+            radio_backend_web_mic(gone.conn, false);
             delete_session(&gone);
+        }
     }
 }
 
@@ -382,6 +385,7 @@ int radio_webrtc_offer(long conn, const char *sdp, bool rx, bool tx,
         goto out;
     HLOGI(LOG_C, "connection %ld: audio %s%s%s", conn, fresh ? "offered" : "renegotiated",
           rx ? ", receive" : "", tx ? ", microphone" : "");
+    radio_backend_web_mic(conn, tx);        /* before the browser may key */
     rc = RADIOD_API_OK;
 
 out:
@@ -402,6 +406,7 @@ bool radio_webrtc_close(long conn)
         return false;
     pthread_mutex_lock(&s_neg);
     bool had = take(conn, &gone);
+    radio_backend_web_mic(conn, false);
     if (had)
         delete_session(&gone);
     reap();

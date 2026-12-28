@@ -293,6 +293,18 @@ size_t audio_bridge_pop_tx_native(audio_bridge *b, radio *radio_h,
     return n_out;
 }
 
+size_t audio_bridge_pop_tx_speech(audio_bridge *b, radio *radio_h,
+                                  int16_t *out, size_t n_native)
+{
+    if (!out || !n_native)
+        return 0;
+    size_t got = audio_bridge_pop_tx_native(b, radio_h, out, n_native);
+    if (!got && !radio_h->tx_web_audio)
+        return 0;
+    memset(out + got, 0, (n_native - got) * sizeof(*out));
+    return n_native;
+}
+
 void audio_bridge_reset_tx(audio_bridge *b)
 {
     b->state_down = (rational_resampler_ff_t) { 0 };

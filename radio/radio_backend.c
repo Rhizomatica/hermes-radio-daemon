@@ -275,6 +275,32 @@ static bool ends_only_its_own(ptt_source src, long id)
     return own || src == PTT_SRC_MODEM;
 }
 
+/* The websocket connections whose WebRTC session carries a microphone, under
+ * ptt_lock; 0: a free slot. Known before the first packet: a browser may keep
+ * its track disabled until its key-up is granted. */
+static long web_mics[RADIO_WEB_MICS_MAX];
+
+static int web_mic_slot(long conn)
+{
+    for (int i = 0; i < RADIO_WEB_MICS_MAX; i++)
+        if (web_mics[i] == conn)
+            return i;
+    return -1;
+}
+
+void radio_backend_web_mic(long conn, bool on)
+{
+    if (conn <= 0)
+        return;
+    pthread_mutex_lock(&ptt_lock);
+    int i = web_mic_slot(conn);
+    if (on && i < 0 && (i = web_mic_slot(0)) >= 0)
+        web_mics[i] = conn;
+    else if (!on && i >= 0)
+        web_mics[i] = 0;
+    pthread_mutex_unlock(&ptt_lock);
+}
+
 /* Under ptt_lock, with the owner already updated: keying records its owner
  * first, unkeying clears it first. */
 static void ptt_apply(radio *radio_h, bool txrx_state)
@@ -283,9 +309,18 @@ static void ptt_apply(radio *radio_h, bool txrx_state)
      * take radio_h for possibly NULL here (-Wstringop-overflow) */
     if (txrx_state == IN_TX && radio_h->txrx_state == IN_RX)
         ptt_keyups++;
+    /* Before the backend keys: its DSP asks from the first block on, and the
+     * browser's packets wait for ptt_lock until the key-up is done. A client
+     * that sends no audio (the station's own screen) means the station's
+     * microphone. */
+    if (txrx_state == IN_TX)
+        radio_h->tx_web_audio = ptt_owner_src == PTT_SRC_WEBSOCKET && ptt_owner_id > 0 &&
+                                 web_mic_slot(ptt_owner_id) >= 0;
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
     if (ops && ops->set_txrx_state)
         ops->set_txrx_state(radio_h, txrx_state);
+    if (radio_h->txrx_state != IN_TX)
+        radio_h->tx_web_audio = false;      /* unkeyed, or the key-up refused */
     if (txrx_state == IN_TX)
     {
         ale_keyed = is_ale(ptt_owner_src, ptt_owner_id);
@@ -457,6 +492,14 @@ bool radio_backend_queue_web_audio(radio *r, long conn, const int16_t *samples, 
     pthread_mutex_lock(&ptt_lock);
     bool queued = holds_ptt_locked(r, PTT_SRC_WEBSOCKET, conn) &&
                   media_ring_push(&r->tx_audio_ring, samples, n, r);
+    if (queued)
+    {
+        r->tx_web_audio = true;
+        /* An SWR trip or the station's own key unkeys without ptt_lock: it
+         * must not leave the flag for the next over. */
+        if (r->txrx_state != IN_TX)
+            r->tx_web_audio = false;
+    }
     pthread_mutex_unlock(&ptt_lock);
     return queued;
 }
