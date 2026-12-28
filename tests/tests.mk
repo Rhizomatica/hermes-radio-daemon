@@ -113,10 +113,11 @@ tests/radio/test_backend_selection: tests/radio/test_backend_selection.c common/
 	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
-tests/radio/test_compat_surface: tests/radio/test_compat_surface.c control_interfaces/radio_shm.c control_interfaces/radio_shm.h \
+tests/radio/test_compat_surface: tests/radio/test_compat_surface.c control_interfaces/radio_shm.c control_interfaces/radio_shm.h radio/tx_meter.c include/tx_meter.h \
                                  radio/radio_pipeline.c radio/radio_pipeline.h radio/radio_backend.h radio/radio.h \
+                                 sbitx/sbitx_meter.h utils/tx_meter_client.c utils/tx_meter_client.h \
                                  common/shm_utils.h include/sbitx_io.h include/radio_cmds.h
-	$(CC) $(TEST_CFLAGS) $< $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread
 
 tests/radio/test_controls: tests/radio/test_controls.c radio/radio_controls.c radio/radio_controls.h \
                            radio/radio_backend.c radio/radio_backend.h control_interfaces/cat_server.c \
@@ -133,9 +134,9 @@ tests/radio/test_media_play: tests/radio/test_media_play.c radio/media_play.h
 tests/radio/test_tx_reserve: tests/radio/test_tx_reserve.c radio/radio_media.h
 	$(CC) $(TEST_CFLAGS) $< $(UNITY_SRC) -o $@
 
-tests/radio/test_dv_playback: tests/radio/test_dv_playback.c radio/radio_media.c radio/radio_media.h radio/radio.h \
+tests/radio/test_dv_playback: tests/radio/test_dv_playback.c radio/radio_media.c radio/radio_media.h radio/radio.h radio/tx_meter.c include/tx_meter.h \
                               audioio/audio_bridge.c audioio/audio_bridge.h dsp/rx_denoise.c
-	$(CC) $(TEST_CFLAGS) -I/usr/include/csdr -ffunction-sections -fdata-sections $< audioio/audio_bridge.c \
+	$(CC) $(TEST_CFLAGS) -I/usr/include/csdr -ffunction-sections -fdata-sections $< radio/tx_meter.c audioio/audio_bridge.c \
 	      dsp/rx_denoise.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -Wl,--gc-sections,--wrap=snd_pcm_writei,--wrap=usleep \
 	      -lasound -lcsdr -lfftw3f -lspecbleach -lm
 
@@ -158,16 +159,16 @@ tests/radio/test_profile_rules: tests/radio/test_profile_rules.c radio/radio.h
 	$(CC) $(TEST_CFLAGS) $< $(UNITY_SRC) -o $@
 
 # ── hamlib/ ─────────────────────────────────────────────────────
-tests/hamlib/test_hamlib_ptt: tests/hamlib/test_hamlib_ptt.c hamlib/radio_hamlib.c control_interfaces/rig_server.c \
+tests/hamlib/test_hamlib_ptt: tests/hamlib/test_hamlib_ptt.c hamlib/radio_hamlib.c control_interfaces/rig_server.c radio/tx_meter.c include/tx_meter.h \
                               control_interfaces/rig_server.h radio/radio_controls.c radio/radio_backend.c \
                               radio/radio_backend.h common/cfg_utils.c radio/radio.h
-	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c control_interfaces/cat_server.c \
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c control_interfaces/rig_server.c control_interfaces/cat_server.c \
 	      hamlib/trx_v1.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lhamlib -liniparser -lpthread -lm
 
-tests/hamlib/test_trx_v1: tests/hamlib/test_trx_v1.c hamlib/trx_v1.c hamlib/trx_v1.h hamlib/radio_hamlib.c \
+tests/hamlib/test_trx_v1: tests/hamlib/test_trx_v1.c hamlib/trx_v1.c hamlib/trx_v1.h hamlib/radio_hamlib.c radio/tx_meter.c include/tx_meter.h \
                           control_interfaces/rig_server.c radio/radio_controls.c radio/radio_backend.c \
                           radio/radio_backend.h common/cfg_utils.c radio/radio.h
-	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c control_interfaces/cat_server.c \
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c control_interfaces/rig_server.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lhamlib -liniparser -lpthread -lm
 
 tests/hamlib/test_hamlib_conf: tests/hamlib/test_hamlib_conf.c hamlib/hamlib_conf.h

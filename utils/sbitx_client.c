@@ -44,6 +44,7 @@
 #include "help.h"
 
 #include "include/radio_cmds.h"
+#include "tx_meter_client.h"
 
 controller_conn *tmp_connector = NULL;
 
@@ -249,6 +250,10 @@ int main(int argc, char *argv[])
 	else if (!strcmp(command, "get_txrx_status"))
     {
         srv_cmd[4] = CMD_GET_TXRX_STATUS;
+    }
+    else if (!strcmp(command, "get_tx_meter"))
+    {
+        srv_cmd[4] = CMD_GET_TX_METER;
     }
     else if (!strcmp(command, "get_tx_audio_queued"))
     {
@@ -466,6 +471,13 @@ int main(int argc, char *argv[])
     connector = shm_attach(SYSV_SHM_CONTROLLER_KEY_STR, sizeof(controller_conn));
     tmp_connector = connector;
 
+    if (srv_cmd[4] == CMD_GET_TX_METER)
+    {
+        if (tx_meter_client_print(connector, stdout))
+            return EXIT_SUCCESS;
+        fprintf(stderr, "ERROR: TX meter unavailable or inconsistent\n");
+        return EXIT_FAILURE;
+    }
     if (show_connector_msg)
     {
         printf("%s\n", connector->message);

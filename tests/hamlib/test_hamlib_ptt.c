@@ -62,15 +62,20 @@ void radio_pipeline_refresh(radio *radio_h) { (void) radio_h; }
 #define CAT_REOPEN_MIN_MS 100
 /* Script a single meter without changing the loopback rig's capabilities. */
 static _Thread_local RIG *meter_rig;
-static float meter_swr;
+static float meter_swr, meter_watts = -1, meter_relative = -1;
 
 static int test_get_level(RIG *rig, vfo_t vfo, setting_t level, value_t *val)
 {
     if (rig != meter_rig)
         return rig_get_level(rig, vfo, level, val);
-    if (level != RIG_LEVEL_SWR || !meter_swr)
+    if (level == RIG_LEVEL_SWR && meter_swr)
+        val->f = meter_swr;
+    else if (level == RIG_LEVEL_RFPOWER_METER_WATTS && meter_watts >= 0)
+        val->f = meter_watts;
+    else if (level == RIG_LEVEL_RFPOWER_METER && meter_relative >= 0)
+        val->f = meter_relative;
+    else
         return -RIG_EIO;
-    val->f = meter_swr;
     return RIG_OK;
 }
 
@@ -183,6 +188,77 @@ static void test_swr_fallback_uses_measured_ratio(void)
     TEST_ASSERT_EQUAL_UINT32(10, get_swr(&local));
     rig_cleanup(meter_rig);
     meter_rig = NULL;
+}
+
+static void test_meter_requires_same_poll_watts_and_swr(void)
+{
+    radio r;
+    init_local(&r);
+    hl_serial_lock_init();
+    r.rig = meter_rig = rig_init(RIG_MODEL_DUMMY);
+    TEST_REQUIRE(meter_rig);
+    media_set_hamlib_ptt(&r, IN_TX);
+    const uint32_t active = TX_METER_TX | TX_METER_STATE_OK;
+    meter_watts = 7.5f;
+    meter_swr = 1.8f;
+    TEST_ASSERT_TRUE(hamlib_update_measurements(&r));
+    TEST_ASSERT_EQUAL_UINT32(active | TX_METER_WATTS_OK | TX_METER_SWR_OK, r.tx_meter.flags);
+    TEST_ASSERT_EQUAL_UINT32(75, r.tx_meter.fwd_x10);
+    TEST_ASSERT_EQUAL_UINT32(18, r.tx_meter.swr_x10);
+
+    /* A standalone failure may retain a legacy display value only. */
+    meter_swr = 0;
+    TEST_ASSERT_EQUAL_UINT32(18, get_swr(&r));
+    TEST_ASSERT_EQUAL_UINT32(active | TX_METER_WATTS_OK, r.tx_meter.flags);
+    meter_watts = 3.2f;
+    TEST_ASSERT_TRUE(hamlib_update_measurements(&r));
+    TEST_ASSERT_EQUAL_UINT32(active | TX_METER_WATTS_OK, r.tx_meter.flags);
+    TEST_ASSERT_EQUAL_UINT32(32, r.tx_meter.fwd_x10);
+    TEST_ASSERT_EQUAL_UINT32(0, r.tx_meter.swr_x10);
+
+    meter_watts = -1;
+    meter_relative = 0.45f;
+    meter_swr = 2.3f;
+    TEST_ASSERT_TRUE(hamlib_update_measurements(&r));
+    TEST_ASSERT_EQUAL_UINT32(450, r.fwd_power);
+    TEST_ASSERT_EQUAL_UINT32(active | TX_METER_SWR_OK, r.tx_meter.flags);
+    TEST_ASSERT_EQUAL_UINT32(0, r.tx_meter.fwd_x10);
+    TEST_ASSERT_EQUAL_UINT32(23, r.tx_meter.swr_x10);
+
+    meter_relative = -1;
+    meter_swr = 0;
+    uint32_t seq = r.tx_meter.seq;
+    TEST_ASSERT_FALSE(hamlib_update_measurements(&r));
+    TEST_ASSERT_EQUAL_UINT32(seq + 1, r.tx_meter.seq);
+    TEST_ASSERT_EQUAL_UINT32(active, r.tx_meter.flags);
+    TEST_ASSERT_EQUAL_UINT32(0, r.tx_meter.swr_x10);
+
+    meter_watts = 0;
+    meter_swr = 1;
+    TEST_ASSERT_TRUE(hamlib_update_measurements(&r));
+    TEST_ASSERT_EQUAL_UINT32(active | TX_METER_WATTS_OK, r.tx_meter.flags);
+    TEST_ASSERT_EQUAL_UINT32(0, r.tx_meter.fwd_x10);
+    meter_swr = INFINITY;
+    meter_watts = INFINITY;
+    TEST_ASSERT_FALSE(hamlib_update_measurements(&r));
+    TEST_ASSERT_EQUAL_UINT32(active, r.tx_meter.flags);
+    uint64_t epoch = r.tx_meter.epoch;
+    tx_meter_unconfirmed(&r);
+    TEST_ASSERT_TRUE(r.txrx_state);
+    TEST_ASSERT_EQUAL_UINT32(TX_METER_TX, r.tx_meter.flags);
+    media_set_hamlib_ptt_checked(&r, IN_TX, false);
+    meter_watts = 1;
+    meter_swr = 1;
+    TEST_ASSERT_TRUE(hamlib_update_measurements(&r));
+    TEST_ASSERT_EQUAL_UINT32(TX_METER_TX, r.tx_meter.flags);
+    media_set_hamlib_ptt(&r, IN_TX);
+    TEST_ASSERT_TRUE(r.tx_meter.epoch > epoch);
+    TEST_ASSERT_EQUAL_UINT32(active, r.tx_meter.flags);
+    TEST_ASSERT_EQUAL_UINT64(0, r.tx_meter.started_us);
+    rig_cleanup(meter_rig);
+    meter_rig = NULL;
+    meter_watts = -1;
+    meter_swr = 0;
 }
 
 static void test_init_unkeys_a_keyed_rig(void)
@@ -479,6 +555,7 @@ int main(void)
     RUN_TEST(test_native_mode_changes);
     RUN_TEST(test_client_open_keeps_the_vfo);
     RUN_TEST(test_swr_fallback_uses_measured_ratio);
+    RUN_TEST(test_meter_requires_same_poll_watts_and_swr);
     int failed = UNITY_END();
 
     rig_server_stop();
