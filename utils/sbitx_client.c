@@ -250,6 +250,10 @@ int main(int argc, char *argv[])
     {
         srv_cmd[4] = CMD_GET_TXRX_STATUS;
     }
+    else if (!strcmp(command, "get_tx_audio_queued"))
+    {
+        srv_cmd[4] = CMD_GET_TX_AUDIO_QUEUED;
+    }
     else if (!strcmp(command, "get_protection_status"))
     {
         srv_cmd[4] = CMD_GET_PROTECTION_STATUS;
@@ -478,6 +482,14 @@ int main(int argc, char *argv[])
         return EXIT_SUCCESS;
     }
 
+    /* Unsupported and missing replies must never look like an
+     * empty TX queue to a script. */
+    if (srv_cmd[4] == CMD_GET_TX_AUDIO_QUEUED &&
+        (!cmd_resp || response[0] != CMD_RESP_GET_TX_AUDIO_QUEUED))
+    {
+        printf("ERROR\n");
+        return EXIT_FAILURE;
+    }
     if (cmd_resp == false)
         printf("ERROR\n");
     else
@@ -609,6 +621,7 @@ int main(int argc, char *argv[])
             memcpy (&status, response+1, 4);
             printf("%u\n", status);
             break;
+        case CMD_RESP_GET_TX_AUDIO_QUEUED:
         case CMD_RESP_GET_BYTES_TX:
             memcpy (&status, response+1, 4);
             printf("%u\n", status);

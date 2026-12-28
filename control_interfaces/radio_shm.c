@@ -253,6 +253,22 @@ static void process_radio_command(uint8_t *cmd, uint8_t *response)
                       : CMD_RESP_GET_TXRX_INRX;
         break;
 
+    case CMD_GET_TX_AUDIO_QUEUED:
+    {
+        audio_ring_buffer *q = &radio_h->tx_audio_ring;
+        if (!radio_h->media_rings_ready || !q->samples)
+        {
+            response[0] = CMD_RESP_WRONG_COMMAND;
+            break;
+        }
+        pthread_mutex_lock(&q->mutex);
+        uint32_t queued = (uint32_t) q->count;
+        pthread_mutex_unlock(&q->mutex);
+        response[0] = CMD_RESP_GET_TX_AUDIO_QUEUED;
+        memcpy(response + 1, &queued, sizeof(queued));
+        break;
+    }
+
     case CMD_RESET_PROTECTION:
         response[0] = CMD_RESP_ACK;
         radio_backend_reset_protection(radio_h);

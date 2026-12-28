@@ -1262,6 +1262,13 @@ Enable with `enable_audio_bridge = 1` in `core.ini`. Common knobs:
 - `audio_period_size` (default 480) — ALSA period frames; ≥ 256 keeps the
   spectrum waterfall fed.
 
+With SHM control enabled, run `radio_client -c get_tx_audio_queued` to read
+the number of mono PCM samples in `tx_audio_ring` without consuming them.
+For example, 480 samples at 48 kHz represent 10 ms. An unsupported query or
+a timeout exits with an error. Zero describes only that ring at the instant
+of the read. It says nothing about connected clients, later writes, modem
+and digital voice queues, or samples already in the DSP or sound card.
+
 ### Optional local headset (operator hardware audio)
 
 For operators who run the daemon on a dedicated box and want a wired headset

@@ -65,6 +65,11 @@ const char format_str[] =
 "  * No Argument\n"
 "  * Resp: INTX | INRX | ERROR\n\n"
 
+"* get_tx_audio_queued\n"
+"  * Do not specify profile\n"
+"  * No Argument\n"
+"  * Resp: queued TX PCM samples | ERROR\n\n"
+
 "* get_protection_status\n"
 "  * Do not specify profile\n"
 "  * No Argument\n"
