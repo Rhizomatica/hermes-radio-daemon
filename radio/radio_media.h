@@ -85,7 +85,7 @@ static inline void media_clear_queue(audio_ring_buffer *q)
     pthread_mutex_unlock(&q->mutex);
 }
 
-static inline void media_set_hamlib_ptt(radio *r, bool state)
+static inline void media_set_hamlib_ptt_checked(radio *r, bool state, bool known)
 {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&lock);
@@ -93,7 +93,7 @@ static inline void media_set_hamlib_ptt(radio *r, bool state)
     /* A quick re-key can skip the idle poll that clears the meters. */
     if (r->txrx_state == IN_RX && state == IN_TX)
         r->hamlib_swr_x10 = 0;
-    r->txrx_state = state;
+    tx_meter_state(r, state, known);
     if (released)
     {
         ++r->tx_generation;
@@ -107,6 +107,11 @@ static inline void media_set_hamlib_ptt(radio *r, bool state)
         }
     }
     pthread_mutex_unlock(&lock);
+}
+
+static inline void media_set_hamlib_ptt(radio *r, bool state)
+{
+    media_set_hamlib_ptt_checked(r, state, true);
 }
 
 /* Digital voice to a rig: the encoder hands over 40 ms at a time, so playing

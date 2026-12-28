@@ -33,6 +33,7 @@
 #include "cfg_utils.h"
 #include "sbitx_core.h"
 #include "sbitx_i2c.h"
+#include "sbitx_meter.h"
 #include "sbitx_gpio.h"
 #include "sbitx_si5351.h"
 #include "sbitx_alsa.h"
@@ -83,6 +84,7 @@ bool radio_is_zbitx(const radio *radio_h)
 bool hw_init(radio *radio_h, pthread_t *hw_tids)
 {
     radio_apply_defaults(radio_h);
+    tx_meter_state(radio_h, radio_h->txrx_state, true);
     // I2C SETUP
     i2c_open(radio_h);
 
@@ -144,20 +146,9 @@ void *hw_thread(void *radio_h_v)
 bool update_power_measurements(radio *radio_h)
 {
     uint8_t response[4];
-    uint16_t vfwd, vref;
-
+    tx_meter_sample sample = tx_meter_begin(radio_h);
     int count = i2c_read_pwr_levels(radio_h, response);
-
-    if(count != 4)
-        return false;
-
-    memcpy(&vfwd, response, 2);
-    memcpy(&vref, response+2, 2);
-
-    radio_h->fwd_power = vfwd;
-    radio_h->ref_power = vref;
-
-    return true;
+    return sbitx_meter_finish(radio_h, sample, response, count);
 }
 
 // returns power * 10
@@ -616,7 +607,7 @@ static void tr_switch(radio *radio_h, bool txrx_state)
     {
         // HLOGI(LOG_C, "IN_TX");
         tx_starting = true;
-        radio_h->txrx_state = IN_TX;
+        tx_meter_state(radio_h, IN_TX, true);
 
         set_speaker_level(0);
         set_tx_level(radio_h->profiles[radio_h->profile_active_idx].tx_level);
@@ -705,7 +696,7 @@ static void tr_switch(radio *radio_h, bool txrx_state)
             lpf_set(radio_h);
 
         rx_starting = true;
-        radio_h->txrx_state = IN_RX;
+        tx_meter_state(radio_h, IN_RX, true);
         /* The embedded DSP stops pulling microphone audio in RX. Do not
          * let the last browser packet play at the next key-up. */
         if (radio_h->enable_audio_bridge && radio_h->media_rings_ready)

@@ -1274,6 +1274,43 @@ a timeout exits with an error. Zero describes only that ring at the instant
 of the read. It says nothing about connected clients, later writes, modem
 and digital voice queues, or samples already in the DSP or sound card.
 
+### TX meter snapshot
+
+With SHM control enabled, `radio_client -c get_tx_meter` reads one published
+poll as JSON. It never requests a device read or changes PTT. A successful
+read during transmission can look like this.
+
+```json
+{"tx":true,"tx_valid":true,"tx_epoch":782345678,"seq":103,"age_ms":23,"fresh":true,"valid":true,"fwd_valid":true,"swr_valid":true,"fwd_unit":"W","swr_unit":"ratio","fwd_w":10.0,"swr":1.5}
+```
+
+Check the process exit status, then require `valid == true` for a usable
+pair. Invalid readings are JSON `null`. A successful command can report
+RX, a pending first poll, a partial result or a failed poll.
+
+| Field | Meaning |
+| --- | --- |
+| `tx`, `tx_valid` | Boolean daemon TX state and whether it is known. A failed Hamlib PTT read leaves the fallback state unconfirmed. On sBitx this is the software state. |
+| `tx_epoch` | Unsigned 64-bit monotonic microseconds identifying the observed TX period. Zero before the first TX. Retained in RX. A new key or recovery of TX after unknown state starts a new epoch. |
+| `seq` | Unsigned 32-bit revision local to the daemon. Advances on a TX or validity transition, each completed TX poll including failures, and revocation of a reading. Wraps modulo 2³². Stable during idle RX. |
+| `age_ms`, `fresh` | Integer elapsed milliseconds since the poll started on CLOCK_MONOTONIC, or null until a poll or in RX. Fresh means less than 300 ms old. A failed attempt can be fresh. |
+| `fwd_w`, `swr` | Forward watts and SWR as a ratio, in tenths resolution. Each requires its own validity flag. A normalized power meter cannot supply watts. |
+| `valid` | Both readings are valid and fresh from the same poll in a known TX period. |
+
+For a series of observations, check the epoch and require a new sequence
+for each sample. Reset tracking across daemon restarts. Allow for elapsed
+time after reading the JSON. A short sBitx detector read invalidates both
+measurements. Zero indicated forward power gives no SWR. Hamlib reads
+power and SWR in succession under the CAT lock. Its legacy SWR fallback
+never enters the snapshot. Driver-internal caching and manual PTT edges
+between polls cannot be detected here. The trx_v1 has no calibrated watt
+meter and does not publish a pair.
+
+The existing five-byte SHM format stays unchanged. The client checks the
+sequence before and after the other pages and retries a changed snapshot
+up to twice. An unsupported command, missing or unexpected reply, or
+repeatedly inconsistent snapshot exits nonzero without a JSON result.
+
 ### Optional local headset (operator hardware audio)
 
 For operators who run the daemon on a dedicated box and want a wired headset
