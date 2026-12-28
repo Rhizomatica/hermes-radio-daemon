@@ -1466,8 +1466,9 @@ Text frames use compact JSON commands:
 **PTT and the client that keyed it.** A client that keys the radio and then
 goes away unkeys it: a closed websocket, a rigctl or CAT connection that
 ends, an `sbitx_client` that exits. That way a crashed UI can't leave the
-transmitter on. AM and DRM are the exception, being broadcast modes: there
-the transmission goes on, with no owner, until any client unkeys it
+transmitter on. A hermes.v1 browser session releases its own PTT on
+disconnect in every mode, including AM and DRM. Legacy AM and DRM
+broadcasts can continue without an owner until any client unkeys them
 (`ptt_off`, hermes.v1 `radio.ptt` off, rigctl `T 0`) or SWR protection
 trips. A mode or profile change out of AM and DRM also ends it. The log
 says `PTT stays ON (AM)` or `(DRM)`.

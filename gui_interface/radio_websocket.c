@@ -1732,15 +1732,21 @@ static void on_ws_close(ws_conn_t *c, void *user_data)
 
 #ifdef HAVE_GO_API
     if (ws_conn_class(c) == WS_CLASS_V2)
+    {
         HermesWSClose(ws_conn_id(c));
+        /* Unkey before potentially slow media teardown. Go repeats this
+         * after any command already in flight has finished. */
+        radiod_api_release_ptt(ws_conn_id(c));
+    }
+    else
 #endif
+    {
+        /* Only the legacy protocol allows a broadcast to outlive its keyer. */
+        radio_backend_release_ptt(ctx->radio_h, PTT_SRC_WEBSOCKET, ws_conn_id(c),
+                                  "disconnected");
+    }
     spectrum_drop_conn(ws_conn_id(c));
     radio_webrtc_close(ws_conn_id(c));
-
-    /* A push-to-talk client (browser tab, hermes-voice-key) that drops its
-     * connection while keyed would otherwise leave the radio in TX. */
-    radio_backend_release_ptt(ctx->radio_h, PTT_SRC_WEBSOCKET, ws_conn_id(c),
-                              "disconnected");
 }
 
 /* Parse a ws:// or wss:// URL into the pieces the server wants.  Only the

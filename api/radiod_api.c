@@ -428,7 +428,9 @@ int radiod_api_set_bfo(uint32_t hz)
 void radiod_api_release_ptt(long conn_id)
 {
     if (s_radio)
-        radio_backend_release_ptt(s_radio, PTT_SRC_WEBSOCKET, conn_id, "disconnected");
+        /* hermes.v1 PTT ends with the socket, including in AM and DRM.
+         * Never stop an unrelated broadcast or a subsequent owner. */
+        radio_backend_end_ptt(s_radio, PTT_SRC_WEBSOCKET, conn_id);
 }
 
 int radiod_api_ptt(long conn_id, bool on)
