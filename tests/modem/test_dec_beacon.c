@@ -51,8 +51,10 @@ static int run(const void *in, size_t len, const char *env, const char *arg)
         execl(DEC_BEACON_BIN, "dec_beacon", arg, (char *) NULL);
         _exit(127);
     }
-    close(p[0]);
+    /* Invalid arguments can make the child exit without reading. Keep
+     * a reader until the small test frame is written to avoid SIGPIPE. */
     TEST_REQUIRE(write(p[1], in, len) == (ssize_t) len);
+    close(p[0]);
     close(p[1]);
     int st;
     TEST_REQUIRE(waitpid(pid, &st, 0) == pid);
