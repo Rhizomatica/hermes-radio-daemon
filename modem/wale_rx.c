@@ -84,6 +84,8 @@
  * 0.0625). Set from wale_sim's noise-only and -8 dB runs: no false
  * detection in noise, Deep found well below Table G-III's -8 dB. */
 #define TH_DEEP        0.16
+/* Only check intervening samples when a coarse Deep score is close. */
+#define DEEP_NEAR      (0.9 * TH_DEEP)
 #define TH_COMMON      0.26
 #define TH_PROBE       0.30
 /* A detection becomes a transmission only if the channel measured on its
@@ -575,12 +577,25 @@ static bool start_transmission(wale_rx *rx, uint64_t t, int b)
 
 /* ── Deep data ─────────────────────────────────────────────────────── */
 
+static bool deep_accept(const float soft[WALE_CODED_BITS], uint8_t pdu[WALE_PDU_OCTETS])
+{
+    /* Accept only known stand-alone link setup PDUs. As in run(), a
+     * CRC-protected LSU M bit can end a transmission even if interference
+     * set M in the preamble. Keep the primary bytes on failure. */
+    uint8_t candidate[WALE_PDU_OCTETS];
+    wale_lsu l;
+    if (!wale_decode_soft(soft, candidate) || !wale_lsu_parse(candidate, &l) || l.more)
+        return false;
+    memcpy(pdu, candidate, sizeof(candidate));
+    return true;
+}
+
 /* A short noise burst can give the wrong Walsh word much more weight
  * than the clean groups. On a failed first PDU, try Viterbi once
  * more if a group's energy is at least twice the mean. Downweight loud
  * groups by their excess power, never amplify a fade. Use the matched
  * filter directly: carrier correction leaves the power unchanged. */
-static bool deep_retry(const wale_rx *rx, float soft[WALE_CODED_BITS], uint8_t pdu[WALE_PDU_OCTETS])
+static bool deep_burst_retry(const wale_rx *rx, float soft[WALE_CODED_BITS], uint8_t pdu[WALE_PDU_OCTETS])
 {
     double energy[DEEP_GROUPS], mean = 0, peak = 0;
     uint64_t t = rx->t0 + WALE_DEEP_PREAMBLE_SYMBOLS * SPS;
@@ -605,15 +620,148 @@ static bool deep_retry(const wale_rx *rx, float soft[WALE_CODED_BITS], uint8_t p
             for (int i = 0; i < 4; i++)
                 soft[4 * g + i] *= (float) (mean / energy[g]);
 
-    /* Accept only known stand-alone link setup PDUs. As in run(), a
-     * CRC-protected LSU M bit can end a transmission even if interference
-     * set M in the preamble. Keep the primary bytes on failure. */
-    uint8_t candidate[WALE_PDU_OCTETS];
-    wale_lsu l;
-    if (!wale_decode_soft(soft, candidate) || !wale_lsu_parse(candidate, &l) || l.more)
+    return deep_accept(soft, pdu);
+}
+
+static void deep_metrics(const float complex *z, const float complex *sc, double weight,
+                         double m[WALE_DEEP_WALSH_LEN])
+{
+    float complex v[WALE_DEEP_WALSH_LEN] = {0};
+    for (int j = 0; j < DEEP_GROUP; j++)
+        v[j % WALE_DEEP_WALSH_LEN] += z[j] * conjf(sc[j]);
+    for (int q = 0; q < WALE_DEEP_WALSH_LEN; q++)
+    {
+        float complex c = 0;
+        for (int j = 0; j < WALE_DEEP_WALSH_LEN; j++)
+            c += wale_deep_walsh[q][j] ? -v[j] : v[j];   /* chip 4 is -1 */
+        m[q] += weight * crealf(c * conjf(c)) / DEEP_GROUP;
+    }
+}
+
+static void deep_soft(const double m[WALE_DEEP_WALSH_LEN], double noise, float soft[4])
+{
+    /* soft bits, the quad-bit's MSB first: max-log */
+    for (int i = 0; i < 4; i++)
+    {
+        double m1 = NEG_INF, m0 = NEG_INF;
+        for (int q = 0; q < WALE_DEEP_WALSH_LEN; q++)
+        {
+            if ((q >> (3 - i)) & 1)
+                m1 = m[q] > m1 ? m[q] : m1;
+            else
+                m0 = m[q] > m0 ? m[q] : m0;
+        }
+        soft[i] = (float) ((m1 - m0) / noise);
+    }
+}
+
+/* Allow four symbols at the end (about 1000 ppm including the preamble)
+ * and half a symbol of initial timing uncertainty. Stay inside the
+ * matched-filter history and lookahead already needed by the RAKE. */
+#define DEEP_SHIFT (4 * SPS)
+#define DEEP_TIMINGS (2 * DEEP_SHIFT + 1)
+_Static_assert(DEEP_SHIFT <= RAKE_PRE * SPS && DEEP_SHIFT <= RAKE_POST * SPS, "Deep timing range");
+/* In white noise the maximum of 16 normalised Walsh powers averages
+ * about 3.38 (the 16th harmonic number). Require an average above 5
+ * across the 48 groups before spending another Viterbi pass. */
+#define DEEP_MIN_PEAK 5.0
+
+/* Each group's unknown common phase drops out of the Walsh powers. */
+static void deep_reference(wale_deep_scrambler *scr, const float complex *rot, float complex sc[DEEP_GROUP])
+{
+    for (int j = 0; j < DEEP_GROUP; j++)
+        sc[j] = phasor(wale_deep_scrambler_next(scr)) * rot[j];
+}
+
+static void deep_timed_metrics(const wale_rx *rx, uint64_t t, double offset, const float complex *sc,
+                               double m[WALE_DEEP_WALSH_LEN])
+{
+    float complex z[DEEP_GROUP];
+    double e = 0;
+    int k = (int) offset;
+    float f = (float) (offset - k);
+    t = t - DEEP_SHIFT + k;
+    for (int j = 0; j < DEEP_GROUP; j++, t += SPS)
+    {
+        z[j] = Y(rx, t);
+        if (f > 0)
+            z[j] += f * (Y(rx, t + 1) - z[j]);
+        e += crealf(z[j] * conjf(z[j]));
+    }
+    deep_metrics(z, sc, 1.0 / fmax(e / DEEP_GROUP, NOISE_MIN), m);
+}
+
+/* A sample-clock mismatch of 435 ppm moves the signal by more than
+ * 1.3 symbols over a Deep PDU. When the signal is weak, the RAKE can
+ * follow noise instead. Fit a single linear timing path to the whole
+ * first PDU. Pick it by the strongest Walsh correlation per group,
+ * normalised by received energy so loud bursts have no extra vote.
+ * Try only the winning path, with the same LSU and CRC checks. */
+static bool deep_clock_retry(const wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
+{
+    float complex rot[DEEP_GROUP];
+    for (int j = 0; j < DEEP_GROUP; j++)
+    {
+        double a = 2.0 * M_PI * rx->freq * j / WALE_SYMBOL_RATE;
+        rot[j] = (float) cos(a) + I * (float) sin(a);
+    }
+    float peak[DEEP_GROUPS][DEEP_TIMINGS] = {0};
+    wale_deep_scrambler scr;
+    wale_deep_scrambler_reset(&scr);
+    uint64_t start = rx->t0 + WALE_DEEP_PREAMBLE_SYMBOLS * SPS;
+    for (int g = 0; g < DEEP_GROUPS; g++)
+    {
+        float complex sc[DEEP_GROUP];
+        deep_reference(&scr, rot, sc);
+        /* Only the delays reachable at this group plus interpolation. */
+        int span = SPS / 2 + (int) ceil((g + 0.5) * (DEEP_SHIFT - SPS / 2) / DEEP_GROUPS);
+        for (int k = DEEP_SHIFT - span; k <= DEEP_SHIFT + span; k++)
+        {
+            double m[WALE_DEEP_WALSH_LEN] = {0};
+            deep_timed_metrics(rx, start + g * DEEP_GROUP * SPS, k, sc, m);
+            peak[g][k] = (float) m[0];
+            for (int q = 1; q < WALE_DEEP_WALSH_LEN; q++)
+                if (m[q] > peak[g][k])
+                    peak[g][k] = (float) m[q];
+        }
+    }
+
+    /* Start within half a symbol of the preamble timing, end within
+     * four. At group centres the interpolation is strictly interior. */
+    double best = DEEP_MIN_PEAK * DEEP_GROUPS;
+    int first = -1, last = -1;
+    for (int a = DEEP_SHIFT - SPS / 2; a <= DEEP_SHIFT + SPS / 2; a++)
+        for (int b = 0; b < DEEP_TIMINGS; b++)
+        {
+            double total = 0;
+            for (int g = 0; g < DEEP_GROUPS; g++)
+            {
+                double pos = a + (g + 0.5) * (b - a) / DEEP_GROUPS;
+                int k = (int) pos;
+                total += peak[g][k] + (pos - k) * (peak[g][k + 1] - peak[g][k]);
+            }
+            if (total > best)
+            {
+                best = total;
+                first = a;
+                last = b;
+            }
+        }
+    if (first < 0)
         return false;
-    memcpy(pdu, candidate, sizeof(candidate));
-    return true;
+
+    float soft[WALE_CODED_BITS];
+    wale_deep_scrambler_reset(&scr);
+    for (int g = 0; g < DEEP_GROUPS; g++)
+    {
+        float complex sc[DEEP_GROUP];
+        double m[WALE_DEEP_WALSH_LEN] = {0};
+        double pos = first + (g + 0.5) * (last - first) / DEEP_GROUPS;
+        deep_reference(&scr, rot, sc);
+        deep_timed_metrics(rx, start + g * DEEP_GROUP * SPS, pos, sc, m);
+        deep_soft(m, 1.0, soft + 4 * g);
+    }
+    return deep_accept(soft, pdu);
 }
 
 static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
@@ -641,33 +789,12 @@ static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
         {
             double pk = crealf(rx->rake[k] * conjf(rx->rake[k]));
             double w = pk / (pk + rx->noise / DEEP_GROUP);
-            float complex v[WALE_DEEP_WALSH_LEN] = {0};
-            for (int j = 0; j < DEEP_GROUP; j++)
-                v[j % WALE_DEEP_WALSH_LEN] += z[j + k] * conjf(sc[j]);
-            for (int q = 0; q < WALE_DEEP_WALSH_LEN; q++)
-            {
-                float complex c = 0;
-                for (int j = 0; j < WALE_DEEP_WALSH_LEN; j++)
-                    c += wale_deep_walsh[q][j] ? -v[j] : v[j];   /* chip 4 is -1 */
-                m[q] += w * crealf(c * conjf(c)) / DEEP_GROUP;
-            }
+            deep_metrics(z + k, sc, w, m);
         }
         for (int q = 1; q < WALE_DEEP_WALSH_LEN; q++)
             if (m[q] > m[best])
                 best = q;
-        /* soft bits, the quad-bit's MSB first: max-log */
-        for (int i = 0; i < 4; i++)
-        {
-            double m1 = NEG_INF, m0 = NEG_INF;
-            for (int q = 0; q < WALE_DEEP_WALSH_LEN; q++)
-            {
-                if ((q >> (3 - i)) & 1)
-                    m1 = m[q] > m1 ? m[q] : m1;
-                else
-                    m0 = m[q] > m0 ? m[q] : m0;
-            }
-            soft[4 * g + i] = (float) ((m1 - m0) / rx->noise);
-        }
+        deep_soft(m, rx->noise, soft + 4 * g);
         /* the taps again, from the decided word */
         for (int k = 0; k < RAKE_TAPS; k++)
         {
@@ -682,7 +809,7 @@ static bool deep_pdu(wale_rx *rx, uint8_t pdu[WALE_PDU_OCTETS])
     }
     if (wale_decode_soft(soft, pdu))
         return true;
-    return rx->pdu_index == 0 && deep_retry(rx, soft, pdu);
+    return rx->pdu_index == 0 && (deep_burst_retry(rx, soft, pdu) || deep_clock_retry(rx, pdu));
 }
 
 /* ── Fast data ─────────────────────────────────────────────────────── */
@@ -934,6 +1061,16 @@ static void run(wale_rx *rx)
                                ? ring_score(rx, t - (uint64_t) COMMON_OFF * SPS, wale_deep_preamble_fixed,
                                             WALE_DEEP_FIXED, b)
                                : 0.0;
+                /* A weak Deep peak can fall between the half-symbol grid
+                 * points. Test the missing samples at the same threshold.
+                 * Never look back across the last retune. */
+                if (d >= DEEP_NEAR && d < TH_DEEP && !rx->peak)
+                {
+                    uint64_t start = t - (uint64_t) COMMON_OFF * SPS;
+                    if (seg_score(rx, start + 1, rx->deep_fixed, DEEP_FIXED_SYMS, b) >= TH_DEEP ||
+                        (start > rx->fresh && seg_score(rx, start - 1, rx->deep_fixed, DEEP_FIXED_SYMS, b) >= TH_DEEP))
+                        d = TH_DEEP;   /* let any on-grid peak take precedence */
+                }
                 /* each against its own threshold, on one scale */
                 double s = c / TH_COMMON > d / TH_DEEP ? c / TH_COMMON : d / TH_DEEP;
                 if (s > best)
