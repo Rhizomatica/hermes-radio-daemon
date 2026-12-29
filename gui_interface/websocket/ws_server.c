@@ -59,6 +59,15 @@
 #define WS_HANDSHAKE_TIMEOUT_MS  10000
 #define WS_DEFAULT_MAX_HTTP_BODY (1024 * 1024)
 
+/* A client whose link dies without closing (Wi-Fi out of range, power cut)
+ * sends no FIN or RST. TCP alone would keep retrying for about a quarter of an
+ * hour, and a connection that is still open still holds PTT. Close it once
+ * sent data has gone unacknowledged this long, and probe a quiet one. */
+#define WS_DEAD_LINK_MS          10000   /* unacknowledged data */
+#define WS_KEEPALIVE_IDLE_S      5       /* quiet this long: first probe */
+#define WS_KEEPALIVE_INTERVAL_S  2       /* between unanswered probes */
+#define WS_KEEPALIVE_PROBES      3       /* unanswered: closed */
+
 /* Write-buffer policy.  The spectrum/audio streams push often, so a client
  * that stops reading backs up fast.  Past the soft limit we drop frames that
  * are safe to drop -- the next spectrum frame is along shortly.  Control
@@ -1050,6 +1059,30 @@ static void server_drop_conn(ws_server_t *s, ws_conn_t *c)
     conn_free(c);
 }
 
+static void sock_detect_dead_link(int fd)
+{
+    const struct { int level, name, value; } opt[] = {
+        { SOL_SOCKET, SO_KEEPALIVE, 1 },
+#ifdef TCP_KEEPIDLE
+        { IPPROTO_TCP, TCP_KEEPIDLE, WS_KEEPALIVE_IDLE_S },
+#endif
+#ifdef TCP_KEEPINTVL
+        { IPPROTO_TCP, TCP_KEEPINTVL, WS_KEEPALIVE_INTERVAL_S },
+#endif
+#ifdef TCP_KEEPCNT
+        { IPPROTO_TCP, TCP_KEEPCNT, WS_KEEPALIVE_PROBES },
+#endif
+#ifdef TCP_USER_TIMEOUT
+        { IPPROTO_TCP, TCP_USER_TIMEOUT, WS_DEAD_LINK_MS },
+#endif
+    };
+
+    for (size_t i = 0; i < sizeof(opt) / sizeof(opt[0]); i++)
+        if (setsockopt(fd, opt[i].level, opt[i].name,
+                       (const char *) &opt[i].value, sizeof(opt[i].value)) != 0)
+            HLOGW(LOG_C, "socket option %d: a dead link may go unnoticed", opt[i].name);
+}
+
 static void server_accept(ws_server_t *s)
 {
     for (;;)
@@ -1082,6 +1115,7 @@ static void server_accept(ws_server_t *s)
             (void) setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
                               (const char *) &one, sizeof(one));
         }
+        sock_detect_dead_link(fd);
 
         c = (ws_conn_t *) calloc(1, sizeof(*c));
         if (c == NULL)

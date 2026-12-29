@@ -54,6 +54,8 @@ info:
     - `seq` counts events per topic. On a gap the client re-subscribes for a new snapshot.
     - A `heartbeat` every 5 s carries the station clock. A client that sends nothing for
       60 s (not even a WebSocket ping) is disconnected.
+    - A client whose link is lost without closing is disconnected within about 15 s of the
+      loss, once the station's data has gone unacknowledged for 10 s.
     - Slow commands (rig reads, audio restarts) run off the socket thread and reply when
       done; other traffic keeps flowing.
     - Each client has a send queue. Binary frames are dropped first; a client more than
@@ -70,7 +72,8 @@ info:
     - **Transmitting** (`radio.ptt`, `digi.send`, transmit audio on WebRTC) needs `operator`, is limited
       per user (`settings.tx_rate_limit`, error `rate_limited`) and is written to the audit
       log as `radio.tx`. The transmit timeout is enforced by the station, not the client,
-      and PTT is released when its client disconnects.
+      and PTT is released when its client disconnects, also when its link is lost
+      without closing (within about 15 s) and in AM and DRM.
     - **CW and RTTY identify the station:** if the text of a `digi.send` doesn't contain
       the station callsign, the station appends ` de <callsign>`.
     - **Untrusted text.** `digi` and `modem.chat` text, decoded callsigns and every
