@@ -313,6 +313,7 @@ static pthread_mutex_t s_tx_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int16_t         s_tx_ring[TX_RING_SAMPLES];
 static size_t          s_tx_rd, s_tx_count;
 static bool            s_tx_playing;    /* prebuffer reached */
+static bool            s_tx_final;      /* last sample queued, under s_tx_mutex */
 static _Atomic uint32_t s_tx_underruns;
 static _Atomic bool    s_tx_keyed;
 static _Atomic bool    s_tx_ending;     /* end seen: the ring is draining */
@@ -368,6 +369,7 @@ static void tx_ring_clear(void)
     pthread_mutex_lock(&s_tx_mutex);
     s_tx_rd = s_tx_count = 0;
     s_tx_playing = false;
+    s_tx_final = false;
     pthread_mutex_unlock(&s_tx_mutex);
 }
 
@@ -400,7 +402,7 @@ static size_t tx_voice_queued(void)
     return ring_queued(&s_radio->tx_radae_ring) + ring_queued(&s_radio->tx_dstar_ring);
 }
 
-static void tx_deliver(const int16_t *pcm8k, size_t n)
+static void tx_deliver(const int16_t *pcm8k, size_t n, bool final)
 {
     int16_t out[MODEM_AUDIO_FRAME * 12];
 
@@ -414,6 +416,9 @@ static void tx_deliver(const int16_t *pcm8k, size_t n)
         return;
     }
     pthread_mutex_lock(&s_tx_mutex);
+    /* Publish the last chunk and its marker together. A DSP read can
+     * consume the partial final block before the producer polls played. */
+    s_tx_final = final && nout <= TX_RING_SAMPLES - s_tx_count;
     for (size_t i = 0; i < nout && s_tx_count < TX_RING_SAMPLES; i++)
     {
         s_tx_ring[(s_tx_rd + s_tx_count) % TX_RING_SAMPLES] = out[i];
@@ -485,7 +490,7 @@ bool modem_audio_tx_begin(long id)
     return ok;
 }
 
-void modem_audio_tx_feed(const int16_t *pcm8k, size_t n)
+static void tx_feed(const int16_t *pcm8k, size_t n, bool final)
 {
     pthread_mutex_lock(&s_key_mutex);
     if (s_tx_keyed)
@@ -501,12 +506,27 @@ void modem_audio_tx_feed(const int16_t *pcm8k, size_t n)
         while (n)
         {
             size_t chunk = n > MODEM_AUDIO_FRAME ? MODEM_AUDIO_FRAME : n;
-            tx_deliver(pcm8k, chunk);
+            tx_deliver(pcm8k, chunk, final && chunk == n);
             pcm8k += chunk;
             n -= chunk;
         }
     }
     pthread_mutex_unlock(&s_key_mutex);
+}
+
+void modem_audio_tx_feed(const int16_t *pcm8k, size_t n)
+{
+    tx_feed(pcm8k, n, false);
+}
+
+void modem_audio_tx_feed_last(const int16_t *pcm8k, size_t n)
+{
+    tx_feed(pcm8k, n, true);
+}
+
+uint32_t modem_audio_tx_underruns(void)
+{
+    return s_tx_underruns;
 }
 
 void modem_audio_tx_end(void)
@@ -677,7 +697,7 @@ size_t modem_audio_pop_tx(int16_t *out, size_t n)
         s_tx_rd = (s_tx_rd + 1) % TX_RING_SAMPLES;
     }
     s_tx_count -= got;
-    if (got < n && !s_tx_ending)       /* the final drain is not an underrun */
+    if (got < n && !s_tx_final && !s_tx_ending)       /* the final drain is not an underrun */
         s_tx_underruns++;
     pthread_mutex_unlock(&s_tx_mutex);
     memset(out + got, 0, (n - got) * sizeof(*out));

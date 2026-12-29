@@ -70,6 +70,12 @@ bool modem_audio_tx_begin(long id);
 /* Queue TX audio (8 kHz) from the keyer. Cancels a pending end. */
 void modem_audio_tx_feed(const int16_t *pcm8k, size_t n);
 
+/* As feed, but the sBitx may pad after this chunk. The producer still
+ * calls tx_end after playback. This marker never releases PTT. */
+void modem_audio_tx_feed_last(const int16_t *pcm8k, size_t n);
+/* Short sBitx playback reads in this over. Reset on the next claim. */
+uint32_t modem_audio_tx_underruns(void);
+
 /* The keyer is done: unkey once what is queued has been played (at most
  * 1 s), as modem_audio_tx_poll() finds it. */
 void modem_audio_tx_end(void);
