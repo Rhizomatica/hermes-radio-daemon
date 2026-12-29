@@ -34,6 +34,7 @@ static bcast_host_status g_car;          /* under g_lock */
 static char        g_sent_name[256];
 static size_t      g_sent_len;
 static atomic_int  g_sends, g_stops;
+static atomic_bool g_hold_poll, g_poll_held;
 static uint8_t     g_beacon[32];
 static size_t      g_beacon_len;
 static atomic_int  g_beacon_mode, g_beacons;
@@ -78,6 +79,13 @@ static bool fake_status(bcast_host_status *out)
     pthread_mutex_lock(&g_lock);
     *out = g_car;
     pthread_mutex_unlock(&g_lock);
+    if (atomic_load(&g_hold_poll))
+    {
+        /* Let the test start a send after sampling the old idle state. */
+        atomic_store(&g_poll_held, true);
+        for (int i = 0; i < WAIT_MS * 1000 / POLL_US && atomic_load(&g_hold_poll); i++)
+            usleep(POLL_US);
+    }
     return true;
 }
 
@@ -203,6 +211,8 @@ void setUp(void)
     atomic_store(&g_send_rc, 0);
     memset(&g_car, 0, sizeof g_car);
     atomic_store(&g_sends, 0);
+    atomic_store(&g_hold_poll, false);
+    atomic_store(&g_poll_held, false);
     atomic_store(&g_stops, 0);
     atomic_store(&g_beacons, 0);
     atomic_store(&g_objs, 0);
@@ -364,6 +374,26 @@ static void test_stop_and_arq(void)
     TEST_ASSERT_EQUAL_STRING("refused", err);
 }
 
+/* A status sample taken before send cannot retire the new carousel.
+ * Shutdown joins the polling thread, so the stale result has been applied
+ * or discarded by the time we inspect Mercury. */
+static void test_send_during_idle_poll(void)
+{
+    atomic_store(&g_hold_poll, true);
+    start_link();
+    for (int i = 0; i < WAIT_MS * 1000 / POLL_US && !atomic_load(&g_poll_held); i++)
+        usleep(POLL_US);
+    TEST_ASSERT_TRUE(atomic_load(&g_poll_held));
+    uint8_t data[100] = { 1 };
+    char err[64] = "";
+    int rc = bcast_link_send_object("a.bin", data, sizeof data, 0, 0, err, sizeof err);
+    atomic_store(&g_hold_poll, false);
+    bcast_link_stop();
+    TEST_ASSERT_EQUAL_INT(0, rc);
+    TEST_ASSERT_EQUAL_INT(1, atomic_load(&g_stops));
+    TEST_ASSERT_EQUAL_INT(BCAST_TX_STOPPED, g_car.state);
+}
+
 /* Stopping the link stops what is on the air and the receiver. */
 static void test_stop_link(void)
 {
@@ -390,6 +420,7 @@ int main(void)
     RUN_TEST(test_frame_limit);
     RUN_TEST(test_stop_and_arq);
     RUN_TEST(test_channel_reservation);
+    RUN_TEST(test_send_during_idle_poll);
     RUN_TEST(test_stop_link);
     int rc = UNITY_END();
 
