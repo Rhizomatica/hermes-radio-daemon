@@ -745,6 +745,20 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     i = iniparser_getint(ini, "main:reflected_threshold", 25);
     radio_h->reflected_threshold = (uint32_t) i;
 
+    /* Parse strictly. A typo must not turn protection off. Keep the
+     * emergency --ptt-off config path available even on a bad setting. */
+    s = iniparser_getstring(ini, "main:tx_guard_watts", "0");
+    char *end_guard;
+    unsigned long watts = strtoul(s, &end_guard, 10);
+    if (!isdigit((unsigned char) *s) || *end_guard || watts > UINT32_MAX / 10u)
+    {
+        HLOGE(LOG_C, "invalid tx_guard_watts: TX inhibited");
+        radio_h->tx_guard_watts = UINT32_MAX;
+        radio_h->swr_protection_enabled = true;
+    }
+    else
+        radio_h->tx_guard_watts = (uint32_t) watts;
+
     /* Transmit timeout, seconds (0: none); radio.h */
     i = iniparser_getint(ini, "main:tx_timeout", TX_TIMEOUT_DEFAULT_S);
     if (i < 0)

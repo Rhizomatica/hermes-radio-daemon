@@ -260,6 +260,10 @@ func (h handlers) selectProfile(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) resetProtection(w http.ResponseWriter, r *http.Request) {
 	h.r.ResetProtection()
+	if h.r.State().Protection {
+		api.Problem(w, r, http.StatusConflict, "protection", "TX protection remains active", nil)
+		return
+	}
 	api.JSON(w, http.StatusNoContent, nil)
 }
 
@@ -540,5 +544,8 @@ func (h handlers) cmdResetProtection(_ context.Context, _ *api.Conn, args jsonte
 		return nil, cerr
 	}
 	h.r.ResetProtection()
+	if h.r.State().Protection {
+		return nil, api.Errf(api.CodeBusy, "TX protection remains active")
+	}
 	return nil, nil
 }

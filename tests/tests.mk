@@ -107,10 +107,10 @@ integration-test: radio_daemon
 
 # ── radio/ ──────────────────────────────────────────────────────
 tests/radio/test_backend_selection: tests/radio/test_backend_selection.c common/cfg_utils.c common/cfg_utils.h \
-                                    radio/radio_backend.c radio/radio_backend.h radio/radio_daemon_core.h \
+                                    radio/radio_backend.c radio/tx_meter.c include/tx_meter.h radio/radio_backend.h radio/radio_daemon_core.h \
                                     hamlib/radio_hamlib.h radio/radio.h \
                                     tests/fixtures/backend-default.ini tests/fixtures/backend-zbitx.ini
-	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
 tests/radio/test_compat_surface: tests/radio/test_compat_surface.c control_interfaces/radio_shm.c control_interfaces/radio_shm.h radio/tx_meter.c include/tx_meter.h \
@@ -120,9 +120,9 @@ tests/radio/test_compat_surface: tests/radio/test_compat_surface.c control_inter
 	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread
 
 tests/radio/test_controls: tests/radio/test_controls.c radio/radio_controls.c radio/radio_controls.h \
-                           radio/radio_backend.c radio/radio_backend.h control_interfaces/cat_server.c \
+                           radio/radio_backend.c radio/tx_meter.c include/tx_meter.h radio/radio_backend.h control_interfaces/cat_server.c \
                            control_interfaces/cat_server.h common/cfg_utils.c common/cfg_utils.h radio/radio.h
-	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c control_interfaces/cat_server.c \
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c control_interfaces/rig_server.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
 tests/radio/test_capture_channel: tests/radio/test_capture_channel.c radio/radio_media.h
@@ -141,19 +141,19 @@ tests/radio/test_dv_playback: tests/radio/test_dv_playback.c radio/radio_media.c
 	      -lasound -lcsdr -lfftw3f -lspecbleach -lm
 
 tests/radio/test_dv_codec: tests/radio/test_dv_codec.c common/cfg_utils.c common/cfg_utils.h \
-                           radio/radio_backend.c radio/radio_backend.h radio/radio.h
-	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
+                           radio/radio_backend.c radio/tx_meter.c include/tx_meter.h radio/radio_backend.h radio/radio.h
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
 tests/radio/test_cfg_ale: tests/radio/test_cfg_ale.c common/cfg_utils.c common/cfg_utils.h \
-                          radio/radio_backend.c radio/radio_backend.h radio/radio.h
-	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
+                          radio/radio_backend.c radio/tx_meter.c include/tx_meter.h radio/radio_backend.h radio/radio.h
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
 tests/radio/test_ptt_owner: tests/radio/test_ptt_owner.c common/cfg_utils.c common/cfg_utils.h \
                             api/radiod_api.c api/radiod_api.h api/radiod_api_attach.h \
-                            radio/radio_backend.c radio/radio_backend.h radio/radio_media.h radio/radio.h
-	$(CC) $(TEST_CFLAGS) -ffunction-sections -fdata-sections $< api/radiod_api.c \
+                            radio/radio_backend.c radio/tx_meter.c include/tx_meter.h radio/radio_backend.h radio/radio_media.h radio/radio.h
+	$(CC) $(TEST_CFLAGS) -ffunction-sections -fdata-sections $< radio/tx_meter.c api/radiod_api.c \
 	      control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -Wl,--gc-sections -o $@ -liniparser -lpthread -lm
 
@@ -179,8 +179,8 @@ tests/hamlib/test_hamlib_conf: tests/hamlib/test_hamlib_conf.c hamlib/hamlib_con
 # ── control_interfaces/ ─────────────────────────────────────────
 tests/control_interfaces/test_rig_server: tests/control_interfaces/test_rig_server.c control_interfaces/rig_server.c \
                                           control_interfaces/rig_server.h radio/radio_controls.c \
-                                          radio/radio_backend.c common/cfg_utils.c radio/radio.h
-	$(CC) $(TEST_CFLAGS) $< control_interfaces/rig_server.c control_interfaces/cat_server.c \
+                                          radio/radio_backend.c radio/tx_meter.c include/tx_meter.h common/cfg_utils.c radio/radio.h
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c control_interfaces/rig_server.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
 # ── gui_interface/ ──────────────────────────────────────────────
@@ -421,9 +421,9 @@ tests/dsp/test_radae_vocoder: tests/dsp/test_radae_vocoder.c dsp/radae_vocoder.h
 
 # ── sbitx/ ──────────────────────────────────────────────────────
 tests/sbitx/test_txcal: tests/sbitx/test_txcal.c sbitx/sbitx_txcal.c sbitx/sbitx_txcal.h \
-                       common/cfg_utils.c common/cfg_utils.h radio/radio_backend.c radio/radio.h config/core.ini \
+                       common/cfg_utils.c common/cfg_utils.h radio/radio_backend.c radio/tx_meter.c include/tx_meter.h radio/radio.h config/core.ini \
                        tests/fixtures/tx-bands-old.ini tests/fixtures/tx-bands-calibrated.ini
-	$(CC) $(TEST_CFLAGS) $< sbitx/sbitx_txcal.c control_interfaces/rig_server.c radio/radio_controls.c \
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c sbitx/sbitx_txcal.c control_interfaces/rig_server.c radio/radio_controls.c \
 	      control_interfaces/cat_server.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
 
 tests/sbitx/test_sbitx_buffer: tests/sbitx/test_sbitx_buffer.c sbitx/sbitx_buffer.c sbitx/sbitx_buffer.h \

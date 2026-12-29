@@ -990,9 +990,16 @@ typedef struct {
     _Atomic uint16_t rade_rx_crypto;
     _Atomic int64_t rade_sync_ms;   /* last synced RX block, CLOCK_MONOTONIC */
     _Atomic float rade_snr_db;      /* 3 kHz estimate for that block */
+    uint32_t tx_guard_watts; /* optional measured power limit, zero disables */
+    /* Guard history and fault are protected by tx_meter.c's meter lock. */
+    bool tx_guard_high_w, tx_guard_high_swr;
+    const char *tx_guard_fault;
     tx_meter_sample tx_meter; /* accessed only through tx_meter.c */
 } radio;
 
+void tx_guard_ptt_failed(radio *r);
+bool tx_guard_cut(radio *r, uint64_t now_us);
+bool tx_guard_reset(radio *r);
 void tx_meter_state(radio *r, bool tx, bool known);
 void tx_meter_swr_failed(radio *r);
 void tx_meter_unconfirmed(radio *r);

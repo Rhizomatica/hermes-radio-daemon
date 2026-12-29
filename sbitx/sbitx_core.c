@@ -577,7 +577,7 @@ void swr_protection_check(radio *radio_h)
 }
 
 // TODO: all DSP and ALSA calls here or tr_switch? or not? lets keep things separate?
-static void tr_switch(radio *radio_h, bool txrx_state)
+static void tr_switch_locked(radio *radio_h, bool txrx_state)
 {
     if (txrx_state == radio_h->txrx_state)
     {
@@ -596,7 +596,8 @@ static void tr_switch(radio *radio_h, bool txrx_state)
         return;
     }
 
-    if (radio_h->swr_protection_enabled)
+    if (txrx_state == IN_TX && (radio_h->swr_protection_enabled ||
+        (radio_h->tx_guard_watts && radio_h->reflected_threshold <= 10)))
     {
         HLOGW(LOG_C, "tx_on trigger with SWR protection on, not turning tx on");
         return;
@@ -639,13 +640,14 @@ static void tr_switch(radio *radio_h, bool txrx_state)
         // the codec/ALSA tail is waited out below. A fixed 150 ms here
         // (sized for V1's ~30 ms EOO) cut the V2 frame short, so the
         // receiver missed the end of over and went on decoding noise.
-        bool dv_eoo_sent = dsp_radae_tx_emit_eoo_if_dv();
+        bool urgent = tr_switch_urgent || radio_h->swr_protection_enabled;
+        bool dv_eoo_sent = !urgent && dsp_radae_tx_emit_eoo_if_dv();
         unsigned eoo_drain_ms = 0;
         if (dv_eoo_sent)
             eoo_drain_ms = dsp_radae_tx_wait_drained(500);
 
         /* D-STAR: queue the end-of-transmission pattern the same way. */
-        bool dstar_eot_sent = dsp_dstar_tx_emit_eot_if_active();
+        bool dstar_eot_sent = !urgent && dsp_dstar_tx_emit_eot_if_active();
         unsigned eot_drain_ms = 0;
         if (dstar_eot_sent)
             eot_drain_ms = dsp_dstar_tx_wait_drained(1000);
@@ -672,7 +674,7 @@ static void tr_switch(radio *radio_h, bool txrx_state)
             if (tail_ms > 300)
                 tail_ms = 300;
         }
-        if (tr_switch_urgent)   /* SWR trip: stop transmitting now */
+        if (urgent)   /* protection trip: stop transmitting now */
             tail_ms = 10;
         if (dv_eoo_sent)
             HLOGI(LOG_C, "RADAE TX: end of over sent (buffer drained in %u ms, then %u ms codec tail)",
@@ -708,13 +710,23 @@ static void tr_switch(radio *radio_h, bool txrx_state)
         // no further dsp_process_tx block can spuriously re-fire
         // radae_tx_start via the lazy-start path in
         // dsp_prepare_digital_voice_tx.
-        if (dv_eoo_sent)
+        if (dv_eoo_sent || urgent)
             dsp_radae_tx_end_over();
-        if (dstar_eot_sent)
+        if (dstar_eot_sent || urgent)
             dsp_dstar_tx_end_over();
     }
 
     radio_h->send_ws_update = true;
+}
+
+/* Serialize the local button and digital-mode paths with the watchdog.
+ * Otherwise key-up can still assert TX_LINE after a simultaneous cut. */
+static void tr_switch(radio *radio_h, bool txrx_state)
+{
+    static pthread_mutex_t transition = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&transition);
+    tr_switch_locked(radio_h, txrx_state);
+    pthread_mutex_unlock(&transition);
 }
 
 /* ── TX power calibration (sbitx_txcal.h), run from io_tick ─────────── */

@@ -1339,6 +1339,35 @@ monitoring to avoid splitting samples between them.
 
 ## Radio Controls
 
+### Optional local TX guard
+
+Set `tx_guard_watts` in the station's `[main]` section of `core.ini` to a
+positive integer in watts to enable it after restart. Leave it at zero
+(the default) on stations without confirmed PTT, forward watts and SWR.
+Only use a calibrated bridge or a rig that measures actual watts. A drive
+percentage or normalized power reading cannot substitute. Keep
+`reflected_threshold` above 10 (SWR in tenths). An invalid watt setting
+inhibits keying while keeping the emergency PTT-off command available.
+
+The guard applies to all observed TX, including modem, ALE, voice,
+broadcast and calibration. Two consecutive paired polls at or above the
+same limit within one keying latch protection. A lower reading clears that
+limit's count. Invalid measurements, loss of TX confirmation and a 300 ms
+gap in polling trip without waiting for a second sample. Confirmed zero
+watts need no SWR. A normal PTT-off transition may briefly show
+`tx_valid=false` before CAT confirms RX. The local watchdog serializes
+with that command.
+
+The watchdog checks every 20 ms while configured and requests RX on a
+trip. The protection flag blocks another key-up. Check the service journal
+for `TX guard`, the reason, meter flags and readings. After correcting the
+fault, confirm RX and use the existing protection reset. The latch is in
+memory and the journal retains the event according to system policy.
+The guard supplements existing SWR and timeout checks. Polling, device
+latency, failed CAT commands and external PTT can all delay or prevent a
+physical unkey. This software cannot enforce an instantaneous power ceiling.
+
+
 Every control the connected rig exposes is reachable, named exactly as Hamlib
 names it (`RFPOWER`, `MICGAIN`, `NB`, `VOX`, `TUNER`, …). Nothing is hardcoded
 per rig: the daemon reads the control set from the rig's own Hamlib capability

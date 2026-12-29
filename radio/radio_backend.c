@@ -148,6 +148,9 @@ bool radio_backend_tuning_free(const radio *radio_h)
 
 bool radio_backend_ptt_free(const radio *radio_h, ptt_source src, long id)
 {
+    if (radio_h->tx_guard_watts && (radio_h->swr_protection_enabled ||
+        radio_h->reflected_threshold <= 10 || radio_h->trxv1))
+        return false;
     const uint8_t owner = radio_h->owner;
     if (owner == RADIO_OWNER_NONE || (src == PTT_SRC_MODEM && id == ALE_LINK_PTT_ID))
         return true;
@@ -172,7 +175,7 @@ static bool tuning_refused(radio *radio_h, const char *what)
         return false;
     }
     if (!atomic_exchange(&logged, true))
-        HLOGW(LOG_C, "%s refused: ALE owns the radio (ale.stop releases it)", what);
+        HLOGW(LOG_C, "%s refused: radio reserved or TX guard active (ale.stop releases it)", what);
     return true;
 }
 
@@ -369,7 +372,7 @@ void radio_backend_set_ptt(radio *radio_h, bool txrx_state,
         if (!radio_backend_ptt_free(radio_h, src, id))
         {
             pthread_mutex_unlock(&ptt_lock);
-            HLOGW(LOG_C, "PTT ON by %s %ld refused: ALE owns the radio", ptt_source_name(src), id);
+            HLOGW(LOG_C, "PTT ON by %s %ld refused: radio reserved or TX guard active", ptt_source_name(src), id);
             return;
         }
         ptt_owner_src = src;
@@ -582,7 +585,14 @@ static uint32_t tx_watch_keyups = 0;
 void radio_backend_tx_watchdog(radio *radio_h, int64_t now)
 {
     pthread_mutex_lock(&ptt_lock);
-    if (radio_h->txrx_state != IN_TX)
+    if (radio_h->tx_guard_watts && tx_guard_cut(radio_h, 0))
+    {
+        ptt_owner_src = PTT_SRC_NONE;
+        ptt_owner_id = 0;
+        ptt_apply(radio_h, IN_RX);
+        tx_watch_since_ms = 0;
+    }
+    else if (radio_h->txrx_state != IN_TX)
     {
         tx_watch_since_ms = 0;
     }
@@ -614,9 +624,10 @@ void radio_backend_tx_watchdog(radio *radio_h, int64_t now)
 void *radio_backend_tx_watchdog_thread(void *radio_h_v)
 {
     radio *radio_h = (radio *) radio_h_v;
+    const unsigned tick_ms = radio_h->tx_guard_watts ? 20 : TX_WATCHDOG_TICK_MS;
     const struct timespec tick = {
-        .tv_sec = TX_WATCHDOG_TICK_MS / MS_PER_S,
-        .tv_nsec = (TX_WATCHDOG_TICK_MS % MS_PER_S) * NS_PER_MS,
+        .tv_sec = tick_ms / MS_PER_S,
+        .tv_nsec = (tick_ms % MS_PER_S) * NS_PER_MS,
     };
 
     while (!shutdown_)
@@ -922,6 +933,14 @@ void radio_backend_reset_protection(radio *radio_h)
     const radio_backend_ops *ops = radio_backend_ops_from_radio(radio_h);
     if (!radio_h)
         return;
+    if (radio_h->tx_guard_watts)
+    {
+        pthread_mutex_lock(&ptt_lock);
+        if (!tx_guard_reset(radio_h))
+            HLOGW(LOG_C, "TX guard reset refused: need confirmed RX and valid limits");
+        pthread_mutex_unlock(&ptt_lock);
+        return;
+    }
     if (ops && ops->reset_protection)
         ops->reset_protection(radio_h);
     radio_h->swr_protection_enabled = false;

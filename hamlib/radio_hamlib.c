@@ -1220,12 +1220,15 @@ static void tr_switch(radio *radio_h, bool txrx_state)
         }
         if (ret != RIG_OK)
         {
+            tx_guard_ptt_failed(radio_h);
             HLOGE(LOG_C, "tr_switch: rig_set_ptt(%s) failed: %s",
                     txrx_state == IN_TX ? "ON" : "OFF", rigerror(ret));
             return;
         }
 
         hamlib_sync_txrx_state(radio_h, txrx_state);
+        if (txrx_state == IN_RX && radio_h->txrx_state == IN_TX)
+            tx_guard_ptt_failed(radio_h);
         return;
     }
 

@@ -270,8 +270,8 @@ static void process_radio_command(uint8_t *cmd, uint8_t *response)
     }
 
     case CMD_RESET_PROTECTION:
-        response[0] = CMD_RESP_ACK;
         radio_backend_reset_protection(radio_h);
+        response[0] = radio_h->swr_protection_enabled ? CMD_RESP_WRONG_COMMAND : CMD_RESP_ACK;
         break;
 
     case CMD_TIMEOUT_RESET:
