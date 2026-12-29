@@ -435,7 +435,9 @@ def gen_ws():
 - Authenticate with the REST session: the `hermes_session` cookie (browsers send it by themselves, and
   must come from the station's own origin) or `Authorization: Bearer <token>` (tools). No session: 401.
 - The session's role gates every command. `readonly` may subscribe but runs no commands.
-- The first frame is `hello`; a `heartbeat` follows every 5 s. A client silent for 60 s is disconnected.
+- The first frame is `hello`. A `heartbeat` follows every 5 s.
+- While holding PTT, answer WebSocket Ping frames with a matching Pong within 10 s
+  or the station closes the connection and releases PTT. Browsers reply automatically.
 - A command carries a client-chosen `id` and gets exactly one `reply` with that `id`.
 - Subscribing sends a full snapshot (`snapshot: true`), then only what changed, at most 10 events a
   second per topic. `seq` counts events per topic; on a gap, subscribe again for a new snapshot.

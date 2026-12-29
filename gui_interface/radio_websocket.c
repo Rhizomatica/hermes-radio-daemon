@@ -1726,6 +1726,15 @@ static void on_ws_message(ws_conn_t *c, const void *data, size_t len,
     }
 }
 
+/* Only hermes.v1 PTT follows the end-to-end WebSocket connection.
+ * Legacy AM and DRM broadcasts may intentionally outlive the keyer. */
+static bool ws_needs_ping(ws_conn_t *c, void *user_data)
+{
+    websocket_ctx *ctx = user_data;
+    return ws_conn_class(c) == WS_CLASS_V2 && ctx->radio_h->txrx_state == IN_TX &&
+           radio_backend_holds_ptt(ctx->radio_h, PTT_SRC_WEBSOCKET, ws_conn_id(c));
+}
+
 static void on_ws_close(ws_conn_t *c, void *user_data)
 {
     websocket_ctx *ctx = (websocket_ctx *) user_data;
@@ -1882,6 +1891,7 @@ bool radio_websocket_init(radio *radio_h, pthread_t *websocket_tid)
     opts.on_connect = on_ws_connect;
     opts.on_message = on_ws_message;
     opts.on_close = on_ws_close;
+    opts.needs_ping = ws_needs_ping;
     opts.on_http = on_ws_http;
     opts.max_http_body = RADIOD_HTTP_BODY_MAX;
     opts.on_upgrade = on_ws_upgrade;
