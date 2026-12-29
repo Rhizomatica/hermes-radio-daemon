@@ -427,13 +427,20 @@ static void *host_thread(void *arg)
                 said_rx_error = true;
             }
         }
+        /* Only this thread retires a carousel. If none was active before
+         * the poll, its result cannot describe a send accepted during it.
+         * Keep the Mercury call outside the lock. */
+        pthread_mutex_lock(&g_tx_lock);
+        bool polling_tx = g_host_on_air;
+        pthread_mutex_unlock(&g_tx_lock);
+
         bcast_host_status hs;
         bool up = h->status(&hs);
         atomic_store(&g_connected, up && receiving);
 
         bool stop = false;
         pthread_mutex_lock(&g_tx_lock);
-        if (g_host_on_air && up)
+        if (polling_tx && up)
         {
             g_stats.frames_sent = hs.frames_sent;
             if (g_stats.frames_per_pass > 0 && hs.frames_sent > 0)
