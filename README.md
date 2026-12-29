@@ -1346,7 +1346,7 @@ positive integer in watts to enable it after restart. Leave it at zero
 (the default) on stations without confirmed PTT, forward watts and SWR.
 Only use a calibrated bridge or a rig that measures actual watts. A drive
 percentage or normalized power reading cannot substitute. Keep
-`reflected_threshold` above 10 (SWR in tenths). An invalid watt setting
+`reflected_threshold` in 11–100 (SWR in tenths). An invalid limit
 inhibits keying while keeping the emergency PTT-off command available.
 
 The guard applies to all observed TX, including modem, ALE, voice,

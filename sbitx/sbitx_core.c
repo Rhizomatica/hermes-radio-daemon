@@ -597,7 +597,7 @@ static void tr_switch_locked(radio *radio_h, bool txrx_state)
     }
 
     if (txrx_state == IN_TX && (radio_h->swr_protection_enabled ||
-        (radio_h->tx_guard_watts && radio_h->reflected_threshold <= 10)))
+        (radio_h->tx_guard_watts && !tx_guard_swr_limit_ok(radio_h->reflected_threshold))))
     {
         HLOGW(LOG_C, "tx_on trigger with SWR protection on, not turning tx on");
         return;

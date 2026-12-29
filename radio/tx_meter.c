@@ -39,7 +39,7 @@ static void guard_poll(radio *r, uint64_t now)
     }
     bool high_w = m->fwd_x10 >= r->tx_guard_watts * 10u;
     bool high_swr = m->fwd_x10 && m->swr_x10 >= limit;
-    if (limit <= 10)
+    if (!tx_guard_swr_limit_ok(limit))
         trip(r, "SWR limit missing");
     else if (high_w && r->tx_guard_high_w)
         trip(r, "forward power");
@@ -75,7 +75,7 @@ bool tx_guard_reset(radio *r)
 {
     pthread_mutex_lock(&meter_lock);
     bool ok = r->txrx_state == IN_RX && r->tx_meter.flags == TX_METER_STATE_OK &&
-              r->tx_guard_watts != UINT32_MAX && r->reflected_threshold > 10;
+              r->tx_guard_watts != UINT32_MAX && tx_guard_swr_limit_ok(r->reflected_threshold);
     if (ok)
     {
         r->tx_guard_fault = NULL;

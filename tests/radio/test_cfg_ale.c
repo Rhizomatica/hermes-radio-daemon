@@ -137,6 +137,24 @@ static void test_guard_config(void)
     }
 }
 
+static void test_guard_swr_config(void)
+{
+    static const char *values[] = { "11", "100", "-1", "25foo", "0", "10", "101", "4294967321" };
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
+    {
+        char path[] = "test_cfg_guard_XXXXXX";
+        int fd = mkstemp(path);
+        TEST_ASSERT_TRUE(fd >= 0);
+        TEST_ASSERT_TRUE(dprintf(fd, "[main]\ntx_guard_watts = 10\nreflected_threshold = %s\n", values[i]) > 0);
+        close(fd);
+        load(path);
+        unlink(path);
+        TEST_ASSERT_EQUAL_UINT32(i == 0 ? 11 : i == 1 ? 100 : 0, s_r.reflected_threshold);
+        TEST_ASSERT_EQUAL_INT(i >= 2, s_r.swr_protection_enabled);
+        close_config_radio(&s_r);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -146,6 +164,7 @@ int main(void)
     RUN_TEST(test_empty_list);
     RUN_TEST(test_wale_shipped);
     RUN_TEST(test_guard_config);
+    RUN_TEST(test_guard_swr_config);
     RUN_TEST(test_wale_set_and_out_of_range);
     return UNITY_END();
 }

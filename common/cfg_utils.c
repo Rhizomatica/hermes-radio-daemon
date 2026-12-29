@@ -759,6 +759,21 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     else
         radio_h->tx_guard_watts = (uint32_t) watts;
 
+    if (radio_h->tx_guard_watts)
+    {
+        s = iniparser_getstring(ini, "main:reflected_threshold", "25");
+        unsigned long limit = strtoul(s, &end_guard, 10);
+        if (!isdigit((unsigned char) *s) || *end_guard || limit > UINT32_MAX ||
+            !tx_guard_swr_limit_ok((uint32_t) limit))
+        {
+            HLOGE(LOG_C, "invalid guarded reflected_threshold: TX inhibited");
+            radio_h->reflected_threshold = 0;
+            radio_h->swr_protection_enabled = true;
+        }
+        else
+            radio_h->reflected_threshold = (uint32_t) limit;
+    }
+
     /* Transmit timeout, seconds (0: none); radio.h */
     i = iniparser_getint(ini, "main:tx_timeout", TX_TIMEOUT_DEFAULT_S);
     if (i < 0)

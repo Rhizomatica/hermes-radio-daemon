@@ -407,7 +407,10 @@ static void process_radio_command(uint8_t *cmd, uint8_t *response)
         response[0] = CMD_RESP_ACK;
         uint16_t thr;
         memcpy(&thr, cmd, 2);
-        radio_backend_set_reflected_threshold(radio_h, (uint32_t) thr);
+        if (radio_h->tx_guard_watts && !tx_guard_swr_limit_ok(thr))
+            response[0] = CMD_RESP_WRONG_COMMAND;
+        else
+            radio_backend_set_reflected_threshold(radio_h, (uint32_t) thr);
         break;
     }
 

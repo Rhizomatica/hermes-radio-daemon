@@ -149,7 +149,7 @@ bool radio_backend_tuning_free(const radio *radio_h)
 bool radio_backend_ptt_free(const radio *radio_h, ptt_source src, long id)
 {
     if (radio_h->tx_guard_watts && (radio_h->swr_protection_enabled ||
-        radio_h->reflected_threshold <= 10 || radio_h->trxv1))
+        !tx_guard_swr_limit_ok(radio_h->reflected_threshold) || radio_h->trxv1))
         return false;
     const uint8_t owner = radio_h->owner;
     if (owner == RADIO_OWNER_NONE || (src == PTT_SRC_MODEM && id == ALE_LINK_PTT_ID))

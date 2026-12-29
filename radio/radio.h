@@ -997,6 +997,13 @@ typedef struct {
     tx_meter_sample tx_meter; /* accessed only through tx_meter.c */
 } radio;
 
+/* The sBitx bridge reports 100 at full reflection. Do not allow
+ * an enabled guard to use a limit beyond that reading. */
+static inline bool tx_guard_swr_limit_ok(uint32_t x10)
+{
+    return x10 > 10 && x10 <= 100;
+}
+
 void tx_guard_ptt_failed(radio *r);
 bool tx_guard_cut(radio *r, uint64_t now_us);
 bool tx_guard_reset(radio *r);
