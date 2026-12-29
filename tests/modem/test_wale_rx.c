@@ -475,6 +475,47 @@ static void deep_data_burst(const uint8_t pdu[WALE_PDU_OCTETS], bool bad_header,
 static const wale_lsu burst_req = { .type = WALE_LSU_REQ, .caller = 1, .called = 2,
                                     .code = WALE_TRAFFIC_LQA, .vec_a = WALE_SUBCH_3KHZ };
 
+/* Weak link setup with the clocks apart by 435 ppm and the carrier
+ * halfway between search bins. Resample the actual modulated audio
+ * at either clock rate before adding receiver noise. */
+static void deep_clock(unsigned seed, double ppm)
+{
+    uint8_t pdu[1][WALE_PDU_OCTETS];
+    TEST_ASSERT_TRUE(wale_lsu_pack(&burst_req, pdu[0]));
+    audio tx = {0}, a = {0};
+    events e;
+    audio_probe_transmission(&tx, WALE_WAVEFORM_DEEP, (const uint8_t (*)[WALE_PDU_OCTETS]) pdu,
+                             1, "awgn", -20.0, 0);
+    audio_silence(&a, GAP_S);
+    for (double pos = 0; pos + 1 < tx.n; pos += 1.0 + ppm * 1e-6)
+    {
+        size_t j = (size_t) pos;
+        audio_put(&a, (float) (tx.x[j] + (pos - j) * (tx.x[j + 1] - tx.x[j])));
+    }
+    free(tx.x);
+    audio_silence(&a, GAP_S);
+    srand(seed);
+    audio_noise(&a, TX_POWER, -9.0);
+    receive(&a, &e);
+    free(a.x);
+    TEST_ASSERT_EQUAL_INT(1, e.n);
+    TEST_ASSERT_TRUE(e.ev[0].crc_ok);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(pdu[0], e.ev[0].pdu, WALE_PDU_OCTETS);
+}
+
+static void test_deep_clock_skew(void)
+{
+    /* Detected on the coarse grid, but the original tap tracking loses them. */
+    deep_clock(SEED + 7, -435);
+    deep_clock(SEED + 16, 435);
+}
+
+static void test_deep_between_grid_points(void)
+{
+    /* Only the intervening sample clears the Deep detection threshold. */
+    deep_clock(SEED + 29, -435);
+}
+
 static void test_deep_data_burst(void)
 {
     uint8_t pdu[WALE_PDU_OCTETS];
@@ -810,6 +851,8 @@ int main(void)
     RUN_TEST(test_fast_weak);
     RUN_TEST(test_fast_weak_paths);
     RUN_TEST(test_fast_noisy_preamble);
+    RUN_TEST(test_deep_clock_skew);
+    RUN_TEST(test_deep_between_grid_points);
     RUN_TEST(test_deep_data_burst);
     RUN_TEST(test_deep_burst_rejects_other_pdus);
     RUN_TEST(test_deep_handover);
