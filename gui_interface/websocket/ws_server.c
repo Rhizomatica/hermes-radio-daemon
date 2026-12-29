@@ -63,7 +63,9 @@
  * sends no FIN or RST. TCP alone would keep retrying for about a quarter of an
  * hour, and a connection that is still open still holds PTT. Close it once
  * sent data has gone unacknowledged this long, and probe a quiet one. */
-#define WS_DEAD_LINK_MS          10000   /* unacknowledged data */
+#define WS_DEAD_LINK_MS          10000   /* TCP data or WebSocket Ping unanswered */
+#define WS_PROBE_CHECK_MS        500     /* check whether the peer needs probing */
+#define WS_PING_INTERVAL_MS      4000    /* after a matching pong */
 #define WS_KEEPALIVE_IDLE_S      5       /* quiet this long: first probe */
 #define WS_KEEPALIVE_INTERVAL_S  2       /* between unanswered probes */
 #define WS_KEEPALIVE_PROBES      3       /* unanswered: closed */
@@ -107,6 +109,9 @@ struct ws_conn {
     bool dead;                    /* drop at the end of this iteration */
 
     uint64_t created_ms;
+    uint64_t probe_due_ms;
+    uint32_t ping_id;             /* opaque payload echoed by the peer */
+    bool awaiting_pong;
 
     uint8_t *rbuf; size_t rlen, rcap;
     uint8_t *wbuf; size_t wlen, wpos, wcap;
@@ -413,6 +418,33 @@ static int conn_send_frame(ws_conn_t *c, int opcode, const void *data,
     return 0;
 }
 
+/* Only the event loop touches the probe state. Keep one ping outstanding.
+ * Expiry must reach on_close even if the peer cannot drain a close frame. */
+static void conn_probe(ws_conn_t *c, uint64_t now)
+{
+    ws_server_opts_t *opts = &c->srv->opts;
+
+    if (!opts->needs_ping || (!c->close_after_write && now < c->probe_due_ms))
+        return;
+    if (!opts->needs_ping(c, opts->user_data))
+    {
+        c->awaiting_pong = false;
+        c->probe_due_ms = now + WS_PROBE_CHECK_MS;
+        return;
+    }
+    if (c->awaiting_pong || c->close_after_write)
+    {
+        HLOGW(LOG_C, "dropping unresponsive WebSocket (fd %d)", c->fd);
+        c->dead = true;
+        return;
+    }
+    c->ping_id++;
+    c->awaiting_pong = true;
+    c->probe_due_ms = now + WS_DEAD_LINK_MS;
+    if (conn_send_frame(c, WS_OP_PING, &c->ping_id, sizeof(c->ping_id), false) != 0)
+        c->dead = true;
+}
+
 static void conn_close_ws(ws_conn_t *c, uint16_t code, const char *reason)
 {
     uint8_t payload[125];
@@ -520,7 +552,12 @@ static int conn_process_frames(ws_conn_t *c)
                 (void) conn_send_frame(c, WS_OP_PONG, payload, (size_t) plen,
                                        false);
             }
-            /* PONG needs no action: we never send PING. */
+            else if (opcode == WS_OP_PONG && c->awaiting_pong &&
+                     plen == sizeof(c->ping_id) && !memcmp(payload, &c->ping_id, sizeof(c->ping_id)))
+            {
+                c->awaiting_pong = false;
+                c->probe_due_ms = ws_uptime_ms() + WS_PING_INTERVAL_MS;
+            }
         }
         else if (opcode == WS_OP_CONT || opcode == WS_OP_TEXT ||
                  opcode == WS_OP_BINARY)
@@ -1378,6 +1415,10 @@ static void *ws_server_thread(void *arg)
 
             if (!c->dead && c->close_after_write && c->wpos >= c->wlen)
                 c->dead = true;
+
+            /* Give a normal close reply a chance to drain first. */
+            if (!c->dead && c->is_ws)
+                conn_probe(c, now);
 
             /* A connection that never finishes its handshake is either a
              * port scan or a broken client; do not let those accumulate. */

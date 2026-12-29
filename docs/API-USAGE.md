@@ -685,8 +685,11 @@ An error reply has `"ok":false` and an `error` with a stable `code`:
 {"type":"reply","id":"44","ok":false,"error":{"code":"unknown_cmd","message":"no command \"digi.send\""}}
 ```
 
-The station sends a `heartbeat` (with its clock) every 5 s and drops a client that is silent for 60 s, so
-send a ping or any frame at least that often.
+The station sends a `heartbeat` event with its clock every 5 s. While holding PTT,
+keep reading the socket and answer each WebSocket Ping with a Pong carrying the
+same payload. Browsers handle this automatically. If no matching Pong arrives
+within 10 s, radiod closes the connection and releases PTT, including in AM and DRM.
+A proxy's TCP acknowledgements alone cannot keep the radio keyed.
 
 **4. Audio** travels over WebRTC, with this socket carrying the signaling: send your offer with
 `rtc.offer` once ICE gathering has finished, and set the reply's `sdp` as the answer. `rx` (the default)

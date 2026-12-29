@@ -89,6 +89,9 @@ typedef struct {
     void (*on_message)(ws_conn_t *c, const void *data, size_t len,
                        bool is_text, void *user_data);
     void (*on_close)(ws_conn_t *c, void *user_data);
+    /* While true, require the peer to answer WebSocket control pings.
+     * A reverse proxy can acknowledge TCP after the peer disappears. */
+    bool (*needs_ping)(ws_conn_t *c, void *user_data);
     void *user_data;
 } ws_server_opts_t;
 

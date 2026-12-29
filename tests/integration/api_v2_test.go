@@ -17,6 +17,9 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -699,6 +702,64 @@ func TestHermesV1PTT(t *testing.T) {
 	}
 	if r := v1cmd(t, b, "5", `{"type":"cmd","id":"5","cmd":"radio.ptt","args":{"on":false}}`); r["ok"] != true || rig.cmd("t") != "0" {
 		t.Fatalf("unkey = %v", r)
+	}
+}
+
+// A reverse proxy can keep its TCP connection to radiod open when the
+// operator goes away. Only the WebSocket client can answer the ping.
+func TestHermesV1PTTBehindProxy(t *testing.T) {
+	needGoAPI(t)
+	d := startAPIDaemon(t)
+	token := setupAPI(t, d)
+	rig := dialRigctl(t, d)
+	target, err := url.Parse("http://" + strings.TrimPrefix(d.WSURL, "ws://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httptest.NewServer(httputil.NewSingleHostReverseProxy(target))
+	defer proxy.Close()
+	connect := func() *wsConn {
+		ws, _, err := wsDialAuth("ws"+strings.TrimPrefix(proxy.URL, "http")+"/api/v2/ws", "hermes.v1", token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ws
+	}
+	viewer := connect()
+	defer viewer.Close()
+	owner := connect()
+	defer owner.Close()
+	if r := v1cmd(t, owner, "am", `{"type":"cmd","id":"am","cmd":"radio.set","args":{"mode":"AM"}}`); r["ok"] != true {
+		t.Fatalf("set AM = %v", r)
+	}
+	if r := v1cmd(t, owner, "tx", `{"type":"cmd","id":"tx","cmd":"radio.ptt","args":{"on":true}}`); r["ok"] != true || rig.cmd("t") != "1" {
+		t.Fatalf("key AM = %v", r)
+	}
+
+	// readMessage answers control pings while waiting for the clock heartbeat.
+	// An operator who reads but never sends application data must stay keyed.
+	for start := time.Now(); time.Since(start) < 11*time.Second; {
+		if _, _, err := owner.readMessage(time.Now().Add(8 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rig.cmd("t") != "1" {
+		t.Fatal("unkeyed a responsive client")
+	}
+
+	// Stop reading. Both TCP connections still acknowledge traffic. An
+	// unsolicited pong must not extend the outstanding probe's deadline.
+	lost := time.Now()
+	time.Sleep(7 * time.Second)
+	if err := owner.writeFrame(opPong, []byte{0, 0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if !eventually(9*time.Second, func() bool { return rig.cmd("t") == "0" }) {
+		t.Fatalf("AM still keyed through a live proxy after %v", time.Since(lost))
+	}
+	t.Logf("back in RX after %v without client reads", time.Since(lost))
+	if r := v1cmd(t, viewer, "rx", `{"type":"cmd","id":"rx","cmd":"radio.set","args":{"mode":"USB"}}`); r["ok"] != true {
+		t.Fatalf("idle viewer lost its connection: %v", r)
 	}
 }
 

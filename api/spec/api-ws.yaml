@@ -52,10 +52,12 @@ info:
     - The reply to `subscribe` comes after the snapshot events, so the client knows the
       snapshot is complete.
     - `seq` counts events per topic. On a gap the client re-subscribes for a new snapshot.
-    - A `heartbeat` every 5 s carries the station clock. A client that sends nothing for
-      60 s (not even a WebSocket ping) is disconnected.
-    - A client whose link is lost without closing is disconnected within about 15 s of the
-      loss, once the station's data has gone unacknowledged for 10 s.
+    - A `heartbeat` event every 5 s carries the station clock.
+    - While holding PTT, keep reading the WebSocket and answer control Ping frames
+      with a Pong echoing the payload. Browsers do this automatically. The station
+      sends another Ping 4 s after a matching Pong and drops the holder if no
+      matching reply arrives within 10 s, including through a forwarding proxy.
+      TCP acknowledgements from a proxy alone do not keep PTT active.
     - Slow commands (rig reads, audio restarts) run off the socket thread and reply when
       done; other traffic keeps flowing.
     - Each client has a send queue. Binary frames are dropped first; a client more than
@@ -143,7 +145,7 @@ info:
     | Subprotocol | `hermes.v1` | `hermes-v1` | `hermes.v1` | Dots name versions in this project's other protocols |
     | Auth | nginx `auth_request` headers | in-band `AUTHENTICATE` with a JWT | the REST session on the upgrade | No unauthenticated socket state, and no second login path |
     | Error codes | strings | numbers 4001–4010 | strings | Readable in logs; the same codes as REST |
-    | Heartbeat | 5 s, carries the clock | 30 s ping, 60 s timeout | 5 s heartbeat, 60 s idle timeout | The UI needs the station clock; the timeout tolerates a slow Wi-Fi link |
+    | Heartbeat | 5 s, carries the clock | 30 s ping, 60 s timeout | 5 s clock heartbeat and Ping/Pong for the PTT holder | A proxy can keep TCP open after the operator loses the link |
     | Binary | audio and spectrum | JSON only | binary, one header, for spectrum | A 512-bin spectrum at 20 fps is 41 kB/s as binary, several times that as JSON |
     | Audio | raw `int16` binary frames | WebRTC signaling on the socket, off by default | WebRTC (Opus, DTLS-SRTP), signaling on this socket | The browser's jitter buffer, loss concealment and echo cancellation, at a twentieth of the Wi-Fi bandwidth |
     | Roles | 3 | 4 with `readonly` | 4 with `readonly` | Adopted, as in `api-rest.yaml` |
