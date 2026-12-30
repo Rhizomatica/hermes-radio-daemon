@@ -856,6 +856,7 @@ typedef struct {
      * the baud line in the discriminator stream (it should sit at exactly
      * 4800 Hz) and negating the offset. */
     _Atomic int32_t dstar_clock_ppm;
+    _Atomic int32_t sbitx_modem_clock_ppm; /* positive for a fast codec */
     /* main:dstar_clock_auto: measure dstar_clock_ppm from the overs heard
      * (dsp/sbitx_dsp.c) and save it; 0 keeps the configured value */
     _Atomic uint16_t dstar_clock_auto;

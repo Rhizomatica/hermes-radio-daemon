@@ -232,6 +232,13 @@ func TestTXMeterRestAndTopic(t *testing.T) {
 			"fwd_valid": watts != nil, "swr_valid": swr != nil,
 			"fwd_unit": "W", "swr_unit": "ratio", "fwd_w": watts, "swr": swr,
 		}
+		if tx && m.TXValid && m.Fresh && m.BridgeValid {
+			b := map[string]any{"fwd_raw": 25.0, "ref_raw": 5.0, "compensation": float64(m.Compensation), "fwd_mw": nil, "ref_mw": nil}
+			if m.Compensation != 0 {
+				b["fwd_mw"], b["ref_mw"] = 25.0, 1.0
+			}
+			want["bridge"] = b
+		}
 		if !reflect.DeepEqual(data["tx_meter"], want) || !reflect.DeepEqual(rest["tx_meter"], want) {
 			t.Fatalf("want %v, got WebSocket %v, REST %v", want, data, rest)
 		}
@@ -248,11 +255,22 @@ func TestTXMeterRestAndTopic(t *testing.T) {
 	m.FwdW, m.SWR, m.RefW = 10, 1.5, 0.4
 	e.Radio.SetTXMeter(true, m)
 	check(true, m, 0.0, 10.0, 1.5, 0.4)
+	m.Seq++
+	m.SWRValid, m.FwdW = false, 0
+	m.BridgeValid, m.FwdRaw, m.RefRaw, m.Compensation = true, 25, 5, 100
+	m.FwdMW, m.RefMW = 25, 1
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, 0.0, 0.0, nil, nil)
+	m.Seq++
+	m.Compensation, m.FwdValid = 0, false
+	e.Radio.SetTXMeter(true, m)
+	check(true, m, 0.0, nil, nil, nil)
 	// Same sequence ages out even when no new poll arrives.
 	m.AgeMs, m.Fresh, m.FwdValid, m.SWRValid = 300, false, false, false
 	e.Radio.SetTXMeter(true, m)
 	check(true, m, 300.0, nil, nil, nil)
 	m.Seq++
+	m.BridgeValid = false
 	m.AgeMs, m.Fresh, m.SWRValid = 10, true, true
 	e.Radio.SetTXMeter(true, m)
 	check(true, m, 10.0, nil, 1.5, nil)

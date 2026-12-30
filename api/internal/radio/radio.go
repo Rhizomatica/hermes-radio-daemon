@@ -86,19 +86,30 @@ type State struct {
 
 // TXMeter is replaced as a whole in radio.state deltas, including nulls.
 type TXMeter struct {
-	TX       bool     `json:"tx"`
-	TXValid  bool     `json:"tx_valid"`
-	TXEpoch  uint64   `json:"tx_epoch"`
-	Seq      uint32   `json:"seq"`
-	AgeMs    *uint64  `json:"age_ms"`
-	Fresh    bool     `json:"fresh"`
-	Valid    bool     `json:"valid"`
-	FwdValid bool     `json:"fwd_valid"`
-	SWRValid bool     `json:"swr_valid"`
-	FwdUnit  string   `json:"fwd_unit"`
-	SWRUnit  string   `json:"swr_unit"`
-	FwdW     *float64 `json:"fwd_w"`
-	SWR      *float64 `json:"swr"`
+	Bridge   *BridgeReading `json:"bridge,omitempty"`
+	TX       bool           `json:"tx"`
+	TXValid  bool           `json:"tx_valid"`
+	TXEpoch  uint64         `json:"tx_epoch"`
+	Seq      uint32         `json:"seq"`
+	AgeMs    *uint64        `json:"age_ms"`
+	Fresh    bool           `json:"fresh"`
+	Valid    bool           `json:"valid"`
+	FwdValid bool           `json:"fwd_valid"`
+	SWRValid bool           `json:"swr_valid"`
+	FwdUnit  string         `json:"fwd_unit"`
+	SWRUnit  string         `json:"swr_unit"`
+	FwdW     *float64       `json:"fwd_w"`
+	SWR      *float64       `json:"swr"`
+}
+
+// BridgeReading contains raw sBitx detector counts and estimated milliwatts.
+// An invalid compensation suppresses the estimates, preserving the counts.
+type BridgeReading struct {
+	FwdRaw       uint16  `json:"fwd_raw"`
+	RefRaw       uint16  `json:"ref_raw"`
+	Compensation uint32  `json:"compensation"`
+	FwdMW        *uint64 `json:"fwd_mw"`
+	RefMW        *uint64 `json:"ref_mw"`
 }
 
 // TXCal is RadioState's tx_calibration.
@@ -135,6 +146,13 @@ func stateOf(s rad.State) State {
 		TX: s.TX, TXValid: m.TXValid, TXEpoch: m.Epoch, Seq: m.Seq, Fresh: m.Fresh,
 		FwdValid: m.FwdValid, SWRValid: m.SWRValid, Valid: m.FwdValid && m.SWRValid,
 		FwdUnit: "W", SWRUnit: "ratio",
+	}
+	if s.TX && m.TXValid && m.Fresh && m.BridgeValid {
+		b := &BridgeReading{FwdRaw: m.FwdRaw, RefRaw: m.RefRaw, Compensation: m.Compensation}
+		if m.Compensation != 0 {
+			b.FwdMW, b.RefMW = &m.FwdMW, &m.RefMW
+		}
+		out.TXMeter.Bridge = b
 	}
 	if m.Timed {
 		out.TXMeter.AgeMs = &m.AgeMs

@@ -237,7 +237,7 @@ tests/modem/test_beacon: tests/modem/test_beacon.c modem/beacon.c modem/beacon.h
 	$(CC) $(TEST_CFLAGS) $< modem/beacon.c $(UNITY_SRC) -o $@
 
 tests/modem/test_rtp_audio: tests/modem/test_rtp_audio.c modem/rtp_audio.c modem/rtp_audio.h \
-                            modem/modem_audio.c modem/modem_audio.h radio/radio.h
+                            modem/modem_audio.c modem/modem_audio.h modem/modem_clock.h radio/radio.h
 	$(CC) $(TEST_CFLAGS) $< modem/rtp_audio.c modem/modem_audio.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
 
 # C++ (the engine and PC-ALE) under the same sanitizer as the test.
@@ -255,7 +255,7 @@ tests/modem/test_ale_engine: tests/modem/test_ale_engine.c $(ALE_SRCS) modem/ale
 	    $@.o $@.unity.o $(ALE_SRCS) -o $@ -lm
 	rm -f $@.o $@.unity.o
 
-tests/modem/test_modem_audio: tests/modem/test_modem_audio.c modem/modem_audio.c modem/modem_audio.h radio/radio.h
+tests/modem/test_modem_audio: tests/modem/test_modem_audio.c modem/modem_audio.c modem/modem_audio.h modem/modem_clock.h radio/radio.h
 	$(CC) $(TEST_CFLAGS) $< modem/modem_audio.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
 
 # ── audioio/ ────────────────────────────────────────────────────

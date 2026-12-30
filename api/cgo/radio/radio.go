@@ -67,6 +67,10 @@ type Control struct {
 // TXMeter describes one published poll. The C reader applies the same
 // monotonic clock and validity rules as radio_client.
 type TXMeter struct {
+	BridgeValid                      bool
+	FwdRaw, RefRaw                   uint16
+	Compensation                     uint32
+	FwdMW, RefMW                     uint64
 	TXValid                          bool
 	Epoch                            uint64
 	Seq                              uint32

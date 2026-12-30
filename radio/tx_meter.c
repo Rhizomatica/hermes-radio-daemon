@@ -196,7 +196,9 @@ void tx_meter_reply(radio *r, uint8_t page, uint8_t *reply)
         [TM_SEQ] = s.seq, [TM_FLAGS] = s.flags,
         [TM_EPOCH_LO] = (uint32_t)s.epoch, [TM_EPOCH_HI] = s.epoch >> 32,
         [TM_TIME_LO] = (uint32_t)s.started_us, [TM_TIME_HI] = s.started_us >> 32,
-        [TM_FWD] = s.fwd_x10, [TM_SWR] = s.swr_x10
+        [TM_FWD] = s.fwd_x10, [TM_SWR] = s.swr_x10,
+        [TM_BRIDGE_RAW] = s.fwd_raw | ((uint32_t)s.ref_raw << 16),
+        [TM_COMPENSATION] = s.compensation
     };
     if (page >= TM_PAGES)
     {

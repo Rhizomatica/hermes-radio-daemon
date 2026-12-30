@@ -1306,6 +1306,15 @@ RX, a pending first poll, a partial result or a failed poll.
 | `fwd_w`, `swr` | Forward watts and SWR as a ratio, in tenths resolution. Each requires its own validity flag. A normalized power meter cannot supply watts. |
 | `valid` | Both readings are valid and fresh from the same poll in a known TX period. |
 
+The optional sBitx `bridge` object is present only for a complete, fresh
+detector read during confirmed TX. A low-level poll can include
+`"bridge":{"fwd_raw":25,"ref_raw":5,"compensation":100,"fwd_mw":25,"ref_mw":1}`
+while `fwd_w` still shows 0.0, `swr` is null and `valid` is false.
+Both raw values are unsigned detector counts. Each milliwatt estimate
+rounds `400 × raw² / compensation²` once. Nonpositive compensation gives
+null estimates. Resolution alone says nothing about detector accuracy
+near zero. Never use these diagnostics to bypass a missing SWR reading.
+
 For a series of observations, check the epoch and require a new sequence
 for each sample. Reset tracking across daemon restarts. Allow for elapsed
 time after reading the JSON. A short sBitx detector read invalidates both

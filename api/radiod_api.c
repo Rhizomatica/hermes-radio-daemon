@@ -216,6 +216,12 @@ void radiod_api_state_get(radiod_api_state *out)
     out->swr_valid = v.swr;
     out->fwd_x10 = v.fwd ? m.fwd_x10 : 0;
     out->swr_x10 = v.swr ? m.swr_x10 : 0;
+    out->bridge_valid = v.bridge;
+    out->fwd_raw = v.bridge ? m.fwd_raw : 0;
+    out->ref_raw = v.bridge ? m.ref_raw : 0;
+    out->compensation = v.bridge ? m.compensation : 0;
+    out->fwd_mw = tx_meter_bridge_mw(out->fwd_raw, out->compensation);
+    out->ref_mw = tx_meter_bridge_mw(out->ref_raw, out->compensation);
     out->ref_x10 = v.fwd && v.swr ? m.ref_x10 : 0;
     out->frequency_hz = r->profiles[a].freq;
     snprintf(out->mode, sizeof(out->mode), "%s", mode_name(r->profiles[a].mode));

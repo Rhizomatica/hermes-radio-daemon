@@ -5198,6 +5198,7 @@ display locally if updates stop. Discard history after disconnect or re-key.
 | `swr_unit` | `ratio` | yes |  |
 | `fwd_w` | number or null | yes | min 0 |
 | `swr` | number or null | yes | min 1 |
+| `bridge` | object |  | Fresh sBitx TX detector counts from one complete read. Milliwatts are estimates rounded once using the same poll's compensation, or null with zero compensation. Accuracy near the detector floor is unknown. For diagnostics only. Always use valid for the forward/SWR pair |
 
 <a id="schema-user"></a>
 ### User
