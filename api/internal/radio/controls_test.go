@@ -228,3 +228,35 @@ func TestRigWatchEveryControl(t *testing.T) {
 		t.Errorf("rig.watch of every readable control = %v", r)
 	}
 }
+
+// An IC-7100 can advertise controls that fail in the current mode. One
+// bad control must not freeze later readings, including zero and false.
+func TestRigWatchPartialFailure(t *testing.T) {
+	e := testapi.New(t)
+	e.Radio.FailControl("AF")
+	if r := e.Cmd("rig.get", `{"names":["AF","NB"]}`); ctrlErrCode(r) != "rig_timeout" {
+		t.Fatalf("explicit read should still fail: %v", r)
+	}
+	w := e.Open()
+	w.Send(`{"type":"subscribe","id":"s","topics":["radio.rig"]}`)
+	w.Next(rigEvent, time.Second)
+	w.Next(testapi.Type("reply"), time.Second)
+	w.Send(`{"type":"cmd","id":"w","cmd":"rig.watch","args":{"names":["AF","NB","PREAMP"],"interval_ms":250}}`)
+	w.Next(testapi.Type("reply"), time.Second)
+	check := func(want string) {
+		t.Helper()
+		ev := w.Next(rigEvent, 2*time.Second)
+		if b, _ := json.Marshal(ev["data"], json.Deterministic(true)); string(b) != want {
+			t.Fatalf("got %s, want %s", b, want)
+		}
+	}
+	check(`{"funcs":{"NB":false},"levels":{"PREAMP":0},"unavailable":["AF"]}`)
+	e.Radio.SetControlValue("NB", 1)
+	check(`{"funcs":{"NB":true}}`)
+	e.Radio.FailControl("")
+	check(`{"levels":{"AF":0.5}}`)
+	e.Radio.FailControl("AF")
+	check(`{"unavailable":["AF"]}`)
+	e.Radio.FailControl("")
+	check(`{"levels":{"AF":0.5}}`)
+}

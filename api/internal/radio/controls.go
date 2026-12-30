@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -61,9 +62,10 @@ type controls struct {
 
 // Values is the radio.rig event's data, and rig.get's and rig.set's reply.
 type Values struct {
-	Levels map[string]float64 `json:"levels"`
-	Funcs  map[string]bool    `json:"funcs"`
-	Parms  map[string]float64 `json:"parms"`
+	Levels      map[string]float64 `json:"levels"`
+	Funcs       map[string]bool    `json:"funcs"`
+	Parms       map[string]float64 `json:"parms"`
+	Unavailable []string           `json:"unavailable,omitempty"` // radio.rig only
 }
 
 func newValues() Values {
@@ -83,6 +85,7 @@ func (v Values) put(kind rad.ControlKind, name string, value float64) {
 
 func (v Values) copy() Values {
 	out := newValues()
+	out.Unavailable = slices.Clone(v.Unavailable)
 	for k, x := range v.Levels {
 		out.Levels[k] = x
 	}
@@ -281,7 +284,6 @@ type watch struct {
 
 	mu     sync.Mutex
 	values Values
-	failed bool // the last read failed (logged once until it works again)
 }
 
 // rig.watch {names, interval_ms}: radio.rig events for this client carry
@@ -338,17 +340,33 @@ func (h *controls) poll(c *api.Conn, w *watch) {
 	t := time.NewTicker(w.interval)
 	defer t.Stop()
 	for {
-		v, cerr := h.read(w.names)
-		w.mu.Lock()
-		switch {
-		case cerr == nil:
-			w.values, w.failed = v, false
-		case !w.failed:
-			w.failed = true
-			h.log.Warn("rig.watch: reading the rig failed; keeping the last values",
-				"conn", c.ID, "error", cerr.Message)
+		// rig.get remains all-or-error. A watch instead publishes every
+		// successful read and explicitly invalidates failed ones. Omitting
+		// them from the value maps also makes recovery produce a delta
+		// even if the reading has returned to its previous value.
+		v := newValues()
+		for _, name := range w.names {
+			select {
+			case <-w.stop:
+				return
+			case <-c.Done():
+				return
+			default:
+			}
+			kind, value, err := h.r.GetControl(name)
+			if err != nil {
+				v.Unavailable = append(v.Unavailable, name)
+				continue
+			}
+			v.put(kind, name, value)
 		}
+		w.mu.Lock()
+		changed := !slices.Equal(w.values.Unavailable, v.Unavailable)
+		w.values = v
 		w.mu.Unlock()
+		if changed && len(v.Unavailable) > 0 {
+			h.log.Warn("rig.watch: controls unavailable", "conn", c.ID, "names", v.Unavailable)
+		}
 		select {
 		case <-t.C:
 		case <-w.stop:
