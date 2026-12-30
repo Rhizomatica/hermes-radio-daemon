@@ -857,8 +857,9 @@ typedef struct {
      * 4800 Hz) and negating the offset. */
     _Atomic int32_t dstar_clock_ppm;
     _Atomic int32_t sbitx_modem_clock_ppm; /* positive for a fast codec */
+    bool sbitx_clock_shared; /* fixed board calibration, set only at startup */
     /* main:dstar_clock_auto: measure dstar_clock_ppm from the overs heard
-     * (dsp/sbitx_dsp.c) and save it; 0 keeps the configured value */
+     * (dsp/sbitx_dsp.c). Persist only in separate mode. Zero locks the seed. */
     _Atomic uint16_t dstar_clock_auto;
     /* sBitx mic high-pass cutoff (Hz), 4th-order Butterworth, applied to the
      * mic before every TX voice path; takes DC and mains hum off. 0 = off. */

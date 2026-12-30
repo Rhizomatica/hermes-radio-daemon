@@ -1070,6 +1070,25 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     radio_h->dstar_clock_ppm = (int32_t) i;
     i = iniparser_getint(ini, "main:dstar_clock_auto", 1);
     radio_h->dstar_clock_auto = (uint16_t) (i != 0);
+
+    /* A board measurement supersedes both legacy seeds. Explicit zero
+     * is meaningful. Malformed input must not erase a valid legacy trim. */
+    radio_h->sbitx_clock_shared = false;
+    s = iniparser_getstring(ini, "main:sbitx_clock_ppm", NULL);
+    if (s && radio_h->backend_kind == RADIO_BACKEND_HFSIGNALS)
+    {
+        char *end;
+        long ppm = strtol(s, &end, 10);
+        if (end == s || *end || ppm < -MODEM_CLOCK_MAX_PPM || ppm > MODEM_CLOCK_MAX_PPM)
+            HLOGW(LOG_C, "Invalid sbitx_clock_ppm, using individual clock settings");
+        else
+        {
+            radio_h->sbitx_clock_shared = true;
+            radio_h->sbitx_modem_clock_ppm = (int32_t)ppm;
+            radio_h->dstar_clock_ppm = (int32_t)ppm;
+            HLOGI(LOG_C, "Shared codec clock correction %+ld ppm for modem and D-STAR", ppm);
+        }
+    }
     i = iniparser_getint(ini, "main:mic_highpass_hz", 200);
     radio_h->mic_highpass_hz = (uint32_t) (i < 0 ? 0 : i);
     i = iniparser_getint(ini, "main:tx_cessb_db", CESSB_DEFAULT_DB);
