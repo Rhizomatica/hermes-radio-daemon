@@ -542,12 +542,39 @@ static void test_client_open_keeps_the_vfo(void)
     printf("  a client's open keeps the rig's VFO .. ok\n");
 }
 
+/* Reading the local capability table needs no serial device. */
+static void test_icom_noise_blanker_range(void)
+{
+    RIG *rig = rig_init(RIG_MODEL_IC7100);
+    TEST_ASSERT_NOT_NULL(rig);
+    radio local = {0};
+    local.rig = rig;
+    radio_ctrl_info controls[128];
+    size_t count = hl_enumerate_controls(&local, controls, 128);
+    bool found = false;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const radio_ctrl_info *c = &controls[i];
+        if (c->kind == RADIO_CTRL_LEVEL && strcmp(c->name, "NB") == 0)
+        {
+            TEST_ASSERT_TRUE(c->is_float);
+            TEST_ASSERT_EQUAL_DOUBLE(0.0, c->min);
+            TEST_ASSERT_EQUAL_DOUBLE(1.0, c->max);
+            TEST_ASSERT_DOUBLE_WITHIN(1e-8, 1.0 / 255.0, c->step);
+            found = true;
+        }
+    }
+    rig_cleanup(rig);
+    TEST_ASSERT_TRUE(found);
+}
+
 int main(void)
 {
     rig_set_debug(RIG_DEBUG_NONE);
     start_remote();
 
     UNITY_BEGIN();
+    RUN_TEST(test_icom_noise_blanker_range);
     RUN_TEST(test_init_unkeys_a_keyed_rig);
     RUN_TEST(test_ptt_off_ignores_stale_cache);
     RUN_TEST(test_digital_text_profile_sets_pktusb);

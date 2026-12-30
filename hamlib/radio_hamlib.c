@@ -2092,6 +2092,15 @@ static size_t hl_enumerate_controls(radio *radio_h, radio_ctrl_info *out, size_t
             info->min  = g->min.f;
             info->max  = g->max.f;
             info->step = g->step.f;
+            /* Hamlib b309474fe fixes the shared Icom NB range. Older
+             * versions also read and write code/255 but advertise 0..10.
+             * Leave other backends and custom ranges alone. */
+            if (s == RIG_LEVEL_NB && RIG_BACKEND_NUM(rig->caps->rig_model) == RIG_ICOM
+                    && info->min == 0.0 && info->max == 10.0 && info->step == 1.0)
+            {
+                info->max = 1.0;
+                info->step = 1.0 / 255.0;
+            }
             /* Hamlib leaves the gran zeroed for plain 0..1 float levels. */
             if (info->min == 0.0 && info->max == 0.0)
                 info->max = 1.0;
