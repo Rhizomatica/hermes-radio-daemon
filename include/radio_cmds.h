@@ -208,6 +208,6 @@
 #define CMD_RESP_GET_DIGITAL_VOICE_OFF 0x2a
 
 #define CMD_RESP_GET_TX_AUDIO_QUEUED 0x31
-#define CMD_RESP_TX_METER_BASE 0x32 /* pages 0..7, through 0x39 */
+#define CMD_RESP_TX_METER_BASE 0x32 /* pages 0..9, through 0x3b */
 
 #endif // HAVE_CMDS_H__

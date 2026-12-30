@@ -51,6 +51,10 @@ typedef struct {
      * backends give them: Go divides, so radiod's -Ofast (x / 10.0 becomes
      * x * 0.1) cannot turn 0.3 W into 0.30000000000000004. */
     uint32_t fwd_x10, ref_x10, swr_x10;
+    bool     bridge_valid;
+    uint16_t fwd_raw, ref_raw;
+    uint32_t compensation;
+    uint64_t fwd_mw, ref_mw;
     bool     s_meter_valid;
     double   s_meter_db;          /* dB relative to S9 */
     bool     protection;          /* high-SWR protection tripped */

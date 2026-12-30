@@ -154,20 +154,20 @@ bool update_power_measurements(radio *radio_h)
 // returns power * 10
 static uint32_t get_fwd_power(radio *radio_h)
 {
-    // 40 should be we are using 40W as end of scale
-    uint32_t fwdvoltage =  (radio_h->fwd_power * 40) / radio_h->bridge_compensation;
-    uint32_t fwdpower = (fwdvoltage * fwdvoltage) / 400;
-
-    return fwdpower;
+    uint32_t compensation = radio_h->bridge_compensation;
+    if (!compensation)
+        return 0;
+    uint64_t watts = sbitx_watts_x10(radio_h->fwd_power, compensation);
+    return watts > UINT32_MAX ? UINT32_MAX : (uint32_t)watts;
 }
 
 uint32_t get_ref_power(radio *radio_h)
 {
-	uint32_t refvoltage =  (radio_h->ref_power * 40) / radio_h->bridge_compensation;
-	uint32_t refpower = (refvoltage * refvoltage) / 400;
-
-    return refpower;
-
+    uint32_t compensation = radio_h->bridge_compensation;
+    if (!compensation)
+        return 0;
+    uint64_t watts = sbitx_watts_x10(radio_h->ref_power, compensation);
+    return watts > UINT32_MAX ? UINT32_MAX : (uint32_t)watts;
 }
 
 static uint32_t get_swr(radio *radio_h)
