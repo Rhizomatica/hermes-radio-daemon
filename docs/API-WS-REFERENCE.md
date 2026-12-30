@@ -119,7 +119,8 @@ Read the radio's controls now; the reply carries their values. The names are rad
 The controls `radio.rig` events report for this client; an empty list stops. Any of
 the radio's readable controls (`rig.controls`), each once. Each is one read of the
 radio per interval: on a slow CAT link, a long list is read more slowly than
-`interval_ms` asks.
+`interval_ms` asks. A failed read appears in `radio.rig.unavailable` and
+other controls keep updating. An explicit `rig.get` still fails as a unit.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
@@ -249,6 +250,7 @@ The radio's levels, functions and parameters the client asked to watch (`rig.wat
 | `levels` | map of number |  |  |
 | `funcs` | map of boolean |  |  |
 | `parms` | map of number |  |  |
+| `unavailable` | array of string |  | Watched names that failed their latest read. Drop their cached values. A successful read restores the value even if it has not changed |
 
 ### `digi`
 

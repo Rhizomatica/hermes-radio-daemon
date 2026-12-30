@@ -1706,7 +1706,7 @@ second, whatever changed them (a command, CAT, rigctl, the front panel).
 |-------|------|------|
 | `radio.state` | the same as `GET /api/v2/radio` | readonly |
 | `modem.status` | the same as `GET /api/v2/modem`; offered only while mercury runs | readonly |
-| `radio.rig` | `{levels, funcs, parms}`: the controls this client watches (`rig.watch`), read at its interval (250 ms at least) | readonly |
+| `radio.rig` | `{levels, funcs, parms}`: watched controls read every 250 ms or longer. Drop cached values for names listed in `unavailable` until a new reading arrives. Other controls keep updating | readonly |
 | `modem.config` | the same as `GET /api/v2/modem/config` | operator |
 | `modem.chat` | one event per chat line, either plane, sent or received (`{plane, dir, peer, text, at}`); the snapshot is the last 100 lines, one event each, all `snapshot: true` | readonly |
 | `broadcasts` | `{running, connected, mode, queue}`: the broadcast plane and its queue as `GET /api/v2/broadcasts`; an event when a file joins or leaves the queue, goes on the air or sends frames; offered while the plane runs | readonly |
