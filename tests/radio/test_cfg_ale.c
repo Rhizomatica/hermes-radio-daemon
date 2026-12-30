@@ -79,6 +79,7 @@ static void load(const char *path)
 static void test_wale_shipped(void)
 {
     load(SHIPPED_CONFIG);
+    TEST_ASSERT_EQUAL_INT(0, s_r.sbitx_modem_clock_ppm);
     TEST_ASSERT_EQUAL_UINT8(ALE_GENERATION_2G, s_r.ale_generation);
     TEST_ASSERT_EQUAL_UINT8(ALE_WALE_DEEP, s_r.ale_wale_waveform);
     TEST_ASSERT_EQUAL_UINT32(ALE_WALE_RESPONSE_MS_DEFAULT, s_r.ale_wale_response_ms);
@@ -118,6 +119,23 @@ static void test_wale_set_and_out_of_range(void)
     }
 }
 
+static void test_modem_clock_limits(void)
+{
+    const int ppm[] = {-1001, -1000, -435, 300, 1000, 1001};
+    for (size_t j = 0; j < sizeof(ppm) / sizeof(ppm[0]); ++j)
+    {
+        char path[] = "test_cfg_clock_XXXXXX";
+        int fd = mkstemp(path);
+        TEST_ASSERT_TRUE(fd >= 0);
+        dprintf(fd, "[main]\nsbitx_modem_clock_ppm = %d\n", ppm[j]);
+        close(fd);
+        load(path);
+        unlink(path);
+        TEST_ASSERT_EQUAL_INT(abs(ppm[j]) > 1000 ? 0 : ppm[j], s_r.sbitx_modem_clock_ppm);
+        close_config_radio(&s_r);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -127,5 +145,6 @@ int main(void)
     RUN_TEST(test_empty_list);
     RUN_TEST(test_wale_shipped);
     RUN_TEST(test_wale_set_and_out_of_range);
+    RUN_TEST(test_modem_clock_limits);
     return UNITY_END();
 }

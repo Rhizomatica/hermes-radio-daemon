@@ -5,6 +5,7 @@
  * from another (as a linked-in modem does), and an immediate unkey. */
 
 #include <pthread.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -354,6 +355,97 @@ static void test_no_keying_while_ale_owns_the_radio(void)
     TEST_ASSERT_FALSE(modem_audio_tx_active());
 }
 
+static int16_t clock_rx[8100];
+static size_t received;
+
+static void collect_rx(const int16_t *pcm, size_t n, void *user)
+{
+    (void)user;
+    TEST_ASSERT_TRUE(received + n <= 8100);
+    memcpy(clock_rx + received, pcm, n * sizeof(*pcm));
+    received += n;
+}
+
+/* Compare oscillator phase in the first and last 100 ms. A 300 ppm
+ * error at 2500 Hz is 0.6 cycles over 800 ms, easy to detect. */
+static double phase_at(const int16_t *pcm, int start, int count, double rate)
+{
+    double re = 0, im = 0;
+    for (int j = start; j < start + count; ++j)
+    {
+        double a = 2 * M_PI * 2500.0 * j / rate;
+        re += pcm[j] * cos(a);
+        im -= pcm[j] * sin(a);
+    }
+    TEST_ASSERT_TRUE(hypot(re, im) > count * 1000.0);
+    return atan2(im, re);
+}
+
+static void check_clock(int ppm)
+{
+    static int16_t base[8000], adc[48100], dac[48100];
+    r.backend_kind = RADIO_BACKEND_HFSIGNALS;
+    r.sbitx_modem_clock_ppm = ppm;
+    double rate = 48000.0 * (1000000 + ppm) / 1000000;
+    for (size_t j = 0; j < 8000; ++j)
+        base[j] = (int16_t)(12000 * sin(2 * M_PI * 2500 * j / 8000));
+    for (size_t j = 0; j < 48100; ++j)
+        adc[j] = (int16_t)(12000 * sin(2 * M_PI * 2500 * j / rate));
+
+    received = 0;
+    TEST_ASSERT_TRUE(modem_audio_add_rx_sink(collect_rx, NULL));
+    modem_audio_push_rx(adc, 1, 48000);
+    modem_audio_push_rx(adc + 1, 47999, 48000);
+    modem_audio_remove_rx_sink(collect_rx, NULL);
+    TEST_ASSERT_EQUAL_size_t(48000LL * 1000000 / (1000000 + ppm) / 6, received);
+    double rx = phase_at(clock_rx, 7040, 800, 8000) - phase_at(clock_rx, 640, 800, 8000);
+    TEST_ASSERT_TRUE(fabs(remainder(rx, 2 * M_PI)) < 0.01);
+
+    size_t frames = (size_t)(48000LL * (1000000 + ppm) / 1000000);
+    TEST_ASSERT_TRUE(modem_audio_tx_begin(51));
+    modem_audio_tx_feed(base, 17);
+    modem_audio_tx_feed(base + 17, 7983);
+    TEST_ASSERT_EQUAL_UINT64(0, modem_audio_tx_played());
+    TEST_ASSERT_EQUAL_size_t(frames, modem_audio_pop_tx(dac, frames));
+    TEST_ASSERT_EQUAL_UINT64(8000, modem_audio_tx_played());
+    modem_audio_tx_end();
+    TEST_ASSERT_FALSE(modem_audio_tx_poll());
+    double tx = phase_at(dac, 42240, 4800, rate) - phase_at(dac, 3840, 4800, rate);
+    TEST_ASSERT_TRUE(fabs(remainder(tx, 2 * M_PI)) < 0.01);
+    modem_audio_tx_unkey("clock test");
+    r.sbitx_modem_clock_ppm = 0;
+    r.backend_kind = RADIO_BACKEND_HAMLIB;
+}
+
+static void test_trim_short_over_and_rekey(void)
+{
+    int16_t pcm[320] = {0}, out[1920];
+    pcm[100] = 12000;
+    r.backend_kind = RADIO_BACKEND_HFSIGNALS;
+    r.sbitx_modem_clock_ppm = -435;
+    for (int burst = 0; burst < 2; ++burst)
+    {
+        TEST_ASSERT_TRUE(modem_audio_tx_begin(51));
+        modem_audio_tx_feed(pcm, 320);
+        modem_audio_tx_end();
+        TEST_ASSERT_EQUAL_size_t(1919, modem_audio_pop_tx(out, 1919));
+        TEST_ASSERT_FALSE(modem_audio_tx_poll());
+        int peak = 0;
+        for (int j = 0; j < 1919; ++j)
+            if (out[j] > peak)
+                peak = out[j];
+        TEST_ASSERT_TRUE(peak > 1000);
+    }
+    r.sbitx_modem_clock_ppm = 0;
+    r.backend_kind = RADIO_BACKEND_HAMLIB;
+}
+
+static void test_fast_clock(void) { check_clock(300); }
+static void test_slow_clock(void) { check_clock(-435); }
+static void test_clock_upper_bound(void) { check_clock(1000); }
+static void test_clock_lower_bound(void) { check_clock(-1000); }
+static void test_nominal_clock(void) { check_clock(0); }
+
 int main(void)
 {
     r.backend_kind = RADIO_BACKEND_HAMLIB;
@@ -377,5 +469,11 @@ int main(void)
     RUN_TEST(test_tx_stalled_when_nothing_leaves);
     RUN_TEST(test_no_keying_while_ale_owns_the_radio);
     RUN_TEST(test_sbitx_no_mic_fallback_during_release);
+    RUN_TEST(test_trim_short_over_and_rekey);
+    RUN_TEST(test_fast_clock);
+    RUN_TEST(test_slow_clock);
+    RUN_TEST(test_clock_upper_bound);
+    RUN_TEST(test_clock_lower_bound);
+    RUN_TEST(test_nominal_clock);
     return UNITY_END();
 }
