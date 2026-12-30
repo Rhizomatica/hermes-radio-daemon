@@ -55,7 +55,7 @@ TEST_BINS = tests/radio/test_backend_selection tests/radio/test_compat_surface \
             tests/dsp/test_upsample2 tests/dsp/test_stream_resampler tests/dsp/test_mic_filter tests/dsp/test_fm_audio tests/dsp/test_band_clock tests/dsp/test_cessb tests/dsp/test_capture_levels \
             tests/dsp/test_digi_modes tests/dsp/test_digi_log tests/dsp/test_dstar_voice \
             tests/dsp/test_rade_voice tests/dsp/test_dstar_clock_cal tests/dsp/test_pskreporter tests/dsp/test_js8_frame tests/dsp/test_js8_rx tests/dsp/test_js8_msg tests/dsp/test_js8_decode tests/dsp/test_js8_recordings tests/dsp/test_js8_worker tests/dsp/test_js8_tx tests/dsp/test_radae_vocoder tests/dsp/test_rade_offset tests/dsp/test_radae_tail tests/dsp/test_drm \
-            tests/sbitx/test_sbitx_buffer tests/sbitx/test_txcal tests/sbitx/test_sbitx_codec \
+            tests/sbitx/test_sbitx_buffer tests/sbitx/test_tx_drain tests/sbitx/test_txcal tests/sbitx/test_sbitx_codec \
             tests/common/test_radiod_log tests/common/test_async_file \
             tests/gps/test_gps_track tests/utils/test_hf_channel tests/modem/test_ale_handoff tests/modem/test_ale_sounding tests/modem/test_wale_tables tests/modem/test_wale_tx tests/modem/test_wale_rx tests/modem/test_wale_link tests/modem/test_wale_audio
 # The broadcast plane uses Mercury's codec (libmercury_host.a), so its tests
@@ -420,6 +420,11 @@ tests/dsp/test_radae_vocoder: tests/dsp/test_radae_vocoder.c dsp/radae_vocoder.h
 	$(CC) $(TEST_CFLAGS) $< dsp/radae_vocoder.o $(OPUS_DNN_OBJS) $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lm
 
 # ── sbitx/ ──────────────────────────────────────────────────────
+tests/sbitx/test_tx_drain: tests/sbitx/test_tx_drain.c sbitx/sbitx_tx_drain.h sbitx/sbitx_meter.h \
+                           radio/tx_meter.c include/tx_meter.h radio/radio.h
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ \
+	      -Wl,--wrap=clock_gettime,--wrap=usleep -lpthread -lm
+
 tests/sbitx/test_txcal: tests/sbitx/test_txcal.c sbitx/sbitx_txcal.c sbitx/sbitx_txcal.h \
                        common/cfg_utils.c common/cfg_utils.h radio/radio_backend.c radio/tx_meter.c include/tx_meter.h radio/radio.h config/core.ini \
                        tests/fixtures/tx-bands-old.ini tests/fixtures/tx-bands-calibrated.ini

@@ -34,6 +34,7 @@
 #include "sbitx_core.h"
 #include "sbitx_i2c.h"
 #include "sbitx_meter.h"
+#include "sbitx_tx_drain.h"
 #include "sbitx_gpio.h"
 #include "sbitx_si5351.h"
 #include "sbitx_alsa.h"
@@ -119,6 +120,9 @@ bool hw_shutdown(radio *radio_h, pthread_t *hw_tids)
     return true;
 }
 
+/* Only this thread can service the bridge while blocked in tr_switch. */
+static _Thread_local bool (*drain_poll)(radio *);
+
 void *hw_thread(void *radio_h_v)
 {
     radio *radio_h = (radio *) radio_h_v;
@@ -133,6 +137,7 @@ void *hw_thread(void *radio_h_v)
         return false;
     }
 
+    drain_poll = update_power_measurements;
     while(!shutdown_)
     {
         wait_next_activation();
@@ -644,13 +649,13 @@ static void tr_switch_locked(radio *radio_h, bool txrx_state)
         bool dv_eoo_sent = !urgent && dsp_radae_tx_emit_eoo_if_dv();
         unsigned eoo_drain_ms = 0;
         if (dv_eoo_sent)
-            eoo_drain_ms = dsp_radae_tx_wait_drained(500);
+            eoo_drain_ms = sbitx_tx_drain(radio_h, 500, dsp_radae_tx_wait_drained, drain_poll, &urgent);
 
         /* D-STAR: queue the end-of-transmission pattern the same way. */
         bool dstar_eot_sent = !urgent && dsp_dstar_tx_emit_eot_if_active();
         unsigned eot_drain_ms = 0;
         if (dstar_eot_sent)
-            eot_drain_ms = dsp_dstar_tx_wait_drained(1000);
+            eot_drain_ms = sbitx_tx_drain(radio_h, 1000, dsp_dstar_tx_wait_drained, drain_poll, &urgent);
 
         /* Let the audio already on its way play out before the transmitter
          * is muted. Mercury drops PTT once its own buffer is empty, and the
@@ -674,15 +679,16 @@ static void tr_switch_locked(radio *radio_h, bool txrx_state)
             if (tail_ms > 300)
                 tail_ms = 300;
         }
-        if (urgent)   /* protection trip: stop transmitting now */
-            tail_ms = 10;
-        if (dv_eoo_sent)
+        if (urgent)
+            usleep(10000);  /* existing protection shutdown delay */
+        else
+            tail_ms = sbitx_tx_drain(radio_h, tail_ms, NULL, drain_poll, &urgent);
+        if (dv_eoo_sent && !urgent)
             HLOGI(LOG_C, "RADAE TX: end of over sent (buffer drained in %u ms, then %u ms codec tail)",
                     eoo_drain_ms, tail_ms);
-        if (dstar_eot_sent)
+        if (dstar_eot_sent && !urgent)
             HLOGI(LOG_C, "DSTAR TX: end of transmission sent (modem drained in %u ms, then %u ms codec tail)",
                     eot_drain_ms, tail_ms);
-        usleep(tail_ms * 1000);
 
         set_speaker_level(radio_h->profiles[radio_h->profile_active_idx].speaker_level);
         set_tx_level(0);
@@ -738,8 +744,6 @@ static void tr_switch(radio *radio_h, bool txrx_state)
 #define TXCAL_KEY_TICKS      100
 #define TXCAL_MEASURE_TICKS   50
 #define TXCAL_REST_TICKS     100
-/* The power is read every POWER_READ_TICKS ticks while transmitting. */
-#define POWER_READ_TICKS       3
 /* Stop on an SWR above this (x10), as the bench sweeps did: a bad load,
  * whatever the protection's own threshold. */
 #define TXCAL_SWR_MAX         25
