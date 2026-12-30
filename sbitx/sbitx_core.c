@@ -73,7 +73,7 @@ void radio_apply_defaults(radio *radio_h)
         radio_h->hw_profile = HW_PROFILE_SBITX;
 
     if (!radio_h->bfo_frequency)
-        radio_h->bfo_frequency = radio_is_zbitx(radio_h) ? ZBITX_BFO_FREQUENCY : SBITX_BFO_FREQUENCY;
+        radio_h->bfo_frequency = sbitx_default_bfo(radio_h);
 }
 
 bool radio_is_zbitx(const radio *radio_h)
@@ -357,16 +357,6 @@ static void set_profile_timeout(radio *radio_h, int32_t timeout)
 #define SBITX_FREQ_MIN_HZ   500000
 #define SBITX_FREQ_MAX_HZ 30000000
 
-/* The synthesiser for the active profile's frequency. */
-static void program_dial(radio *radio_h)
-{
-    const radio_profile *p = &radio_h->profiles[radio_h->profile_active_idx];
-    if (p->operating_mode == OPERATING_MODE_CONTROLS_ONLY)
-        si5351bx_setfreq(2, p->freq + radio_h->bfo_frequency - 15000); // here we set the real frequency of the radio (in USB, which is the current setup) - 15000 which is the carrier offset in Mercury in sbitx mode
-    else
-        si5351bx_setfreq(2, p->freq + radio_h->bfo_frequency - 24000); // 24 kHz offset to provide the user the "real" dial frequency after the DSP processing (just "- 24000")
-}
-
 static void set_frequency(radio *radio_h, uint32_t frequency, uint32_t profile)
 {
     _Atomic uint32_t *radio_freq = &radio_h->profiles[profile].freq;
@@ -399,7 +389,7 @@ static void set_frequency(radio *radio_h, uint32_t frequency, uint32_t profile)
     *radio_freq = frequency;
 
     if (profile == radio_h->profile_active_idx)
-        program_dial(radio_h);
+        sbitx_program_dial(radio_h);
 
     if (!value_changed)
         return;             /* hardware re-asserted above; nothing to persist */
@@ -478,7 +468,7 @@ static bool retune(radio *radio_h, uint32_t frequency, uint16_t mode)
     const bool mode_changed = p->mode != mode;
     p->freq = frequency;
     p->mode = mode;
-    program_dial(radio_h);
+    sbitx_program_dial(radio_h);
     dsp_set_filters();
     if (mode_changed)
         radio_pipeline_refresh(radio_h);
@@ -498,24 +488,6 @@ static bool borrow_profile(radio *radio_h, uint32_t profile, uint32_t frequency,
     apply_profile(radio_h, profile);
     return true;
 }
-
-static void set_bfo(radio *radio_h, uint32_t frequency)
-{
-    if (frequency == radio_h->bfo_frequency)
-        return;
-
-    radio_h->bfo_frequency = frequency;
-    si5351bx_setfreq(1, radio_h->bfo_frequency);
-
-    char tmp[64];
-    sprintf(tmp, "%u", radio_h->bfo_frequency);
-    int rc = cfg_set(radio_h, radio_h->cfg_radio, "main:bfo", tmp);
-    if (rc != 0)
-        HLOGE(LOG_C, "Error modifying config file");
-
-    radio_h->cfg_radio_dirty = true;
-}
-
 
 void lpf_off(radio *radio_h)
 {
@@ -1695,7 +1667,7 @@ const radio_backend_ops sbitx_backend_ops = {
     .borrow_profile          = borrow_profile,
     .set_mode                = set_mode,
     .set_txrx_state          = tr_switch,
-    .set_bfo                 = set_bfo,
+    .set_bfo                 = sbitx_set_bfo,
     .set_reflected_threshold = set_reflected_threshold,
     .set_speaker_volume      = set_speaker_volume,
     .set_serial              = set_serial,

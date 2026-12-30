@@ -26,6 +26,11 @@ bool hw_shutdown(radio *radio_h, pthread_t *hw_tids);
 void radio_apply_defaults(radio *radio_h);
 bool radio_is_zbitx(const radio *radio_h);
 
+/* Hardware tuning. The active profile determines the IF offset. */
+uint32_t sbitx_default_bfo(const radio *radio_h);
+void sbitx_program_dial(const radio *radio_h);
+void sbitx_set_bfo(radio *radio_h, uint32_t frequency);
+
 /* Audio bridge ring helpers (sbitx_bridge.c). The ring buffers themselves
  * live in radio_h->rx_audio_ring / tx_audio_ring (declared in radio.h),
  * shared with the websocket layer. */

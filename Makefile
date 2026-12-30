@@ -113,6 +113,7 @@ SBITX_GPIOLIB_OBJS = sbitx/gpiolib/gpiolib.o \
 SBITX_OBJS = sbitx/sbitx_alsa.o \
              sbitx/sbitx_buffer.o \
              sbitx/sbitx_bridge.o \
+             sbitx/sbitx_tuning.o \
              sbitx/sbitx_core.o \
              sbitx/sbitx_txcal.o \
              sbitx/sbitx_codec.o \
