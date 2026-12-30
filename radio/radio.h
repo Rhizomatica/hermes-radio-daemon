@@ -529,6 +529,7 @@ typedef struct {
     _Atomic uint32_t knob_b_pressed;
     _Atomic bool key_down;            /* PTT button */
     _Atomic bool dash_down;
+    bool sbitx_symmetric_ssb;
     _Atomic uint32_t bridge_compensation;
     power_settings band_power[MAX_CAL_BANDS];
     uint32_t band_power_count;
