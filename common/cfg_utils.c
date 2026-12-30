@@ -1116,7 +1116,7 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     }
 
     i = iniparser_getint(ini, "main:bridge_compensation", 100);
-    radio_h->bridge_compensation = (uint32_t) i;
+    radio_h->bridge_compensation = i > 0 ? (uint32_t)i : 0;
 
     s = iniparser_getstring(ini, "main:i2c_dev", "");
     snprintf(radio_h->i2c_device, sizeof(radio_h->i2c_device), "%s", s);

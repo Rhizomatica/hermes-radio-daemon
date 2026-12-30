@@ -40,8 +40,19 @@ static bool read_meter(controller_conn *conn, tx_meter_sample *s)
             !read_page(conn, TM_TIME_LO, &lo) ||
             !read_page(conn, TM_TIME_HI, &hi) ||
             !read_page(conn, TM_FWD, &sample.fwd_x10) ||
-            !read_page(conn, TM_SWR, &sample.swr_x10) ||
-            !read_revision(conn, &seq, &epoch))
+            !read_page(conn, TM_SWR, &sample.swr_x10))
+            return false;
+        /* Older daemons never advertise the optional pages. */
+        if (sample.flags & TX_METER_BRIDGE_OK)
+        {
+            uint32_t raw;
+            if (!read_page(conn, TM_BRIDGE_RAW, &raw) ||
+                !read_page(conn, TM_COMPENSATION, &sample.compensation))
+                return false;
+            sample.fwd_raw = (uint16_t)raw;
+            sample.ref_raw = (uint16_t)(raw >> 16);
+        }
+        if (!read_revision(conn, &seq, &epoch))
             return false;
         if (sample.seq != seq || sample.epoch != epoch)
             continue;
@@ -76,6 +87,17 @@ static void print_meter(FILE *out, const tx_meter_sample *s, uint64_t now)
         fprintf(out, "%u.%u", s->swr_x10 / 10, s->swr_x10 % 10);
     else
         fputs("null", out);
+    if (v.bridge)
+    {
+        fprintf(out, ",\"bridge\":{\"fwd_raw\":%u,\"ref_raw\":%u,\"compensation\":%" PRIu32,
+                (unsigned)s->fwd_raw, (unsigned)s->ref_raw, s->compensation);
+        if (s->compensation)
+            fprintf(out, ",\"fwd_mw\":%" PRIu64 ",\"ref_mw\":%" PRIu64 "}",
+                    tx_meter_bridge_mw(s->fwd_raw, s->compensation),
+                    tx_meter_bridge_mw(s->ref_raw, s->compensation));
+        else
+            fputs(",\"fwd_mw\":null,\"ref_mw\":null}", out);
+    }
     fputs("}\n", out);
 }
 

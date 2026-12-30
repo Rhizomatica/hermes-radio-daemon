@@ -38,6 +38,9 @@ func (binding) State() State {
 		ActiveProfile: int(s.active_profile), TX: bool(s.tx), FrequencyHz: uint32(s.frequency_hz),
 		Mode: cstr(s.mode[:]), Power: int(s.power),
 		Meter: TXMeter{
+			BridgeValid: bool(s.bridge_valid), Compensation: uint32(s.compensation),
+			FwdRaw: uint16(s.fwd_raw), RefRaw: uint16(s.ref_raw),
+			FwdMW: uint64(s.fwd_mw), RefMW: uint64(s.ref_mw),
 			TXValid: bool(s.tx_valid), Epoch: uint64(s.tx_epoch), Seq: uint32(s.meter_seq),
 			AgeMs: uint64(s.meter_age_ms), Timed: bool(s.meter_timed), Fresh: bool(s.meter_fresh),
 			FwdValid: bool(s.fwd_valid), SWRValid: bool(s.swr_valid),
