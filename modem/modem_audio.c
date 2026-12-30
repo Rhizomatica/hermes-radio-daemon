@@ -10,6 +10,7 @@
 #include <time.h>
 
 #include "modem_audio.h"
+#include "modem_clock.h"
 #include "radio_backend.h"
 #include "radio_media.h"
 
@@ -197,6 +198,8 @@ static size_t interp_run(interpolator *ip, const int16_t *in, size_t n, int16_t 
 static radio          *s_radio;
 static _Atomic bool    s_started;
 
+static modem_clock     s_rx_clock;  /* audio thread only */
+static _Atomic bool    s_reset_rx;
 static decimator       s_decim;         /* only touched by the audio thread */
 static bool            s_bad_rate_logged;
 
@@ -216,6 +219,7 @@ bool modem_audio_init(radio *radio_h)
     if (s_started)
         return true;
     s_radio = radio_h;
+    s_reset_rx = true;
     s_bad_rate_logged = false;
     s_started = true;
     return true;
@@ -224,6 +228,16 @@ bool modem_audio_init(radio *radio_h)
 bool modem_audio_running(void)
 {
     return s_started;
+}
+
+/* Trim only the sBitx modem boundary. The native codec, D-STAR
+ * resamplers, voice and Hamlib audio all retain their existing clocks. */
+static int modem_ppm(void)
+{
+    if (!s_radio || s_radio->backend_kind != RADIO_BACKEND_HFSIGNALS)
+        return 0;
+    int ppm = s_radio->sbitx_modem_clock_ppm;
+    return ppm >= -MODEM_CLOCK_MAX_PPM && ppm <= MODEM_CLOCK_MAX_PPM ? ppm : 0;
 }
 
 /* ── RX ── */
@@ -265,6 +279,14 @@ void modem_audio_push_rx(const int16_t *samples, size_t nsamples, uint32_t rate)
     if (!s_started || !samples || !nsamples)
         return;
 
+    if (atomic_exchange(&s_reset_rx, false))
+    {
+        s_rx_clock = (modem_clock){0};
+        if (s_decim.hist)
+            memset(s_decim.hist, 0, 2 * s_decim.ntaps * sizeof(float));
+        s_decim.pos = s_decim.phase = 0;
+    }
+    int ppm = rate == 48000 ? modem_ppm() : 0;
     if (rate != s_decim.rate && !decim_setup(&s_decim, rate))
     {
         if (!s_bad_rate_logged)
@@ -279,7 +301,18 @@ void modem_audio_push_rx(const int16_t *samples, size_t nsamples, uint32_t rate)
         size_t chunk = sizeof(out) / sizeof(out[0]) * (size_t) s_decim.factor;
         if (chunk > nsamples)
             chunk = nsamples;
-        size_t n = decim_run(&s_decim, samples, chunk, out);
+        size_t n;
+        if (ppm)
+        {
+            int16_t trimmed[MODEM_CLOCK_BLOCK + 1];
+            if (chunk > MODEM_CLOCK_BLOCK)
+                chunk = MODEM_CLOCK_BLOCK;
+            size_t count = modem_clock_run(&s_rx_clock, samples, chunk, trimmed,
+                                           MODEM_CLOCK_NOMINAL + ppm, MODEM_CLOCK_NOMINAL);
+            n = decim_run(&s_decim, trimmed, count, out);
+        }
+        else
+            n = decim_run(&s_decim, samples, chunk, out);
         samples += chunk;
         nsamples -= chunk;
 
@@ -308,6 +341,7 @@ void modem_audio_push_rx(const int16_t *samples, size_t nsamples, uint32_t rate)
 static pthread_mutex_t s_key_mutex = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic bool    s_ptt_pending; /* written under s_key_mutex, read by the sBitx DSP */
 static interpolator    s_interp;
+static modem_clock     s_tx_clock;    /* under s_key_mutex */
 
 static pthread_mutex_t s_tx_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int16_t         s_tx_ring[TX_RING_SAMPLES];
@@ -413,10 +447,20 @@ static void tx_deliver(const int16_t *pcm8k, size_t n)
         radio_media_push_tx_audio(s_radio, out, nout);
         return;
     }
+    _Static_assert(MODEM_AUDIO_FRAME * 6 <= MODEM_CLOCK_BLOCK, "modem trim block too large");
+    int16_t trimmed[MODEM_CLOCK_BLOCK + 1];
+    const int16_t *pcm = out;
+    int ppm = modem_ppm();
+    if (ppm)
+    {
+        nout = modem_clock_run(&s_tx_clock, out, nout, trimmed,
+                               MODEM_CLOCK_NOMINAL, MODEM_CLOCK_NOMINAL + ppm);
+        pcm = trimmed;
+    }
     pthread_mutex_lock(&s_tx_mutex);
     for (size_t i = 0; i < nout && s_tx_count < TX_RING_SAMPLES; i++)
     {
-        s_tx_ring[(s_tx_rd + s_tx_count) % TX_RING_SAMPLES] = out[i];
+        s_tx_ring[(s_tx_rd + s_tx_count) % TX_RING_SAMPLES] = pcm[i];
         s_tx_count++;
     }
     pthread_mutex_unlock(&s_tx_mutex);
@@ -441,6 +485,7 @@ bool modem_audio_tx_begin(long id)
     else
     {
         interp_reset(&s_interp);
+        s_tx_clock = (modem_clock){0};
         tx_ring_clear();
         s_tx_underruns = 0;
         s_tx_id = id;
@@ -621,7 +666,15 @@ uint64_t modem_audio_tx_played(void)
     uint64_t fed = s_tx_fed8k;
     if (!s_tx_keyed)
         return fed;
-    uint64_t queued = (uint64_t) tx_queued() * MODEM_AUDIO_RATE / tx_rate();
+    uint64_t queued = (uint64_t) tx_queued() * MODEM_AUDIO_RATE;
+    int ppm = modem_ppm();
+    if (ppm)
+    {
+        uint64_t rate = (uint64_t) tx_rate() * (MODEM_CLOCK_NOMINAL + ppm);
+        queued = (queued * MODEM_CLOCK_NOMINAL + rate - 1) / rate;
+    }
+    else
+        queued /= tx_rate();
     return fed > queued ? fed - queued : 0;
 }
 
@@ -663,7 +716,10 @@ size_t modem_audio_pop_tx(int16_t *out, size_t n)
      * and codec blocks. Supply silence until it returns, including when
      * an in-flight claim is cancelled. Returning zero selects the mic. */
     pthread_mutex_lock(&s_tx_mutex);
-    if (!s_tx_keyed || (!s_tx_playing && s_tx_count < 48000 / 1000 * TX_PREBUFFER_MS))
+    /* At negative trim a complete 40 ms burst can be one or two
+     * samples short of the nominal prebuffer. Drain it on end. */
+    if (!s_tx_keyed || (!s_tx_playing && !s_tx_ending &&
+                        s_tx_count < 48000 / 1000 * TX_PREBUFFER_MS))
     {
         pthread_mutex_unlock(&s_tx_mutex);
         memset(out, 0, n * sizeof(*out));

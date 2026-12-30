@@ -21,6 +21,7 @@
  */
 
 #include <iniparser.h>
+#include "modem_clock.h"
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
@@ -1058,6 +1059,13 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     s = iniparser_getstring(ini, "main:dstar_urcall", "CQCQCQ  ");
     snprintf(radio_h->dstar_urcall, sizeof(radio_h->dstar_urcall), "%-8s", s);
     radio_h->dstar_af_gain = (float) iniparser_getdouble(ini, "main:dstar_af_gain", 1.0);
+    i = iniparser_getint(ini, "main:sbitx_modem_clock_ppm", 0);
+    if (i < -MODEM_CLOCK_MAX_PPM || i > MODEM_CLOCK_MAX_PPM)
+    {
+        HLOGW(LOG_C, "Ignoring sbitx_modem_clock_ppm outside +/- %d", MODEM_CLOCK_MAX_PPM);
+        i = 0;
+    }
+    radio_h->sbitx_modem_clock_ppm = i;
     i = iniparser_getint(ini, "main:dstar_clock_ppm", 0);
     radio_h->dstar_clock_ppm = (int32_t) i;
     i = iniparser_getint(ini, "main:dstar_clock_auto", 1);
