@@ -55,7 +55,7 @@ TEST_BINS = tests/radio/test_backend_selection tests/radio/test_compat_surface \
             tests/dsp/test_upsample2 tests/dsp/test_stream_resampler tests/dsp/test_mic_filter tests/dsp/test_fm_audio tests/dsp/test_band_clock tests/dsp/test_cessb tests/dsp/test_capture_levels \
             tests/dsp/test_digi_modes tests/dsp/test_digi_log tests/dsp/test_dstar_voice \
             tests/dsp/test_rade_voice tests/dsp/test_dstar_clock_cal tests/dsp/test_pskreporter tests/dsp/test_js8_frame tests/dsp/test_js8_rx tests/dsp/test_js8_msg tests/dsp/test_js8_decode tests/dsp/test_js8_recordings tests/dsp/test_js8_worker tests/dsp/test_js8_tx tests/dsp/test_radae_vocoder tests/dsp/test_rade_offset tests/dsp/test_radae_tail tests/dsp/test_drm \
-            tests/sbitx/test_sbitx_buffer tests/sbitx/test_tx_drain tests/sbitx/test_txcal tests/sbitx/test_sbitx_codec \
+            tests/sbitx/test_bfo tests/sbitx/test_sbitx_buffer tests/sbitx/test_tx_drain tests/sbitx/test_txcal tests/sbitx/test_sbitx_codec \
             tests/common/test_radiod_log tests/common/test_async_file \
             tests/gps/test_gps_track tests/utils/test_hf_channel tests/modem/test_ale_handoff tests/modem/test_ale_sounding tests/modem/test_wale_tables tests/modem/test_wale_tx tests/modem/test_wale_rx tests/modem/test_wale_link tests/modem/test_wale_audio
 # The broadcast plane uses Mercury's codec (libmercury_host.a), so its tests
@@ -437,3 +437,6 @@ tests/sbitx/test_sbitx_buffer: tests/sbitx/test_sbitx_buffer.c sbitx/sbitx_buffe
 
 tests/sbitx/test_sbitx_codec: tests/sbitx/test_sbitx_codec.c sbitx/sbitx_codec.c sbitx/sbitx_codec.h sbitx/sbitx_alsa.h
 	$(CC) $(TEST_CFLAGS) -Ivendor/hermes_log -Icommon -Iradio -Isbitx $< sbitx/sbitx_codec.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread
+
+tests/sbitx/test_bfo: tests/sbitx/test_bfo.c sbitx/sbitx_tuning.c sbitx/sbitx_core.h sbitx/sbitx_si5351.h radio/radio.h
+	$(CC) $(TEST_CFLAGS) -Isbitx $< sbitx/sbitx_tuning.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread
