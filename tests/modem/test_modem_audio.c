@@ -342,6 +342,42 @@ static void test_tx_stalled_when_nothing_leaves(void)
     r.backend_kind = RADIO_BACKEND_HAMLIB;
 }
 
+/* A 40 ms WALE tail is 1920 samples, not a multiple of the DSP's 512.
+ * The producer learns that it drained only on its next poll. */
+static void test_wale_tail_and_real_gap(void)
+{
+    int16_t pcm[320], out[512];
+    for (int i = 0; i < 320; i++)
+        pcm[i] = 1000;
+    r.backend_kind = RADIO_BACKEND_HFSIGNALS;
+    TEST_ASSERT_TRUE(modem_audio_tx_begin(-2));
+    modem_audio_tx_feed_last(pcm, 320);
+    for (int i = 0; i < 4; i++)
+        TEST_ASSERT_EQUAL_size_t(512, modem_audio_pop_tx(out, 512));
+    TEST_ASSERT_NOT_EQUAL(0, out[383]);
+    for (int i = 384; i < 512; i++)
+        TEST_ASSERT_EQUAL_INT16(0, out[i]);
+    TEST_ASSERT_EQUAL_UINT64(320, modem_audio_tx_played());
+    TEST_ASSERT_EQUAL_size_t(512, modem_audio_pop_tx(out, 512));
+    TEST_ASSERT_EQUAL_UINT32(0, modem_audio_tx_underruns());
+    TEST_ASSERT_TRUE(modem_audio_tx_poll());
+    modem_audio_tx_end();
+    TEST_ASSERT_FALSE(modem_audio_tx_poll());
+
+    /* A real gap in the next over must still count. */
+    TEST_ASSERT_TRUE(modem_audio_tx_begin(-2));
+    modem_audio_tx_feed(pcm, 320);
+    for (int i = 0; i < 4; i++)
+        modem_audio_pop_tx(out, 512);
+    TEST_ASSERT_EQUAL_UINT32(1, modem_audio_tx_underruns());
+    modem_audio_tx_feed_last(pcm, 320);
+    for (int i = 0; i < 4; i++)
+        modem_audio_pop_tx(out, 512);
+    TEST_ASSERT_EQUAL_UINT32(1, modem_audio_tx_underruns());
+    modem_audio_tx_unkey("test");
+    r.backend_kind = RADIO_BACKEND_HAMLIB;
+}
+
 /* ALE owns the radio: another modem may not key. */
 static void test_no_keying_while_ale_owns_the_radio(void)
 {
@@ -467,6 +503,7 @@ int main(void)
     RUN_TEST(test_rade_end_requires_current_marker_and_playout);
     RUN_TEST(test_tx_played_counts_what_left);
     RUN_TEST(test_tx_stalled_when_nothing_leaves);
+    RUN_TEST(test_wale_tail_and_real_gap);
     RUN_TEST(test_no_keying_while_ale_owns_the_radio);
     RUN_TEST(test_sbitx_no_mic_fallback_during_release);
     RUN_TEST(test_trim_short_over_and_rekey);

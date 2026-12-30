@@ -1303,7 +1303,10 @@ static void wale_tx_pump(void)
         size_t k = WALE_TX_LEAD_SAMPLES - (size_t) ahead;
         if (k > s_wtx.n - s_wtx.fed)
             k = s_wtx.n - s_wtx.fed;
-        modem_audio_tx_feed(s_wtx.pcm + s_wtx.fed, k);
+        if (k == s_wtx.n - s_wtx.fed)
+            modem_audio_tx_feed_last(s_wtx.pcm + s_wtx.fed, k);
+        else
+            modem_audio_tx_feed(s_wtx.pcm + s_wtx.fed, k);
         s_wtx.fed += k;
     }
     if (s_wtx.fed == s_wtx.n && played >= s_wtx.n)
