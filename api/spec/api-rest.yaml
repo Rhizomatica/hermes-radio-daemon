@@ -1560,11 +1560,12 @@ paths:
     post:
       tags: [radio]
       operationId: resetProtection
-      summary: Clear the high-SWR protection after the antenna is fixed.
+      summary: Clear TX protection after the fault is corrected and RX is confirmed.
       x-hermes-role: operator
       responses:
         "204": {description: Cleared.}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        "409": {$ref: "#/components/responses/Conflict"}
   /radio/tx-calibration:
     post:
       tags: [radio]

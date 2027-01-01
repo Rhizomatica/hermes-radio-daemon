@@ -413,7 +413,7 @@ int radiod_api_set_swr_limit(uint32_t swr_x10)
 {
     if (!s_radio)
         return RADIOD_API_ENOENT;
-    if (swr_x10 < 10)
+    if (swr_x10 < 10 || (s_radio->tx_guard_watts && !tx_guard_swr_limit_ok(swr_x10)))
         return RADIOD_API_EINVAL;
     radio_backend_set_reflected_threshold(s_radio, swr_x10);
     return RADIOD_API_OK;

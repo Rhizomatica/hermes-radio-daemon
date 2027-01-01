@@ -647,7 +647,13 @@ static void handle_ws_command(radio *radio_h, ws_conn_t *c,
         return;
     }
 
-    if (!strcmp(cmd, "reset_protection")) { radio_backend_reset_protection(radio_h); send_cmd_result(c, cmd, true, "OK"); return; }
+    if (!strcmp(cmd, "reset_protection"))
+    {
+        radio_backend_reset_protection(radio_h);
+        bool ok = !radio_h->swr_protection_enabled;
+        send_cmd_result(c, cmd, ok, ok ? "OK" : "TX protection remains active");
+        return;
+    }
     if (!strcmp(cmd, "reset_timeout"))    { radio_backend_reset_timeout_timer();     send_cmd_result(c, cmd, true, "OK"); return; }
 
     if (!strcmp(cmd, "get_bfo")) { send_value_number(c, cmd, radio_h->bfo_frequency); return; }
@@ -695,7 +701,16 @@ static void handle_ws_command(radio *radio_h, ws_conn_t *c,
 
     if (!strcmp(cmd, "get_ref_threshold")) { send_value_number(c, cmd, radio_h->reflected_threshold); return; }
     if (!strcmp(cmd, "set_ref_threshold") && extract_json_int_any(payload, "ref_threshold", "value", &value))
-    { radio_backend_set_reflected_threshold(radio_h, (uint32_t) value); send_cmd_result(c, cmd, true, "OK"); return; }
+    {
+        if (radio_h->tx_guard_watts && !tx_guard_swr_limit_ok((uint32_t) value))
+            send_cmd_result(c, cmd, false, "invalid guarded SWR limit");
+        else
+        {
+            radio_backend_set_reflected_threshold(radio_h, (uint32_t) value);
+            send_cmd_result(c, cmd, true, "OK");
+        }
+        return;
+    }
 
     if (!strcmp(cmd, "get_bitrate")) { send_value_number(c, cmd, radio_h->bitrate); return; }
     if (!strcmp(cmd, "set_bitrate") && extract_json_int_any(payload, "bitrate", "value", &value))

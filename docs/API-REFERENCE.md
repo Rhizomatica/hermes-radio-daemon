@@ -2205,7 +2205,7 @@ curl -sS -X PATCH "$BASE/radio/profiles/default" \
 <a id="op-resetprotection"></a>
 ### `POST /radio/protection/reset`
 
-**Clear the high-SWR protection after the antenna is fixed.** (`resetProtection`)
+**Clear TX protection after the fault is corrected and RX is confirmed.** (`resetProtection`)
 
 - Role: **operator**
 - Status: **implemented**
@@ -2216,6 +2216,7 @@ curl -sS -X PATCH "$BASE/radio/profiles/default" \
 | --- | --- | --- |
 | 204 | Cleared. |  |
 | 401 | Not logged in, or the session ended (`code` = `unauthenticated`). | `application/problem+json` [Problem](#schema-problem) |
+| 409 | Conflicts with the current state (`code` says which). | `application/problem+json` [Problem](#schema-problem) |
 
 **Example**
 

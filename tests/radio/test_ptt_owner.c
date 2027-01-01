@@ -519,6 +519,114 @@ static void test_tx_timeout_exempts_broadcasts_and_calibration(void)
     TEST_ASSERT_EQUAL(IN_TX, radio_h.txrx_state);
 }
 
+static void guard_key(void)
+{
+    radio_h.tx_guard_watts = 10;
+    radio_h.reflected_threshold = 20;
+    TEST_ASSERT_EQUAL_INT(0, radio_backend_claim_ptt(&radio_h, PTT_SRC_MODEM, -2));
+    tx_meter_state(&radio_h, true, true);
+}
+
+static void guard_pair(uint32_t watts, uint32_t swr)
+{
+    tx_meter_sample s = tx_meter_begin(&radio_h);
+    s.flags = TX_METER_WATTS_OK | (swr ? TX_METER_SWR_OK : 0);
+    s.fwd_x10 = watts;
+    s.swr_x10 = swr;
+    tx_meter_publish(&radio_h, s);
+}
+
+static void test_guard_needs_two_polls_and_latches(void)
+{
+    guard_key();
+    guard_pair(100, 11);
+    for (int i = 0; i < 4; i++)
+        radio_backend_tx_watchdog(&radio_h, T0_MS + i);
+    TEST_ASSERT_FALSE(radio_h.swr_protection_enabled);
+    guard_pair(99, 11);
+    guard_pair(109, 11);
+    TEST_ASSERT_FALSE(radio_h.swr_protection_enabled);
+    guard_pair(101, 11);
+    guard_pair(0, 0);
+    TEST_ASSERT_EQUAL_STRING("forward power", radio_h.tx_guard_fault);
+    radio_backend_reset_protection(&radio_h); /* still in TX */
+    TEST_ASSERT_TRUE(radio_h.swr_protection_enabled);
+    radio_backend_tx_watchdog(&radio_h, T0_MS + 5);
+    TEST_ASSERT_EQUAL_INT(IN_RX, radio_h.txrx_state);
+    TEST_ASSERT_EQUAL_INT(PTT_SRC_NONE, ptt_owner_src);
+    tx_meter_state(&radio_h, false, false);
+    radio_backend_reset_protection(&radio_h);
+    TEST_ASSERT_TRUE(radio_h.swr_protection_enabled);
+    TEST_ASSERT_EQUAL_INT(-1, radio_backend_claim_ptt(&radio_h, PTT_SRC_WEBSOCKET, 7));
+    tx_meter_state(&radio_h, false, true);
+    radio_backend_reset_protection(&radio_h);
+    TEST_ASSERT_FALSE(radio_h.swr_protection_enabled);
+    guard_key();
+}
+
+static void test_guard_separate_limits_and_epochs(void)
+{
+    guard_key();
+    guard_pair(100, 15);
+    guard_pair(30, 21);
+    tx_meter_sample before = tx_meter_begin(&radio_h);
+    radio_backend_end_ptt(&radio_h, PTT_SRC_MODEM, -2);
+    tx_meter_unconfirmed(&radio_h);
+    tx_meter_state(&radio_h, false, true);
+    guard_key();
+    tx_meter_publish(&radio_h, before);
+    guard_pair(30, 21);
+    TEST_ASSERT_FALSE(radio_h.swr_protection_enabled);
+    guard_pair(0, 0);
+    guard_pair(30, 20);
+    TEST_ASSERT_FALSE(radio_h.swr_protection_enabled);
+    guard_pair(30, 21);
+    TEST_ASSERT_EQUAL_STRING("SWR", radio_h.tx_guard_fault);
+}
+
+static void test_guard_no_meter_and_stalled_meter(void)
+{
+    guard_key();
+    uint64_t deadline = radio_h.tx_meter.epoch + TX_METER_MAX_AGE_MS * 1000u;
+    TEST_ASSERT_FALSE(tx_guard_cut(&radio_h, deadline - 1));
+    TEST_ASSERT_TRUE(tx_guard_cut(&radio_h, deadline));
+    tx_meter_state(&radio_h, false, true);
+    radio_backend_reset_protection(&radio_h);
+    tx_meter_state(&radio_h, true, true);
+    guard_pair(20, 10);
+    TEST_ASSERT_TRUE(tx_guard_cut(&radio_h, radio_h.tx_meter.started_us + TX_METER_MAX_AGE_MS * 1000u));
+}
+
+static void test_guard_partial_poll_and_unconfirmed_ptt(void)
+{
+    guard_key();
+    guard_pair(0, 0);
+    TEST_ASSERT_FALSE(radio_h.swr_protection_enabled);
+    guard_pair(1, 0);
+    TEST_ASSERT_TRUE(radio_h.swr_protection_enabled);
+    tx_meter_state(&radio_h, false, true);
+    radio_backend_reset_protection(&radio_h);
+    tx_meter_state(&radio_h, true, true);
+    tx_meter_publish(&radio_h, tx_meter_begin(&radio_h));
+    TEST_ASSERT_TRUE(radio_h.swr_protection_enabled);
+    tx_meter_state(&radio_h, false, true);
+    radio_backend_reset_protection(&radio_h);
+    tx_meter_state(&radio_h, true, true);
+    tx_meter_state(&radio_h, true, false);
+    TEST_ASSERT_EQUAL_STRING("lost PTT readback", radio_h.tx_guard_fault);
+    TEST_ASSERT_TRUE(tx_guard_cut(&radio_h, tx_meter_now_us()));
+}
+
+static void test_guard_off_by_default(void)
+{
+    tx_meter_state(&radio_h, true, true);
+    guard_pair(200, 30);
+    guard_pair(200, 30);
+    tx_meter_publish(&radio_h, tx_meter_begin(&radio_h));
+    TEST_ASSERT_FALSE(tx_guard_cut(&radio_h, UINT64_MAX));
+    TEST_ASSERT_FALSE(radio_h.swr_protection_enabled);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -541,5 +649,10 @@ int main(void)
     RUN_TEST(test_tx_timeout_counts_from_the_key_up);
     RUN_TEST(test_tx_timeout_cuts_any_keying);
     RUN_TEST(test_tx_timeout_exempts_broadcasts_and_calibration);
+    RUN_TEST(test_guard_needs_two_polls_and_latches);
+    RUN_TEST(test_guard_separate_limits_and_epochs);
+    RUN_TEST(test_guard_no_meter_and_stalled_meter);
+    RUN_TEST(test_guard_partial_poll_and_unconfirmed_ptt);
+    RUN_TEST(test_guard_off_by_default);
     return UNITY_END();
 }
