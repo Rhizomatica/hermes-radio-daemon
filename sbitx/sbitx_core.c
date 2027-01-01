@@ -34,7 +34,6 @@
 #include "sbitx_core.h"
 #include "sbitx_i2c.h"
 #include "sbitx_meter.h"
-#include "sbitx_tx_drain.h"
 #include "sbitx_gpio.h"
 #include "sbitx_si5351.h"
 #include "sbitx_alsa.h"
@@ -120,9 +119,6 @@ bool hw_shutdown(radio *radio_h, pthread_t *hw_tids)
     return true;
 }
 
-/* Only this thread can service the bridge while blocked in tr_switch. */
-static _Thread_local bool (*drain_poll)(radio *);
-
 void *hw_thread(void *radio_h_v)
 {
     radio *radio_h = (radio *) radio_h_v;
@@ -137,7 +133,6 @@ void *hw_thread(void *radio_h_v)
         return false;
     }
 
-    drain_poll = update_power_measurements;
     while(!shutdown_)
     {
         wait_next_activation();
@@ -554,7 +549,7 @@ void swr_protection_check(radio *radio_h)
 }
 
 // TODO: all DSP and ALSA calls here or tr_switch? or not? lets keep things separate?
-static void tr_switch_locked(radio *radio_h, bool txrx_state)
+static void tr_switch(radio *radio_h, bool txrx_state)
 {
     if (txrx_state == radio_h->txrx_state)
     {
@@ -573,8 +568,7 @@ static void tr_switch_locked(radio *radio_h, bool txrx_state)
         return;
     }
 
-    if (txrx_state == IN_TX && (radio_h->swr_protection_enabled ||
-        (radio_h->tx_guard_watts && !tx_guard_swr_limit_ok(radio_h->reflected_threshold))))
+    if (radio_h->swr_protection_enabled)
     {
         HLOGW(LOG_C, "tx_on trigger with SWR protection on, not turning tx on");
         return;
@@ -617,17 +611,16 @@ static void tr_switch_locked(radio *radio_h, bool txrx_state)
         // the codec/ALSA tail is waited out below. A fixed 150 ms here
         // (sized for V1's ~30 ms EOO) cut the V2 frame short, so the
         // receiver missed the end of over and went on decoding noise.
-        bool urgent = tr_switch_urgent || radio_h->swr_protection_enabled;
-        bool dv_eoo_sent = !urgent && dsp_radae_tx_emit_eoo_if_dv();
+        bool dv_eoo_sent = dsp_radae_tx_emit_eoo_if_dv();
         unsigned eoo_drain_ms = 0;
         if (dv_eoo_sent)
-            eoo_drain_ms = sbitx_tx_drain(radio_h, 500, dsp_radae_tx_wait_drained, drain_poll, &urgent);
+            eoo_drain_ms = dsp_radae_tx_wait_drained(500);
 
         /* D-STAR: queue the end-of-transmission pattern the same way. */
-        bool dstar_eot_sent = !urgent && dsp_dstar_tx_emit_eot_if_active();
+        bool dstar_eot_sent = dsp_dstar_tx_emit_eot_if_active();
         unsigned eot_drain_ms = 0;
         if (dstar_eot_sent)
-            eot_drain_ms = sbitx_tx_drain(radio_h, 1000, dsp_dstar_tx_wait_drained, drain_poll, &urgent);
+            eot_drain_ms = dsp_dstar_tx_wait_drained(1000);
 
         /* Let the audio already on its way play out before the transmitter
          * is muted. Mercury drops PTT once its own buffer is empty, and the
@@ -651,16 +644,15 @@ static void tr_switch_locked(radio *radio_h, bool txrx_state)
             if (tail_ms > 300)
                 tail_ms = 300;
         }
-        if (urgent)
-            usleep(10000);  /* existing protection shutdown delay */
-        else
-            tail_ms = sbitx_tx_drain(radio_h, tail_ms, NULL, drain_poll, &urgent);
-        if (dv_eoo_sent && !urgent)
+        if (tr_switch_urgent)   /* SWR trip: stop transmitting now */
+            tail_ms = 10;
+        if (dv_eoo_sent)
             HLOGI(LOG_C, "RADAE TX: end of over sent (buffer drained in %u ms, then %u ms codec tail)",
                     eoo_drain_ms, tail_ms);
-        if (dstar_eot_sent && !urgent)
+        if (dstar_eot_sent)
             HLOGI(LOG_C, "DSTAR TX: end of transmission sent (modem drained in %u ms, then %u ms codec tail)",
                     eot_drain_ms, tail_ms);
+        usleep(tail_ms * 1000);
 
         set_speaker_level(radio_h->profiles[radio_h->profile_active_idx].speaker_level);
         set_tx_level(0);
@@ -688,23 +680,13 @@ static void tr_switch_locked(radio *radio_h, bool txrx_state)
         // no further dsp_process_tx block can spuriously re-fire
         // radae_tx_start via the lazy-start path in
         // dsp_prepare_digital_voice_tx.
-        if (dv_eoo_sent || urgent)
+        if (dv_eoo_sent)
             dsp_radae_tx_end_over();
-        if (dstar_eot_sent || urgent)
+        if (dstar_eot_sent)
             dsp_dstar_tx_end_over();
     }
 
     radio_h->send_ws_update = true;
-}
-
-/* Serialize the local button and digital-mode paths with the watchdog.
- * Otherwise key-up can still assert TX_LINE after a simultaneous cut. */
-static void tr_switch(radio *radio_h, bool txrx_state)
-{
-    static pthread_mutex_t transition = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&transition);
-    tr_switch_locked(radio_h, txrx_state);
-    pthread_mutex_unlock(&transition);
 }
 
 /* ── TX power calibration (sbitx_txcal.h), run from io_tick ─────────── */
@@ -716,6 +698,8 @@ static void tr_switch(radio *radio_h, bool txrx_state)
 #define TXCAL_KEY_TICKS      100
 #define TXCAL_MEASURE_TICKS   50
 #define TXCAL_REST_TICKS     100
+/* The power is read every POWER_READ_TICKS ticks while transmitting. */
+#define POWER_READ_TICKS       3
 /* Stop on an SWR above this (x10), as the bench sweeps did: a bad load,
  * whatever the protection's own threshold. */
 #define TXCAL_SWR_MAX         25
