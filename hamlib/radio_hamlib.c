@@ -583,6 +583,7 @@ static bool trxv1_update_measurements(radio *radio_h)
     RIG_UNLOCK();
     if (!ok)
         return false;
+    tx_meter_poll_ok(radio_h);
 
     float f = (float) fwd / TRXV1_ADC_MAX;
     radio_h->fwd_power = (uint32_t) lrintf(f * f * TRXV1_FWD_FULL_SCALE);
@@ -636,8 +637,10 @@ static bool hamlib_update_measurements(radio *radio_h)
         updated = true;
     }
 
-    if (hamlib_read_level_float(rig, RIG_LEVEL_SWR, &swr) &&
-        hamlib_meter_number(swr) && swr > 0.0f)
+    bool power_ok = updated;
+    bool swr_ok = hamlib_read_level_float(rig, RIG_LEVEL_SWR, &swr) &&
+                  hamlib_meter_number(swr);
+    if (swr_ok && swr > 0.0f)
     {
         sample.swr_x10 = hamlib_record_swr(radio_h, swr);
         /* At zero indicated forward power a nominal 1.0 can be the
@@ -651,6 +654,11 @@ static bool hamlib_update_measurements(radio *radio_h)
     if ((sample.flags & TX_METER_WATTS_OK) && (sample.flags & TX_METER_SWR_OK))
         sample.ref_x10 = radio_h->ref_power;
     tx_meter_publish(radio_h, sample);
+    /* A meter the rig does not have is not one that failed. */
+    if ((power_ok || !(rig_has_get_level(rig, RIG_LEVEL_RFPOWER_METER_WATTS) ||
+                       rig_has_get_level(rig, RIG_LEVEL_RFPOWER_METER))) &&
+        (swr_ok || !rig_has_get_level(rig, RIG_LEVEL_SWR)))
+        tx_meter_poll_ok(radio_h);
 
     RIG_UNLOCK();
 

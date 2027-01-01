@@ -217,6 +217,9 @@ void radio_backend_set_reflected_threshold(radio *radio_h, uint32_t ref_threshol
 /* The transmit timeout, seconds (0: none; else at least TX_TIMEOUT_MIN_S,
  * which the caller checks); saved to main:tx_timeout. */
 void radio_backend_set_tx_timeout(radio *radio_h, uint32_t seconds);
+/* The forward power above which the radio reports an alert, in watts (0:
+ * none), saved to main:tx_power_alert. It never stops a transmission. */
+void radio_backend_set_tx_power_alert(radio *radio_h, uint32_t watts);
 /* Unkeys a transmission longer than tx_timeout_s (radio.h); one check at
  * now_ms (monotonic), run every TX_WATCHDOG_TICK_MS by
  * radio_backend_tx_watchdog_thread until shutdown_. */

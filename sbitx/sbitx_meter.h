@@ -52,6 +52,7 @@ static inline bool sbitx_meter_finish(radio *r, tx_meter_sample s,
             s.ref_x10 = (uint32_t)sbitx_watts_x10(ref, compensation);
     }
     tx_meter_publish(r, s);
+    tx_meter_poll_ok(r);
     return true;
 }
 #endif
