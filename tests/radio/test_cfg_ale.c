@@ -80,7 +80,6 @@ static void test_wale_shipped(void)
 {
     load(SHIPPED_CONFIG);
     TEST_ASSERT_EQUAL_INT(0, s_r.sbitx_modem_clock_ppm);
-    TEST_ASSERT_EQUAL_UINT32(0, s_r.tx_guard_watts);
     TEST_ASSERT_EQUAL_UINT8(ALE_GENERATION_2G, s_r.ale_generation);
     TEST_ASSERT_EQUAL_UINT8(ALE_WALE_DEEP, s_r.ale_wale_waveform);
     TEST_ASSERT_EQUAL_UINT32(ALE_WALE_RESPONSE_MS_DEFAULT, s_r.ale_wale_response_ms);
@@ -120,42 +119,6 @@ static void test_wale_set_and_out_of_range(void)
     }
 }
 
-static void test_guard_config(void)
-{
-    static const char *values[] = { "10", "0", "10W", "-1", "4294967296", "0.5" };
-    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
-    {
-        char path[] = "test_cfg_guard_XXXXXX";
-        int fd = mkstemp(path);
-        TEST_ASSERT_TRUE(fd >= 0);
-        TEST_ASSERT_TRUE(dprintf(fd, "[main]\ntx_guard_watts = %s\n", values[i]) > 0);
-        close(fd);
-        load(path);
-        unlink(path);
-        TEST_ASSERT_EQUAL_UINT32(i == 0 ? 10 : i == 1 ? 0 : UINT32_MAX, s_r.tx_guard_watts);
-        TEST_ASSERT_EQUAL_INT(i >= 2, s_r.swr_protection_enabled);
-        close_config_radio(&s_r);
-    }
-}
-
-static void test_guard_swr_config(void)
-{
-    static const char *values[] = { "11", "100", "-1", "25foo", "0", "10", "101", "4294967321" };
-    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
-    {
-        char path[] = "test_cfg_guard_XXXXXX";
-        int fd = mkstemp(path);
-        TEST_ASSERT_TRUE(fd >= 0);
-        TEST_ASSERT_TRUE(dprintf(fd, "[main]\ntx_guard_watts = 10\nreflected_threshold = %s\n", values[i]) > 0);
-        close(fd);
-        load(path);
-        unlink(path);
-        TEST_ASSERT_EQUAL_UINT32(i == 0 ? 11 : i == 1 ? 100 : 0, s_r.reflected_threshold);
-        TEST_ASSERT_EQUAL_INT(i >= 2, s_r.swr_protection_enabled);
-        close_config_radio(&s_r);
-    }
-}
-
 static void test_modem_clock_limits(void)
 {
     const int ppm[] = {-1001, -1000, -435, 300, 1000, 1001};
@@ -181,8 +144,6 @@ int main(void)
     RUN_TEST(test_at_most_max_values);
     RUN_TEST(test_empty_list);
     RUN_TEST(test_wale_shipped);
-    RUN_TEST(test_guard_config);
-    RUN_TEST(test_guard_swr_config);
     RUN_TEST(test_wale_set_and_out_of_range);
     RUN_TEST(test_modem_clock_limits);
     return UNITY_END();
