@@ -757,6 +757,15 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     }
     radio_h->tx_timeout_s = (uint32_t) i;
 
+    /* Forward power that raises an alert, watts (0: none); radio.h */
+    i = iniparser_getint(ini, "main:tx_power_alert", TX_ALERT_POWER_DEFAULT_W);
+    if (i < 0 || i > TX_ALERT_POWER_MAX_W)
+    {
+        HLOGW(LOG_C, "main:tx_power_alert = %d is not from 0 to %d W; no power alert", i, TX_ALERT_POWER_MAX_W);
+        i = 0;
+    }
+    radio_h->tx_power_alert_w = (uint32_t) i;
+
     /* BFO (stored for API compat; not used with Hamlib) */
     i = iniparser_getint(ini, "main:bfo", 0);
     radio_h->bfo_frequency = (uint32_t) i;

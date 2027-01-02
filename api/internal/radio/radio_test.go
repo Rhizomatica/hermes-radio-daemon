@@ -344,6 +344,9 @@ func TestRadioSettingsRefused(t *testing.T) {
 		`{"tx_timeout_s":9}`:                 "tx_timeout_s",
 		`{"tx_timeout_s":-1}`:                "tx_timeout_s",
 		`{"tx_timeout_s":null}`:              "tx_timeout_s",
+		`{"tx_power_alert_w":-1}`:            "tx_power_alert_w",
+		`{"tx_power_alert_w":10001}`:         "tx_power_alert_w",
+		`{"tx_power_alert_w":null}`:          "tx_power_alert_w",
 		`{"default_profile":null}`:           "default_profile",
 		`{"swr_limit":null}`:                 "swr_limit",
 		`{"step_hz":250,"ref_threshold":25}`: "ref_threshold",
@@ -380,6 +383,26 @@ func TestRadioSettingsTxTimeout(t *testing.T) {
 	e.Radio.SetTxTimedOut(true)
 	if j := e.Do("GET", "/radio", "").JSON(t); j["tx_timeout"] != true {
 		t.Errorf("tx_timeout after a cut = %v", j["tx_timeout"])
+	}
+}
+
+// The power alert's limit reaches the radio, and the state reports each alert.
+func TestRadioTxAlerts(t *testing.T) {
+	e := testapi.New(t)
+	if j := e.Do("GET", "/radio/settings", "").JSON(t); j["tx_power_alert_w"] != 0.0 {
+		t.Errorf("tx_power_alert_w = %v by default, want 0", j["tx_power_alert_w"])
+	}
+	for _, want := range []uint32{10, rad.TxPowerAlertMaxW, 0} {
+		r := e.Do("PATCH", "/radio/settings", fmt.Sprintf(`{"tx_power_alert_w":%d}`, want))
+		if r.Status != 200 || r.JSON(t)["tx_power_alert_w"] != float64(want) || e.Radio.Settings().TxPowerAlertW != want {
+			t.Errorf("PATCH tx_power_alert_w %d = %d %s", want, r.Status, r.Body)
+		}
+	}
+	for _, c := range []struct{ power, meter bool }{{false, false}, {true, false}, {false, true}} {
+		e.Radio.SetTxAlerts(c.power, c.meter)
+		if j := e.Do("GET", "/radio", "").JSON(t); j["power_alert"] != c.power || j["meter_alert"] != c.meter {
+			t.Errorf("alerts %+v reported as %v, %v", c, j["power_alert"], j["meter_alert"])
+		}
 	}
 }
 

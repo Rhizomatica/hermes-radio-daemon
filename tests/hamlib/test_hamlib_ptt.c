@@ -265,6 +265,38 @@ static void test_meter_requires_same_poll_watts_and_swr(void)
     meter_swr = 0;
 }
 
+/* The meter alert's clock moves only when every meter the rig has was read. */
+static void test_meter_poll_ok_needs_power_and_swr(void)
+{
+    radio r;
+    init_local(&r);
+    hl_serial_lock_init();
+    r.rig = meter_rig = rig_init(RIG_MODEL_DUMMY);
+    TEST_REQUIRE(meter_rig);
+    media_set_hamlib_ptt(&r, IN_TX);
+    static const struct { float watts, relative, swr; bool ok; } c[] = {
+        { 5, -1, 1.2f, true },
+        { -1, 0.5f, 1.2f, true },       /* a rig that gives no watts */
+        { 5, -1, 0, false },            /* SWR failed */
+        { -1, -1, 1.2f, false },        /* power failed */
+        { -1, -1, 0, false },
+    };
+    for (size_t k = 0; k < sizeof c / sizeof c[0]; k++)
+    {
+        meter_watts = c[k].watts;
+        meter_relative = c[k].relative;
+        meter_swr = c[k].swr;
+        r.tx_meter_good_ms = 0;
+        hamlib_update_measurements(&r);
+        TEST_ASSERT_EQUAL(c[k].ok, r.tx_meter_good_ms != 0);
+        TEST_ASSERT_EQUAL(IN_TX, r.txrx_state);
+    }
+    rig_cleanup(meter_rig);
+    meter_rig = NULL;
+    meter_watts = meter_relative = -1;
+    meter_swr = 0;
+}
+
 static void test_init_unkeys_a_keyed_rig(void)
 {
     radio local;
@@ -587,6 +619,7 @@ int main(void)
     RUN_TEST(test_client_open_keeps_the_vfo);
     RUN_TEST(test_swr_fallback_uses_measured_ratio);
     RUN_TEST(test_meter_requires_same_poll_watts_and_swr);
+    RUN_TEST(test_meter_poll_ok_needs_power_and_swr);
     int failed = UNITY_END();
 
     rig_server_stop();

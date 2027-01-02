@@ -1491,6 +1491,14 @@ broadcasts can continue without an owner until any client unkeys them
 trips. A mode or profile change out of AM and DRM also ends it. The log
 says `PTT stays ON (AM)` or `(DRM)`.
 
+**Transmit alerts.** Two alerts tell about a transmission without ever
+stopping it: `power_alert`, when the forward power reads above
+`tx_power_alert` watts (core.ini, or `tx_power_alert_w` in
+`/api/v2/radio/settings`; 0, the default, is no alert), and `meter_alert`,
+when the power or SWR readings fail for two seconds. radiod logs a warning
+and the API's radio state carries them until the next key-up. Only the SWR
+protection unkeys the radio, and it needs those readings to do it.
+
 Rig controls (levels, funcs, parms, split, RIT/XIT, filter width, antenna,
 tuner, …) have their own commands — see [Radio Controls](#radio-controls).
 

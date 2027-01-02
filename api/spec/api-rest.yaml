@@ -4103,6 +4103,18 @@ components:
           description: |
             The last transmission was cut by the transmit timeout (`RadioSettings.tx_timeout_s`);
             false again at the next key-up.
+        power_alert:
+          type: boolean
+          description: |
+            This transmission, or the last one, read more forward power than
+            `RadioSettings.tx_power_alert_w`. It only tells: the transmission goes on. False
+            again at the next key-up.
+        meter_alert:
+          type: boolean
+          description: |
+            While transmitting, the power or SWR readings failed for two seconds, in this
+            transmission or the last one. It only tells: the transmission goes on, and the SWR
+            protection cannot act without readings. False again at the next key-up.
         digital_voice: {type: boolean}
         noise_reduction: {type: boolean, description: The active profile's noise_reduction.}
         backend: {type: string, enum: [sbitx, hamlib, none]}
@@ -4168,7 +4180,7 @@ components:
       type: object
       description: |
         Settings radiod keeps once for the station, not per profile.
-      required: [default_profile, default_profile_fallback_s, step_hz, swr_limit, bfo_hz, tx_timeout_s]
+      required: [default_profile, default_profile_fallback_s, step_hz, swr_limit, bfo_hz, tx_timeout_s, tx_power_alert_w]
       properties:
         default_profile: {type: integer, minimum: 0}
         default_profile_fallback_s:
@@ -4200,6 +4212,15 @@ components:
             whoever keyed it (a client, CAT, a modem, ALE, the rig's front panel), and
             `RadioState.tx_timeout` says so. AM and DRM broadcasts are exempt: they stay keyed
             until unkeyed. `main:tx_timeout` in core.ini; 300 by default.
+        tx_power_alert_w:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: |
+            Forward power, in watts as the radio's own meter reads them, above which
+            `RadioState.power_alert` is set; 0: none. It never stops a transmission. Radios
+            whose meter does not read watts never raise it. `main:tx_power_alert` in core.ini;
+            0 by default.
     RadioSettingsPatch:
       type: object
       properties:
@@ -4209,6 +4230,7 @@ components:
         swr_limit: {type: number, minimum: 1.0, multipleOf: 0.1}
         bfo_hz: {type: integer, minimum: 0, description: "sBitx only; refused (422) on Hamlib radios."}
         tx_timeout_s: {type: integer, minimum: 0, description: "0 (none) or at least 10 seconds."}
+        tx_power_alert_w: {type: integer, minimum: 0, maximum: 10000, description: "Watts; 0: no alert."}
 
     ModemStatus:
       type: object

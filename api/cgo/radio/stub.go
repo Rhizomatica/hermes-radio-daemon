@@ -468,6 +468,23 @@ func (s *Stub) SetTxTimeout(v uint32) error {
 	})
 }
 
+func (s *Stub) SetTxPowerAlert(v uint32) error {
+	return s.setting(func(st *Settings) error {
+		if v > TxPowerAlertMaxW {
+			return ErrInvalid
+		}
+		st.TxPowerAlertW = v
+		return nil
+	})
+}
+
+// SetTxAlerts sets the transmit alerts State reports, for tests.
+func (s *Stub) SetTxAlerts(power, meter bool) {
+	s.mu.Lock()
+	s.state.PowerAlert, s.state.MeterAlert = power, meter
+	s.mu.Unlock()
+}
+
 // SetTxTimedOut sets the flag State reports when the transmit timeout cut
 // the last transmission, for tests.
 func (s *Stub) SetTxTimedOut(on bool) { s.mu.Lock(); s.state.TxTimedOut = on; s.mu.Unlock() }
