@@ -796,6 +796,11 @@ static void dstar_cal_apply(void)
     HLOGI(LOG_C, "DSTAR: clock calibrated %+.0f -> %+ld ppm (%d readings, spread %.0f)",
             dstar_clock_track, ppm, dstar_cal.n, spread);
     dstar_clock_track = (double) ppm;
+    /* The baud line also reflects the remote transmitter's clock. In
+     * shared mode keep this refinement local to the running D-STAR DSP.
+     * Leave the measured board trim and both legacy keys untouched. */
+    if (radio_h_dsp->sbitx_clock_shared)
+        return;
     radio_h_dsp->dstar_clock_ppm = (int32_t) ppm;
     char val[16];
     snprintf(val, sizeof(val), "%ld", ppm);

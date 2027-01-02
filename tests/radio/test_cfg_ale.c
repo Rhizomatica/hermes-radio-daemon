@@ -79,6 +79,7 @@ static void load(const char *path)
 static void test_wale_shipped(void)
 {
     load(SHIPPED_CONFIG);
+    TEST_ASSERT_FALSE(s_r.sbitx_clock_shared);
     TEST_ASSERT_EQUAL_INT(0, s_r.sbitx_modem_clock_ppm);
     TEST_ASSERT_EQUAL_UINT8(ALE_GENERATION_2G, s_r.ale_generation);
     TEST_ASSERT_EQUAL_UINT8(ALE_WALE_DEEP, s_r.ale_wale_waveform);
@@ -164,6 +165,45 @@ static void test_tx_power_alert(void)
     }
 }
 
+static void test_shared_codec_clock(void)
+{
+    static const struct {
+        const char *backend, *value;
+        bool shared;
+        int ppm;
+    } cases[] = {
+        { "hfsignals", NULL, false, 0 },
+        { "hfsignals", "+300", true, 300 },
+        { "hfsignals", "0", true, 0 },
+        { "sbitx", "-435", true, -435 },
+        { "hfsignals", "-1000", true, -1000 },
+        { "hfsignals", "1000", true, 1000 },
+        { "hfsignals", "1001", false, 0 },
+        { "hfsignals", "300ppm", false, 0 },
+        { "hfsignals", "4294967296", false, 0 },
+        { "hamlib", "300", false, 0 },
+    };
+    for (size_t j = 0; j < sizeof(cases) / sizeof(cases[0]); ++j)
+    {
+        char path[] = "test_cfg_shared_clock_XXXXXX";
+        int fd = mkstemp(path);
+        TEST_ASSERT_TRUE(fd >= 0);
+        TEST_ASSERT_TRUE(dprintf(fd, "[main]\nradio_backend = %s\n"
+                                 "sbitx_modem_clock_ppm = 45\ndstar_clock_ppm = 290\n"
+                                 "dstar_clock_auto = 1\n", cases[j].backend) > 0);
+        if (cases[j].value)
+            TEST_ASSERT_TRUE(dprintf(fd, "sbitx_clock_ppm = %s\n", cases[j].value) > 0);
+        close(fd);
+        load(path);
+        unlink(path);
+        TEST_ASSERT_EQUAL_INT(cases[j].shared, s_r.sbitx_clock_shared);
+        TEST_ASSERT_EQUAL_INT(cases[j].shared ? cases[j].ppm : 45, s_r.sbitx_modem_clock_ppm);
+        TEST_ASSERT_EQUAL_INT(cases[j].shared ? cases[j].ppm : 290, s_r.dstar_clock_ppm);
+        TEST_ASSERT_TRUE(s_r.dstar_clock_auto);
+        close_config_radio(&s_r);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -175,5 +215,6 @@ int main(void)
     RUN_TEST(test_wale_set_and_out_of_range);
     RUN_TEST(test_modem_clock_limits);
     RUN_TEST(test_tx_power_alert);
+    RUN_TEST(test_shared_codec_clock);
     return UNITY_END();
 }
