@@ -236,6 +236,20 @@
 /* How often radio_backend_tx_watchdog runs: the timeout is this late at most. */
 #define TX_WATCHDOG_TICK_MS      250
 
+/* Transmit alerts.  They only tell: nothing here unkeys the radio (the SWR
+ * protection does that on its own).
+ * TX_ALERT_POWER: the forward power read above main:tx_power_alert watts
+ * (0: no alert) in TX_ALERT_POWER_POLLS polls of one transmission; one alone
+ * may be a glitch of the meter.
+ * TX_ALERT_METER: no good power and SWR reading for TX_ALERT_METER_MS while
+ * transmitting, which is several polls on every backend. */
+#define TX_ALERT_POWER           1u
+#define TX_ALERT_METER           2u
+#define TX_ALERT_POWER_DEFAULT_W 0
+#define TX_ALERT_POWER_MAX_W     10000
+#define TX_ALERT_POWER_POLLS     2
+#define TX_ALERT_METER_MS        2000
+
 /* Encoder rotation speed (sbitx hardware only) */
 #define ENC_FAST 1
 #define ENC_SLOW 5
@@ -564,6 +578,12 @@ typedef struct {
      * a longer one and sets tx_timed_out, which the next key-up clears. */
     _Atomic uint32_t tx_timeout_s;
     _Atomic bool     tx_timed_out;
+    /* The transmit alerts of this transmission or the last one; the next
+     * key-up clears them (tx_meter_state). */
+    _Atomic uint32_t tx_power_alert_w;        /* main:tx_power_alert, 0: none */
+    _Atomic uint32_t tx_alerts;               /* TX_ALERT_* */
+    _Atomic uint32_t tx_high_polls;           /* polls above the limit so far */
+    _Atomic int64_t  tx_meter_good_ms;        /* last good poll, CLOCK_MONOTONIC */
     _Atomic bool     swr_protection_enabled;
     _Atomic bool     tone_generation;
 
@@ -857,6 +877,7 @@ typedef struct {
      * the baud line in the discriminator stream (it should sit at exactly
      * 4800 Hz) and negating the offset. */
     _Atomic int32_t dstar_clock_ppm;
+    _Atomic int32_t sbitx_modem_clock_ppm; /* positive for a fast codec */
     /* main:dstar_clock_auto: measure dstar_clock_ppm from the overs heard
      * (dsp/sbitx_dsp.c) and save it; 0 keeps the configured value */
     _Atomic uint16_t dstar_clock_auto;
@@ -1000,6 +1021,18 @@ void tx_meter_unconfirmed(radio *r);
 tx_meter_sample tx_meter_read(radio *r);
 tx_meter_sample tx_meter_begin(radio *r);
 void tx_meter_publish(radio *r, tx_meter_sample s);
+/* A poll read all the power and SWR values this radio can give. */
+void tx_meter_poll_ok(radio *r);
+
+/* Raise a transmit alert; true when it was not up yet, so that the caller
+ * logs it once per transmission. */
+static inline bool tx_alert_raise(radio *r, uint32_t alert)
+{
+    if (atomic_fetch_or(&r->tx_alerts, alert) & alert)
+        return false;
+    r->send_ws_update = true;
+    return true;
+}
 void tx_meter_reply(radio *r, uint8_t page, uint8_t *reply);
 
 /* digi_tx_queue helpers (defined in cfg_utils.c or radio_websocket.c). */

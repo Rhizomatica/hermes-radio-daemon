@@ -38,6 +38,9 @@ func (binding) State() State {
 		ActiveProfile: int(s.active_profile), TX: bool(s.tx), FrequencyHz: uint32(s.frequency_hz),
 		Mode: cstr(s.mode[:]), Power: int(s.power),
 		Meter: TXMeter{
+			BridgeValid: bool(s.bridge_valid), Compensation: uint32(s.compensation),
+			FwdRaw: uint16(s.fwd_raw), RefRaw: uint16(s.ref_raw),
+			FwdMW: uint64(s.fwd_mw), RefMW: uint64(s.ref_mw),
 			TXValid: bool(s.tx_valid), Epoch: uint64(s.tx_epoch), Seq: uint32(s.meter_seq),
 			AgeMs: uint64(s.meter_age_ms), Timed: bool(s.meter_timed), Fresh: bool(s.meter_fresh),
 			FwdValid: bool(s.fwd_valid), SWRValid: bool(s.swr_valid),
@@ -45,6 +48,7 @@ func (binding) State() State {
 		},
 		SMeterValid: bool(s.s_meter_valid), SMeterDB: float64(s.s_meter_db),
 		Protection: bool(s.protection), TxTimedOut: bool(s.tx_timed_out), DigitalVoice: bool(s.digital_voice),
+		PowerAlert: bool(s.power_alert), MeterAlert: bool(s.meter_alert),
 		NoiseReduction: bool(s.noise_reduction), Backend: cstr(s.backend[:]),
 		ClockOffsetValid: bool(s.clock_offset_valid), ClockOffsetMs: int(s.clock_offset_ms),
 		TXReportValid: bool(s.tx_report_valid), TXPeak: float64(s.tx_peak), TXClipped: int(s.tx_clipped),
@@ -385,6 +389,7 @@ func (binding) Settings() Settings {
 		DefaultProfile: int(s.default_profile), DefaultProfileFallback: int(s.default_profile_fallback_s),
 		StepHz: uint32(s.step_hz), SWRLimitX10: uint32(s.swr_limit_x10),
 		HasBfo: bool(s.has_bfo), BfoHz: uint32(s.bfo_hz), TxTimeoutS: uint32(s.tx_timeout_s),
+		TxPowerAlertW: uint32(s.tx_power_alert_w),
 	}
 }
 
@@ -393,6 +398,13 @@ var _ = [1]struct{}{}[TxTimeoutMinS-C.RADIOD_API_TX_TIMEOUT_MIN_S]
 
 func (binding) SetTxTimeout(s uint32) error {
 	return codeErr(int(C.radiod_api_set_tx_timeout(C.uint32_t(s))))
+}
+
+// TxPowerAlertMaxW must be the C API's maximum, checked the same way.
+var _ = [1]struct{}{}[TxPowerAlertMaxW-C.RADIOD_API_TX_POWER_ALERT_MAX_W]
+
+func (binding) SetTxPowerAlert(w uint32) error {
+	return codeErr(int(C.radiod_api_set_tx_power_alert(C.uint32_t(w))))
 }
 
 func (binding) SetDefaultProfile(n int) error {

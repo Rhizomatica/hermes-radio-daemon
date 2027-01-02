@@ -579,9 +579,25 @@ void radio_backend_set_txrx_state(radio *radio_h, bool txrx_state)
 static int64_t tx_watch_since_ms = 0;   /* this transmission's start; 0 in receive */
 static uint32_t tx_watch_keyups = 0;
 
+/* Power and SWR readings that stopped while transmitting raise an alert,
+ * whatever stopped them (the meter, the CAT link, the poller). The
+ * transmission goes on. */
+static void tx_meter_watch(radio *radio_h, int64_t now)
+{
+    if (radio_h->txrx_state != IN_TX || tx_watch_since_ms == 0)
+        return;
+    int64_t good = radio_h->tx_meter_good_ms;
+    if (good < tx_watch_since_ms)
+        good = tx_watch_since_ms;
+    if (now - good >= TX_ALERT_METER_MS && tx_alert_raise(radio_h, TX_ALERT_METER))
+        HLOGW(LOG_C, "TX meter alert: no good power and SWR reading for %d ms; "
+              "the transmission goes on", TX_ALERT_METER_MS);
+}
+
 void radio_backend_tx_watchdog(radio *radio_h, int64_t now)
 {
     pthread_mutex_lock(&ptt_lock);
+    tx_meter_watch(radio_h, now);
     if (radio_h->txrx_state != IN_TX)
     {
         tx_watch_since_ms = 0;
@@ -639,6 +655,20 @@ void radio_backend_set_tx_timeout(radio *radio_h, uint32_t seconds)
         HLOGE(LOG_C, "tx_timeout: cannot save it to the configuration");
     radio_h->cfg_radio_dirty = true;
     HLOGI(LOG_C, "transmit timeout: %u s%s", seconds, seconds ? "" : " (none)");
+}
+
+void radio_backend_set_tx_power_alert(radio *radio_h, uint32_t watts)
+{
+    if (watts == radio_h->tx_power_alert_w)
+        return;
+    radio_h->tx_power_alert_w = watts;
+
+    char val[16];
+    snprintf(val, sizeof(val), "%u", watts);
+    if (cfg_set(radio_h, radio_h->cfg_radio, "main:tx_power_alert", val) != 0)
+        HLOGE(LOG_C, "tx_power_alert: cannot save it to the configuration");
+    radio_h->cfg_radio_dirty = true;
+    HLOGI(LOG_C, "TX power alert: %u W%s", watts, watts ? "" : " (none)");
 }
 
 void radio_backend_set_bfo(radio *radio_h, uint32_t frequency)

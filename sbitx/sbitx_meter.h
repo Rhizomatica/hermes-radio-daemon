@@ -16,7 +16,7 @@ static inline uint64_t sbitx_watts_x10(uint16_t detector, uint32_t compensation)
 static inline bool sbitx_meter_finish(radio *r, tx_meter_sample s,
                                      const uint8_t *response, int count)
 {
-    if (count != 4)
+    if (count != 4 || !response)
     {
         tx_meter_publish(r, s);
         return false;
@@ -29,6 +29,10 @@ static inline bool sbitx_meter_finish(radio *r, tx_meter_sample s,
     r->ref_power = ref;
 
     uint32_t compensation = r->bridge_compensation;
+    s.fwd_raw = fwd;
+    s.ref_raw = ref;
+    s.compensation = compensation;
+    s.flags |= TX_METER_BRIDGE_OK;
     if (compensation)
     {
         uint64_t watts = sbitx_watts_x10(fwd, compensation);
@@ -48,6 +52,7 @@ static inline bool sbitx_meter_finish(radio *r, tx_meter_sample s,
             s.ref_x10 = (uint32_t)sbitx_watts_x10(ref, compensation);
     }
     tx_meter_publish(r, s);
+    tx_meter_poll_ok(r);
     return true;
 }
 #endif

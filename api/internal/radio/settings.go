@@ -19,7 +19,8 @@ type Settings struct {
 	StepHz                  uint32  `json:"step_hz"`
 	SWRLimit                float64 `json:"swr_limit"`
 	BfoHz                   *uint32 `json:"bfo_hz"`
-	TxTimeoutS              uint32  `json:"tx_timeout_s"` // 0: none
+	TxTimeoutS              uint32  `json:"tx_timeout_s"`     // 0: none
+	TxPowerAlertW           uint32  `json:"tx_power_alert_w"` // 0: none
 }
 
 func settingsOf(s rad.Settings) Settings {
@@ -33,6 +34,7 @@ func settingsOf(s rad.Settings) Settings {
 		out.BfoHz = &b
 	}
 	out.TxTimeoutS = s.TxTimeoutS
+	out.TxPowerAlertW = s.TxPowerAlertW
 	return out
 }
 
@@ -103,6 +105,10 @@ func (h handlers) updateSettings(w http.ResponseWriter, r *http.Request) {
 				f.Add(key, fmt.Sprintf("0 (none) or from %d", rad.TxTimeoutMinS))
 			} else {
 				steps = append(steps, func() error { return h.r.SetTxTimeout(uint32(v)) })
+			}
+		case "tx_power_alert_w":
+			if v, ok := intIn(key, 0, rad.TxPowerAlertMaxW); ok {
+				steps = append(steps, func() error { return h.r.SetTxPowerAlert(uint32(v)) })
 			}
 		default:
 			f.Add(key, "unknown field")

@@ -1306,6 +1306,15 @@ RX, a pending first poll, a partial result or a failed poll.
 | `fwd_w`, `swr` | Forward watts and SWR as a ratio, in tenths resolution. Each requires its own validity flag. A normalized power meter cannot supply watts. |
 | `valid` | Both readings are valid and fresh from the same poll in a known TX period. |
 
+The optional sBitx `bridge` object is present only for a complete, fresh
+detector read during confirmed TX. A low-level poll can include
+`"bridge":{"fwd_raw":25,"ref_raw":5,"compensation":100,"fwd_mw":25,"ref_mw":1}`
+while `fwd_w` still shows 0.0, `swr` is null and `valid` is false.
+Both raw values are unsigned detector counts. Each milliwatt estimate
+rounds `400 × raw² / compensation²` once. Nonpositive compensation gives
+null estimates. Resolution alone says nothing about detector accuracy
+near zero. Never use these diagnostics to bypass a missing SWR reading.
+
 For a series of observations, check the epoch and require a new sequence
 for each sample. Reset tracking across daemon restarts. Allow for elapsed
 time after reading the JSON. A short sBitx detector read invalidates both
@@ -1481,6 +1490,14 @@ broadcasts can continue without an owner until any client unkeys them
 (`ptt_off`, hermes.v1 `radio.ptt` off, rigctl `T 0`) or SWR protection
 trips. A mode or profile change out of AM and DRM also ends it. The log
 says `PTT stays ON (AM)` or `(DRM)`.
+
+**Transmit alerts.** Two alerts tell about a transmission without ever
+stopping it: `power_alert`, when the forward power reads above
+`tx_power_alert` watts (core.ini, or `tx_power_alert_w` in
+`/api/v2/radio/settings`; 0, the default, is no alert), and `meter_alert`,
+when the power or SWR readings fail for two seconds. radiod logs a warning
+and the API's radio state carries them until the next key-up. Only the SWR
+protection unkeys the radio, and it needs those readings to do it.
 
 Rig controls (levels, funcs, parms, split, RIT/XIT, filter width, antenna,
 tuner, …) have their own commands — see [Radio Controls](#radio-controls).
@@ -1697,7 +1714,7 @@ second, whatever changed them (a command, CAT, rigctl, the front panel).
 |-------|------|------|
 | `radio.state` | the same as `GET /api/v2/radio` | readonly |
 | `modem.status` | the same as `GET /api/v2/modem`; offered only while mercury runs | readonly |
-| `radio.rig` | `{levels, funcs, parms}`: the controls this client watches (`rig.watch`), read at its interval (250 ms at least) | readonly |
+| `radio.rig` | `{levels, funcs, parms}`: watched controls read every 250 ms or longer. Drop cached values for names listed in `unavailable` until a new reading arrives. Other controls keep updating | readonly |
 | `modem.config` | the same as `GET /api/v2/modem/config` | operator |
 | `modem.chat` | one event per chat line, either plane, sent or received (`{plane, dir, peer, text, at}`); the snapshot is the last 100 lines, one event each, all `snapshot: true` | readonly |
 | `broadcasts` | `{running, connected, mode, queue}`: the broadcast plane and its queue as `GET /api/v2/broadcasts`; an event when a file joins or leaves the queue, goes on the air or sends frames; offered while the plane runs | readonly |

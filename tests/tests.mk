@@ -43,7 +43,7 @@ $(shell echo "$(SANITIZE)-" > $(TEST_STAMP))
 endif
 
 TEST_BINS = tests/radio/test_backend_selection tests/radio/test_compat_surface \
-            tests/radio/test_controls tests/radio/test_dv_codec tests/radio/test_ptt_owner \
+            tests/radio/test_controls tests/radio/test_dv_codec tests/radio/test_ptt_owner tests/radio/test_tx_alert \
             tests/radio/test_profile_rules tests/radio/test_capture_channel tests/radio/test_tx_reserve tests/radio/test_media_play tests/radio/test_dv_playback tests/radio/test_cfg_ale \
             tests/hamlib/test_hamlib_ptt tests/hamlib/test_trx_v1 tests/hamlib/test_hamlib_conf \
             tests/control_interfaces/test_rig_server \
@@ -55,7 +55,7 @@ TEST_BINS = tests/radio/test_backend_selection tests/radio/test_compat_surface \
             tests/dsp/test_upsample2 tests/dsp/test_stream_resampler tests/dsp/test_ssb_response tests/dsp/test_mic_filter tests/dsp/test_fm_audio tests/dsp/test_band_clock tests/dsp/test_cessb tests/dsp/test_capture_levels \
             tests/dsp/test_digi_modes tests/dsp/test_digi_log tests/dsp/test_dstar_voice \
             tests/dsp/test_rade_voice tests/dsp/test_dstar_clock_cal tests/dsp/test_pskreporter tests/dsp/test_js8_frame tests/dsp/test_js8_rx tests/dsp/test_js8_msg tests/dsp/test_js8_decode tests/dsp/test_js8_recordings tests/dsp/test_js8_worker tests/dsp/test_js8_tx tests/dsp/test_radae_vocoder tests/dsp/test_rade_offset tests/dsp/test_radae_tail tests/dsp/test_drm \
-            tests/sbitx/test_sbitx_buffer tests/sbitx/test_txcal tests/sbitx/test_sbitx_codec \
+            tests/sbitx/test_bfo tests/sbitx/test_sbitx_buffer tests/sbitx/test_txcal tests/sbitx/test_sbitx_codec \
             tests/common/test_radiod_log tests/common/test_async_file \
             tests/gps/test_gps_track tests/utils/test_hf_channel tests/modem/test_ale_handoff tests/modem/test_ale_sounding tests/modem/test_wale_tables tests/modem/test_wale_tx tests/modem/test_wale_rx tests/modem/test_wale_link tests/modem/test_wale_audio
 # The broadcast plane uses Mercury's codec (libmercury_host.a), so its tests
@@ -157,6 +157,12 @@ tests/radio/test_ptt_owner: tests/radio/test_ptt_owner.c common/cfg_utils.c comm
 	      control_interfaces/rig_server.c radio/radio_controls.c control_interfaces/cat_server.c \
 	      $(UNITY_SRC) $(HERMES_LOG_SRC) -Wl,--gc-sections -o $@ -liniparser -lpthread -lm
 
+tests/radio/test_tx_alert: tests/radio/test_tx_alert.c common/cfg_utils.c common/cfg_utils.h \
+                           radio/radio_backend.c radio/radio_backend.h radio/radio.h radio/tx_meter.c \
+                           include/tx_meter.h sbitx/sbitx_meter.h
+	$(CC) $(TEST_CFLAGS) $< radio/tx_meter.c control_interfaces/rig_server.c radio/radio_controls.c \
+	      control_interfaces/cat_server.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -liniparser -lpthread -lm
+
 tests/radio/test_profile_rules: tests/radio/test_profile_rules.c radio/radio.h
 	$(CC) $(TEST_CFLAGS) $< $(UNITY_SRC) -o $@
 
@@ -237,7 +243,7 @@ tests/modem/test_beacon: tests/modem/test_beacon.c modem/beacon.c modem/beacon.h
 	$(CC) $(TEST_CFLAGS) $< modem/beacon.c $(UNITY_SRC) -o $@
 
 tests/modem/test_rtp_audio: tests/modem/test_rtp_audio.c modem/rtp_audio.c modem/rtp_audio.h \
-                            modem/modem_audio.c modem/modem_audio.h radio/radio.h
+                            modem/modem_audio.c modem/modem_audio.h modem/modem_clock.h radio/radio.h
 	$(CC) $(TEST_CFLAGS) $< modem/rtp_audio.c modem/modem_audio.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
 
 # C++ (the engine and PC-ALE) under the same sanitizer as the test.
@@ -255,7 +261,7 @@ tests/modem/test_ale_engine: tests/modem/test_ale_engine.c $(ALE_SRCS) modem/ale
 	    $@.o $@.unity.o $(ALE_SRCS) -o $@ -lm
 	rm -f $@.o $@.unity.o
 
-tests/modem/test_modem_audio: tests/modem/test_modem_audio.c modem/modem_audio.c modem/modem_audio.h radio/radio.h
+tests/modem/test_modem_audio: tests/modem/test_modem_audio.c modem/modem_audio.c modem/modem_audio.h modem/modem_clock.h radio/radio.h
 	$(CC) $(TEST_CFLAGS) $< modem/modem_audio.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread -lm
 
 # ── audioio/ ────────────────────────────────────────────────────
@@ -435,3 +441,6 @@ tests/sbitx/test_sbitx_buffer: tests/sbitx/test_sbitx_buffer.c sbitx/sbitx_buffe
 
 tests/sbitx/test_sbitx_codec: tests/sbitx/test_sbitx_codec.c sbitx/sbitx_codec.c sbitx/sbitx_codec.h sbitx/sbitx_alsa.h
 	$(CC) $(TEST_CFLAGS) -Ivendor/hermes_log -Icommon -Iradio -Isbitx $< sbitx/sbitx_codec.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread
+
+tests/sbitx/test_bfo: tests/sbitx/test_bfo.c sbitx/sbitx_tuning.c sbitx/sbitx_core.h sbitx/sbitx_si5351.h radio/radio.h
+	$(CC) $(TEST_CFLAGS) -Isbitx $< sbitx/sbitx_tuning.c $(UNITY_SRC) $(HERMES_LOG_SRC) -o $@ -lpthread

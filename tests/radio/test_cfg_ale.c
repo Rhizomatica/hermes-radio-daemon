@@ -79,6 +79,7 @@ static void load(const char *path)
 static void test_wale_shipped(void)
 {
     load(SHIPPED_CONFIG);
+    TEST_ASSERT_EQUAL_INT(0, s_r.sbitx_modem_clock_ppm);
     TEST_ASSERT_EQUAL_UINT8(ALE_GENERATION_2G, s_r.ale_generation);
     TEST_ASSERT_EQUAL_UINT8(ALE_WALE_DEEP, s_r.ale_wale_waveform);
     TEST_ASSERT_EQUAL_UINT32(ALE_WALE_RESPONSE_MS_DEFAULT, s_r.ale_wale_response_ms);
@@ -118,6 +119,51 @@ static void test_wale_set_and_out_of_range(void)
     }
 }
 
+static void test_modem_clock_limits(void)
+{
+    const int ppm[] = {-1001, -1000, -435, 300, 1000, 1001};
+    for (size_t j = 0; j < sizeof(ppm) / sizeof(ppm[0]); ++j)
+    {
+        char path[] = "test_cfg_clock_XXXXXX";
+        int fd = mkstemp(path);
+        TEST_ASSERT_TRUE(fd >= 0);
+        dprintf(fd, "[main]\nsbitx_modem_clock_ppm = %d\n", ppm[j]);
+        close(fd);
+        load(path);
+        unlink(path);
+        TEST_ASSERT_EQUAL_INT(abs(ppm[j]) > 1000 ? 0 : ppm[j], s_r.sbitx_modem_clock_ppm);
+        close_config_radio(&s_r);
+    }
+}
+
+/* main:tx_power_alert: none as shipped, out of range is none, and a change
+ * goes to the configuration to be saved. */
+static void test_tx_power_alert(void)
+{
+    load(SHIPPED_CONFIG);
+    TEST_ASSERT_EQUAL_UINT32(0, s_r.tx_power_alert_w);
+    radio_backend_set_tx_power_alert(&s_r, 10);
+    TEST_ASSERT_EQUAL_UINT32(10, s_r.tx_power_alert_w);
+    TEST_ASSERT_EQUAL_STRING("10", iniparser_getstring(s_r.cfg_radio, "main:tx_power_alert", ""));
+    TEST_ASSERT_TRUE(s_r.cfg_radio_dirty);
+    s_r.cfg_radio_dirty = false;        /* nothing to write on close */
+    close_config_radio(&s_r);
+
+    const int w[] = { -1, 10, TX_ALERT_POWER_MAX_W, TX_ALERT_POWER_MAX_W + 1 };
+    for (size_t j = 0; j < sizeof(w) / sizeof(w[0]); ++j)
+    {
+        char path[] = "test_cfg_alert_XXXXXX";
+        int fd = mkstemp(path);
+        TEST_ASSERT_TRUE(fd >= 0);
+        dprintf(fd, "[main]\ntx_power_alert = %d\n", w[j]);
+        close(fd);
+        load(path);
+        unlink(path);
+        TEST_ASSERT_EQUAL_UINT32(w[j] < 0 || w[j] > TX_ALERT_POWER_MAX_W ? 0 : w[j], s_r.tx_power_alert_w);
+        close_config_radio(&s_r);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -127,5 +173,7 @@ int main(void)
     RUN_TEST(test_empty_list);
     RUN_TEST(test_wale_shipped);
     RUN_TEST(test_wale_set_and_out_of_range);
+    RUN_TEST(test_modem_clock_limits);
+    RUN_TEST(test_tx_power_alert);
     return UNITY_END();
 }

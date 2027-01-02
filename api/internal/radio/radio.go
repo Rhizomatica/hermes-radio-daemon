@@ -74,6 +74,8 @@ type State struct {
 	SMeterDB       *float64 `json:"s_meter_db"`
 	Protection     bool     `json:"protection"`
 	TxTimeout      bool     `json:"tx_timeout"`
+	PowerAlert     bool     `json:"power_alert"`
+	MeterAlert     bool     `json:"meter_alert"`
 	DigitalVoice   bool     `json:"digital_voice"`
 	NoiseReduction bool     `json:"noise_reduction"`
 	Backend        string   `json:"backend"`
@@ -86,19 +88,30 @@ type State struct {
 
 // TXMeter is replaced as a whole in radio.state deltas, including nulls.
 type TXMeter struct {
-	TX       bool     `json:"tx"`
-	TXValid  bool     `json:"tx_valid"`
-	TXEpoch  uint64   `json:"tx_epoch"`
-	Seq      uint32   `json:"seq"`
-	AgeMs    *uint64  `json:"age_ms"`
-	Fresh    bool     `json:"fresh"`
-	Valid    bool     `json:"valid"`
-	FwdValid bool     `json:"fwd_valid"`
-	SWRValid bool     `json:"swr_valid"`
-	FwdUnit  string   `json:"fwd_unit"`
-	SWRUnit  string   `json:"swr_unit"`
-	FwdW     *float64 `json:"fwd_w"`
-	SWR      *float64 `json:"swr"`
+	Bridge   *BridgeReading `json:"bridge,omitempty"`
+	TX       bool           `json:"tx"`
+	TXValid  bool           `json:"tx_valid"`
+	TXEpoch  uint64         `json:"tx_epoch"`
+	Seq      uint32         `json:"seq"`
+	AgeMs    *uint64        `json:"age_ms"`
+	Fresh    bool           `json:"fresh"`
+	Valid    bool           `json:"valid"`
+	FwdValid bool           `json:"fwd_valid"`
+	SWRValid bool           `json:"swr_valid"`
+	FwdUnit  string         `json:"fwd_unit"`
+	SWRUnit  string         `json:"swr_unit"`
+	FwdW     *float64       `json:"fwd_w"`
+	SWR      *float64       `json:"swr"`
+}
+
+// BridgeReading contains raw sBitx detector counts and estimated milliwatts.
+// An invalid compensation suppresses the estimates, preserving the counts.
+type BridgeReading struct {
+	FwdRaw       uint16  `json:"fwd_raw"`
+	RefRaw       uint16  `json:"ref_raw"`
+	Compensation uint32  `json:"compensation"`
+	FwdMW        *uint64 `json:"fwd_mw"`
+	RefMW        *uint64 `json:"ref_mw"`
 }
 
 // TXCal is RadioState's tx_calibration.
@@ -128,6 +141,7 @@ func stateOf(s rad.State) State {
 	out := State{
 		ActiveProfile: s.ActiveProfile, TX: s.TX, FrequencyHz: s.FrequencyHz, Mode: s.Mode,
 		Power: s.Power, Protection: s.Protection, TxTimeout: s.TxTimedOut,
+		PowerAlert: s.PowerAlert, MeterAlert: s.MeterAlert,
 		DigitalVoice: s.DigitalVoice, NoiseReduction: s.NoiseReduction, Backend: s.Backend,
 	}
 	m := s.Meter
@@ -135,6 +149,13 @@ func stateOf(s rad.State) State {
 		TX: s.TX, TXValid: m.TXValid, TXEpoch: m.Epoch, Seq: m.Seq, Fresh: m.Fresh,
 		FwdValid: m.FwdValid, SWRValid: m.SWRValid, Valid: m.FwdValid && m.SWRValid,
 		FwdUnit: "W", SWRUnit: "ratio",
+	}
+	if s.TX && m.TXValid && m.Fresh && m.BridgeValid {
+		b := &BridgeReading{FwdRaw: m.FwdRaw, RefRaw: m.RefRaw, Compensation: m.Compensation}
+		if m.Compensation != 0 {
+			b.FwdMW, b.RefMW = &m.FwdMW, &m.RefMW
+		}
+		out.TXMeter.Bridge = b
 	}
 	if m.Timed {
 		out.TXMeter.AgeMs = &m.AgeMs
@@ -372,7 +393,7 @@ func parsePatch(raw map[string]jsontext.Value, withProfile bool) (patch, api.Fie
 					p.volume = &n
 				}
 			}
-		case "step_hz", "bfo_hz", "swr_limit", "ref_threshold", "timeout_s", "tx_timeout_s":
+		case "step_hz", "bfo_hz", "swr_limit", "ref_threshold", "timeout_s", "tx_timeout_s", "tx_power_alert_w":
 			f.Add(key, "a station-wide setting, not a profile's: see /radio/settings")
 		case "filter_width_hz":
 			var n uint32 // null: the rig's default

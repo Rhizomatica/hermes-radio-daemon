@@ -3,6 +3,10 @@
 #include "radio.h"
 #include "include/radio_cmds.h"
 #include <string.h>
+#include "radiod_log.h"
+
+#define US_PER_MS 1000
+#define WATTS_X10 10u   /* fwd_x10 is in tenths of a watt */
 
 /* One radio per daemon. PTT, the poller and SHM run on different threads. */
 static pthread_mutex_t meter_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -34,6 +38,12 @@ void tx_meter_unconfirmed(radio *r)
 void tx_meter_state(radio *r, bool tx, bool known)
 {
     pthread_mutex_lock(&meter_lock);
+    if (tx && !r->txrx_state)
+    {
+        r->tx_alerts = 0;
+        r->tx_high_polls = 0;
+        r->tx_meter_good_ms = (int64_t)(tx_meter_now_us() / US_PER_MS);
+    }
     set_meter_state_locked(r, tx, known);
     r->txrx_state = tx;
     pthread_mutex_unlock(&meter_lock);
@@ -62,8 +72,26 @@ tx_meter_sample tx_meter_begin(radio *r)
     return s;
 }
 
+void tx_meter_poll_ok(radio *r)
+{
+    r->tx_meter_good_ms = (int64_t)(tx_meter_now_us() / US_PER_MS);
+}
+
+/* One poll of the running transmission (under meter_lock). True when it
+ * raises the power alert. The transmission goes on. */
+static bool power_alert_locked(radio *r, const tx_meter_sample *s)
+{
+    uint32_t limit = r->tx_power_alert_w;
+    if (!limit || !(s->flags & TX_METER_WATTS_OK) ||
+        s->fwd_x10 <= (uint64_t)limit * WATTS_X10)
+        return false;
+    return ++r->tx_high_polls >= TX_ALERT_POWER_POLLS &&
+           tx_alert_raise(r, TX_ALERT_POWER);
+}
+
 void tx_meter_publish(radio *r, tx_meter_sample s)
 {
+    bool alert = false;
     pthread_mutex_lock(&meter_lock);
     tx_meter_sample *m = &r->tx_meter;
     const uint32_t active = TX_METER_TX | TX_METER_STATE_OK;
@@ -74,8 +102,12 @@ void tx_meter_publish(radio *r, tx_meter_sample s)
         s.flags |= active;
         s.seq++;
         *m = s;
+        alert = power_alert_locked(r, &s);
     }
     pthread_mutex_unlock(&meter_lock);
+    if (alert)
+        HLOGW("radio", "TX power alert: %.1f W forward, above the %u W of tx_power_alert; "
+              "the transmission goes on", s.fwd_x10 / (double)WATTS_X10, r->tx_power_alert_w);
 }
 
 tx_meter_sample tx_meter_read(radio *r)
@@ -93,7 +125,9 @@ void tx_meter_reply(radio *r, uint8_t page, uint8_t *reply)
         [TM_SEQ] = s.seq, [TM_FLAGS] = s.flags,
         [TM_EPOCH_LO] = (uint32_t)s.epoch, [TM_EPOCH_HI] = s.epoch >> 32,
         [TM_TIME_LO] = (uint32_t)s.started_us, [TM_TIME_HI] = s.started_us >> 32,
-        [TM_FWD] = s.fwd_x10, [TM_SWR] = s.swr_x10
+        [TM_FWD] = s.fwd_x10, [TM_SWR] = s.swr_x10,
+        [TM_BRIDGE_RAW] = s.fwd_raw | ((uint32_t)s.ref_raw << 16),
+        [TM_COMPENSATION] = s.compensation
     };
     if (page >= TM_PAGES)
     {

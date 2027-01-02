@@ -19,6 +19,8 @@
 
 _Static_assert(RADIOD_API_TX_TIMEOUT_MIN_S == TX_TIMEOUT_MIN_S,
                "the C API's transmit timeout minimum is radio.h's");
+_Static_assert(RADIOD_API_TX_POWER_ALERT_MAX_W == TX_ALERT_POWER_MAX_W,
+               "radiod_api.h and radio.h disagree on the highest power alert");
 #include "sbitx/sbitx_txcal.h"
 #include "radio_backend.h"
 #include "radio_controls.h"
@@ -216,6 +218,12 @@ void radiod_api_state_get(radiod_api_state *out)
     out->swr_valid = v.swr;
     out->fwd_x10 = v.fwd ? m.fwd_x10 : 0;
     out->swr_x10 = v.swr ? m.swr_x10 : 0;
+    out->bridge_valid = v.bridge;
+    out->fwd_raw = v.bridge ? m.fwd_raw : 0;
+    out->ref_raw = v.bridge ? m.ref_raw : 0;
+    out->compensation = v.bridge ? m.compensation : 0;
+    out->fwd_mw = tx_meter_bridge_mw(out->fwd_raw, out->compensation);
+    out->ref_mw = tx_meter_bridge_mw(out->ref_raw, out->compensation);
     out->ref_x10 = v.fwd && v.swr ? m.ref_x10 : 0;
     out->frequency_hz = r->profiles[a].freq;
     snprintf(out->mode, sizeof(out->mode), "%s", mode_name(r->profiles[a].mode));
@@ -225,6 +233,9 @@ void radiod_api_state_get(radiod_api_state *out)
     out->s_meter_db = s;
     out->protection = r->swr_protection_enabled;
     out->tx_timed_out = r->tx_timed_out;
+    uint32_t alerts = r->tx_alerts;
+    out->power_alert = alerts & TX_ALERT_POWER;
+    out->meter_alert = alerts & TX_ALERT_METER;
     out->digital_voice = radio_backend_get_digital_voice(r, a);
     out->noise_reduction = r->profiles[a].noise_reduction == NOISE_REDUCTION_ON;
     snprintf(out->backend, sizeof(out->backend), "%s",
@@ -367,6 +378,7 @@ void radiod_api_settings_get(radiod_api_settings *out)
     out->has_bfo = r->backend_kind == RADIO_BACKEND_HFSIGNALS;
     out->bfo_hz = out->has_bfo ? r->bfo_frequency : 0;
     out->tx_timeout_s = r->tx_timeout_s;
+    out->tx_power_alert_w = r->tx_power_alert_w;
 }
 
 int radiod_api_set_default_profile(uint32_t p)
@@ -420,6 +432,16 @@ int radiod_api_set_tx_timeout(uint32_t seconds)
     if (seconds != 0 && seconds < RADIOD_API_TX_TIMEOUT_MIN_S)
         return RADIOD_API_EINVAL;
     radio_backend_set_tx_timeout(s_radio, seconds);
+    return RADIOD_API_OK;
+}
+
+int radiod_api_set_tx_power_alert(uint32_t watts)
+{
+    if (!s_radio)
+        return RADIOD_API_ENOENT;
+    if (watts > RADIOD_API_TX_POWER_ALERT_MAX_W)
+        return RADIOD_API_EINVAL;
+    radio_backend_set_tx_power_alert(s_radio, watts);
     return RADIOD_API_OK;
 }
 

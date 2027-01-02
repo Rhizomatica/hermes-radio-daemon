@@ -51,10 +51,18 @@ typedef struct {
      * backends give them: Go divides, so radiod's -Ofast (x / 10.0 becomes
      * x * 0.1) cannot turn 0.3 W into 0.30000000000000004. */
     uint32_t fwd_x10, ref_x10, swr_x10;
+    bool     bridge_valid;
+    uint16_t fwd_raw, ref_raw;
+    uint32_t compensation;
+    uint64_t fwd_mw, ref_mw;
     bool     s_meter_valid;
     double   s_meter_db;          /* dB relative to S9 */
     bool     protection;          /* high-SWR protection tripped */
     bool     tx_timed_out;        /* the last transmission was cut by the transmit timeout */
+    /* This transmission's alerts, or the last one's; the next key-up clears
+     * them. Neither stops a transmission. */
+    bool     power_alert;         /* forward power above tx_power_alert_w */
+    bool     meter_alert;         /* the power or SWR readings failed */
     bool     digital_voice;
     bool     noise_reduction;     /* the active profile's, on received audio */
     char     backend[8];          /* sbitx, hamlib */
@@ -102,6 +110,7 @@ typedef struct {
     bool     has_bfo;                    /* the sBitx; false on Hamlib radios */
     uint32_t bfo_hz;                     /* absolute frequency, when has_bfo */
     uint32_t tx_timeout_s;               /* longest single transmission; 0: none */
+    uint32_t tx_power_alert_w;           /* forward power that raises power_alert; 0: none */
 } radiod_api_settings;
 
 void     radiod_api_state_get(radiod_api_state *out);
@@ -128,6 +137,10 @@ int radiod_api_set_bfo(uint32_t hz);                             /* ENOTSUP on H
  * (radio.h's TX_TIMEOUT_MIN_S); saved to main:tx_timeout. */
 #define RADIOD_API_TX_TIMEOUT_MIN_S 10
 int radiod_api_set_tx_timeout(uint32_t seconds);
+/* The forward power that raises power_alert: 0 (none) to
+ * RADIOD_API_TX_POWER_ALERT_MAX_W watts; saved to main:tx_power_alert. */
+#define RADIOD_API_TX_POWER_ALERT_MAX_W 10000
+int radiod_api_set_tx_power_alert(uint32_t watts);
 /* PTT for hermes.v1 connection conn_id, which then owns it: the radio
  * unkeys when that connection closes, as for any websocket client.
  * on: 0; EPROTECT with the SWR protection tripped; EBUSY while another

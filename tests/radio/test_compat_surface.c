@@ -190,12 +190,12 @@ static void destroy_test_radio(radio *r) { pthread_mutex_destroy(&r->message_mut
 #include "utils/tx_meter_client.c"
 
 static controller_conn fake_conn;
-static enum { NORMAL, TIMEOUT, OLD_DAEMON, BAD_PAGE, REKEY, CHURN, RESTART } fault;
+static enum { NORMAL, TIMEOUT, OLD_DAEMON, BAD_PAGE, REKEY, CHURN, RESTART, BAD_BRIDGE } fault;
 
 bool radio_cmd(controller_conn *conn, uint8_t *cmd, uint8_t *reply)
 {
     (void)conn;
-    if (fault == TIMEOUT)
+    if (fault == TIMEOUT || (fault == BAD_BRIDGE && cmd[0] == TM_COMPENSATION))
         return false;
     if (cmd[0] == TM_SWR && (fault == REKEY || fault == CHURN))
     {
@@ -278,6 +278,23 @@ static void test_meter_bridge_and_age(void)
         TEST_ASSERT_EQUAL_UINT32(500, r.fwd_power);
         expect_meter(&s, s.started_us, "\"fwd_w\":null,\"swr\":null");
     }
+    TEST_ASSERT_FALSE(tx_meter_evaluate(&s, s.started_us).bridge);
+    /* 25 mW and 1 mW are both below the legacy display resolution.
+     * Diagnostics must never turn this into a valid SWR pair. */
+    const uint16_t weak[] = {25, 5};
+    TEST_ASSERT_TRUE(sbitx_meter_finish(&r, tx_meter_begin(&r), (const uint8_t *)weak, 4));
+    r.bridge_compensation = 200;  /* preserve the actual poll's scale */
+    TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
+    expect_meter(&s, s.started_us, "\"fwd_w\":0.0,\"swr\":null");
+    expect_meter(&s, s.started_us, "\"bridge\":{\"fwd_raw\":25,\"ref_raw\":5,\"compensation\":100,\"fwd_mw\":25,\"ref_mw\":1}");
+    expect_meter(&s, s.started_us + 300000, "\"swr\":null}");
+    fault = BAD_BRIDGE;
+    TEST_ASSERT_FALSE(read_meter(&fake_conn, &s));
+    fault = NORMAL;
+    r.bridge_compensation = 100;
+    TEST_ASSERT_EQUAL_UINT64(400ULL * 65535 * 65535, tx_meter_bridge_mw(65535, 1));
+    TEST_ASSERT_EQUAL_UINT64(0, tx_meter_bridge_mw(65535, UINT32_MAX));
+    TEST_ASSERT_EQUAL_UINT64(1, tx_meter_bridge_mw(4, 100));
     uint8_t zeros[4] = {0};
     TEST_ASSERT_TRUE(sbitx_meter_finish(&r, tx_meter_begin(&r), zeros, 4));
     TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
@@ -287,6 +304,7 @@ static void test_meter_bridge_and_age(void)
     TEST_ASSERT_TRUE(read_meter(&fake_conn, &s));
     expect_meter(&s, s.started_us, "\"valid\":false,\"fwd_valid\":false,\"swr_valid\":true");
     expect_meter(&s, s.started_us, "\"fwd_w\":null,\"swr\":1.5");
+    expect_meter(&s, s.started_us, "\"fwd_mw\":null,\"ref_mw\":null");
     TEST_ASSERT_FALSE(backend_call.txrx_calls);
     destroy_test_radio(&r);
 }

@@ -25,6 +25,7 @@ type Stub struct {
 	controls      []Control
 	values        map[string]float64
 	rigDown       bool
+	failedRead    string
 	reads         int
 	digi          DigiSettings
 	log           []jsontext.Value
@@ -365,7 +366,7 @@ func (s *Stub) GetControl(name string) (ControlKind, float64, error) {
 	if !ok || !c.CanGet {
 		return 0, 0, ErrNotSupported
 	}
-	if s.rigDown {
+	if s.rigDown || name == s.failedRead {
 		return 0, 0, ErrIO
 	}
 	s.reads++
@@ -396,6 +397,13 @@ func (s *Stub) SetControlValue(name string, v float64) {
 	s.mu.Lock()
 	s.values[name] = v
 	s.mu.Unlock()
+}
+
+// FailControl makes one advertised control fail reads, or clears the failure with "".
+func (s *Stub) FailControl(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failedRead = name
 }
 
 // RigDown makes the rig stop answering (ErrIO), or answer again (tests).
@@ -458,6 +466,23 @@ func (s *Stub) SetTxTimeout(v uint32) error {
 		st.TxTimeoutS = v
 		return nil
 	})
+}
+
+func (s *Stub) SetTxPowerAlert(v uint32) error {
+	return s.setting(func(st *Settings) error {
+		if v > TxPowerAlertMaxW {
+			return ErrInvalid
+		}
+		st.TxPowerAlertW = v
+		return nil
+	})
+}
+
+// SetTxAlerts sets the transmit alerts State reports, for tests.
+func (s *Stub) SetTxAlerts(power, meter bool) {
+	s.mu.Lock()
+	s.state.PowerAlert, s.state.MeterAlert = power, meter
+	s.mu.Unlock()
 }
 
 // SetTxTimedOut sets the flag State reports when the transmit timeout cut
