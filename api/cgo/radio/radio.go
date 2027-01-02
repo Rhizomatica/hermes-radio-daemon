@@ -91,6 +91,8 @@ type State struct {
 	SMeterDB       float64 // dB relative to S9
 	Protection     bool
 	TxTimedOut     bool // the last transmission was cut by the transmit timeout
+	PowerAlert     bool // forward power above TxPowerAlertW; the transmission goes on
+	MeterAlert     bool // the power or SWR readings failed; the transmission goes on
 	DigitalVoice   bool
 	NoiseReduction bool   // the active profile's
 	Backend        string // sbitx, hamlib
@@ -134,7 +136,12 @@ type Settings struct {
 	HasBfo                 bool   // the sBitx; false on Hamlib radios
 	BfoHz                  uint32
 	TxTimeoutS             uint32 // the longest single transmission; 0: none
+	TxPowerAlertW          uint32 // forward watts that raise PowerAlert; 0: none
 }
+
+// TxPowerAlertMaxW is the highest power alert: radiod_api.h's
+// RADIOD_API_TX_POWER_ALERT_MAX_W, which binding.go checks it against.
+const TxPowerAlertMaxW = 10000
 
 // TxTimeoutMinS is the shortest transmit timeout but none (0): radiod_api.h's
 // RADIOD_API_TX_TIMEOUT_MIN_S, which binding.go checks it against.
@@ -445,6 +452,9 @@ type Radio interface {
 	// SetTxTimeout sets the transmit timeout: 0 (none) or at least
 	// TxTimeoutMinS, else ErrInvalid.
 	SetTxTimeout(seconds uint32) error
+	// SetTxPowerAlert sets the forward watts that raise PowerAlert: 0 (none)
+	// to TxPowerAlertMaxW, else ErrInvalid.
+	SetTxPowerAlert(watts uint32) error
 
 	// Controls lists the rig's controls (capabilities, no CAT traffic).
 	Controls() []Control
