@@ -48,6 +48,7 @@
 #include <libcsdr.h>
 #include <libcsdr_gpl.h>
 #include "fm_audio.h"
+#include "ssb_response.h"
 #include <specbleach_denoiser.h>
 
 #include "upsample2.h"
@@ -3476,6 +3477,8 @@ void dsp_free(radio *radio_h)
     }
 }
 
+static int tune_filter(struct filter *f, double low, double high, double kaiser_beta, bool symmetric);
+
 void dsp_set_filters()
 {
     if (radio_h_dsp->profiles[radio_h_dsp->profile_active_idx].operating_mode == OPERATING_MODE_CONTROLS_ONLY)
@@ -3552,6 +3555,13 @@ void dsp_set_filters()
         filter_tune(rx_filter, -3200.0 / 96000.0, 3200.0 / 96000.0, 5);
         filter_tune(tx_filter, -6000.0 / 96000.0, 6000.0 / 96000.0, 5);
     }
+    else if (radio_h_dsp->sbitx_symmetric_ssb && (mode == MODE_USB || mode == MODE_LSB))
+    {
+        double low = (mode == MODE_LSB ? -bpf_high : bpf_low) / 96000.0;
+        double high = (mode == MODE_LSB ? -bpf_low : bpf_high) / 96000.0;
+        tune_filter(tx_filter, low, high, 5, true);
+        tune_filter(rx_filter, low, high, 5, true);
+    }
     else if (mode == MODE_LSB)
     {
         filter_tune(tx_filter, (1.0 * -bpf_high) / 96000.0, (1.0 * -bpf_low) / 96000.0, 5);
@@ -3583,6 +3593,11 @@ struct filter *filter_new(int input_length, int impulse_length)
 
 int filter_tune(struct filter *f, double const low, double const high, double const kaiser_beta)
 {
+    return tune_filter(f, low, high, kaiser_beta, false);
+}
+
+static int tune_filter(struct filter *f, double low, double high, double kaiser_beta, bool symmetric)
+{
     if(isnan(low) || isnan(high) || isnan(kaiser_beta))
         return -1;
 
@@ -3606,7 +3621,9 @@ int filter_tune(struct filter *f, double const low, double const high, double co
 
         double response = 0.0;
 
-        if (s >= lo_edge && s <= hi_edge)
+        if (symmetric)
+            response = ssb_response(s, low, high, transition * 0.5);
+        else if (s >= lo_edge && s <= hi_edge)
         {
             response = 1.0;
         }

@@ -769,6 +769,7 @@ bool init_config_radio(radio *radio_h, const char *ini_name)
     /* BFO (stored for API compat; not used with Hamlib) */
     i = iniparser_getint(ini, "main:bfo", 0);
     radio_h->bfo_frequency = (uint32_t) i;
+    radio_h->sbitx_symmetric_ssb = iniparser_getboolean(ini, "main:sbitx_symmetric_ssb", 0) == 1;
 
     /* SHM control */
     int b = iniparser_getboolean(ini, "main:enable_shm_control", 1);
